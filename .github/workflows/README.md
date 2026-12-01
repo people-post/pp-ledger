@@ -9,7 +9,7 @@ This directory contains automated workflows for building, testing, and releasing
 **Main build and test workflow**
 
 - **Triggers:** Push to `main` and `release/**`, pull requests to them, manual dispatch (the backport bot dispatches it on its branches)
-- **Runners:** Same OS matrix as [pp-browser](https://github.com/people-post/pp-browser) `build.yml`:
+- **Runners:** Same OS matrix as [pp-dude](https://github.com/people-post/pp-dude) `build.yml`:
   - `ubuntu-24.04` — full build + test (required)
   - `macos-15` — full build + test (required)
   - `windows-2022` — full build + test (required; MSVC + Ninja + Winsock)
@@ -33,7 +33,7 @@ This directory contains automated workflows for building, testing, and releasing
 
 ### backport.yml, release-branch-pr.yml, release-issue.yml
 
-The release branches' bots, as pp-browser's: a merged main PR labelled `backport release/X.Y` gets a cherry-pick PR to
+The release branches' bots, as pp-dude's: a merged main PR labelled `backport release/X.Y` gets a cherry-pick PR to
 that branch; a PR to a release branch must be a backport or carry `release-branch-only` with its reason; cutting
 `release/X.Y` opens its release issue and label. [RELEASE.md § Release branches and backports](../../docs/ops/RELEASE.md#release-branches-and-backports).
 

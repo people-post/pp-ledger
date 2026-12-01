@@ -1,6 +1,6 @@
 name: release-branch-pr
 
-# What a PR to a release branch may be (projects/release DESIGN § Release branches; pp-browser's check):
+# What a PR to a release branch may be (projects/release DESIGN § Release branches; pp-dude's check):
 # - a backport of fixes already on main: every commit carries `(cherry picked from commit <sha>)` naming a commit on
 #   main, or a `branch-specific backport: …` line (an adaptation, saying what differs); or
 # - the exception: label `release-branch-only`, and the body says why main needs no equivalent change, on a line

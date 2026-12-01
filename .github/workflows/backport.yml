@@ -1,6 +1,6 @@
 name: backport
 
-# The backport bot (projects/release DESIGN § Release branches; pp-browser's, for release/X.Y): a merged main PR
+# The backport bot (projects/release DESIGN § Release branches; pp-dude's, for release/X.Y): a merged main PR
 # labelled `backport release/X.Y` gets a PR to that exact branch with its commits cherry-picked
 # (`-x`, so each keeps its "(cherry picked from commit …)" trailer), linking the original and asking the release
 # owner (repo variable RELEASE_OWNER; the original author when unset) for review. One label per target branch; a
