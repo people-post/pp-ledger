@@ -26,7 +26,7 @@ link their record, do not copy it here (this repository is public). -->
 - [ ] Frozen-chain tests green: chains from every release in the version table load and verify
 - [ ] Smokes on the candidate's binaries: `smoke`, `rotation`, `takeover`, `move`, `regenesis`, `upstream`, `topology`
 - [ ] Mixed versions: this candidate's relay and miners against the last release's beacon, and the reverse
-- [ ] pp-node (pp-browser) and pp-ledger-apps built against the candidate tag, their tests green
+- [ ] pp-node (pp-dude) and pp-ledger-apps built against the candidate tag, their tests green
 
 ### Go / no-go
 - [ ] No open blocker; known issues listed
@@ -36,7 +36,7 @@ link their record, do not copy it here (this repository is public). -->
 ### Rollout
 - [ ] `vX.Y.Z` tagged on the candidate's commit; the release lists the image digest and SHA-256s
 - [ ] Our nodes upgraded (infrastructure's record linked); other operators told, with the upgrade order and any activation epoch
-- [ ] pp-browser and pp-ledger-apps pins moved to `vX.Y.Z` (and their release branches, where the fix is needed)
+- [ ] pp-dude and pp-ledger-apps pins moved to `vX.Y.Z` (and their release branches, where the fix is needed)
 
 ### After
 - [ ] An activation proposed in this release: signed by the genesis quorum once the operators upgraded, and recorded here

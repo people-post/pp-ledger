@@ -8,7 +8,7 @@ tag pp-browser (pp-node's ledger role) and pp-ledger-apps pin. The first is **2.
 tags before it were development pins, cut on `main`, and are no longer taken by the release workflow.
 
 The design and its decisions: [projects/release](../../projects/release/DESIGN.md). The same model as pp-browser's
-pp-node train ([pp-browser RELEASE.md](https://github.com/people-post/pp-browser/blob/main/docs/ops/RELEASE.md)).
+pp-node train ([pp-browser RELEASE.md](https://github.com/people-post/pp-dude/blob/main/docs/ops/RELEASE.md)).
 
 ## Branches
 
@@ -123,7 +123,7 @@ listed.)
 ## Release branches and backports
 
 The same rules and bots as pp-browser's ([its RELEASE.md § Release branches and
-backports](https://github.com/people-post/pp-browser/blob/main/docs/ops/RELEASE.md#release-branches-and-backports)),
+backports](https://github.com/people-post/pp-dude/blob/main/docs/ops/RELEASE.md#release-branches-and-backports)),
 for `release/X.Y`:
 
 - **What a branch takes:** fixes only. No features and no format changes; an additive change only where a fix needs
