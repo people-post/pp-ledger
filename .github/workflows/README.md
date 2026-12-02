@@ -11,7 +11,7 @@ This directory contains automated workflows for building, testing, and releasing
 - **Triggers:** Push to `main` and `release/**`, pull requests to them, manual dispatch (the backport bot dispatches it on its branches)
 - **Runners:** Same OS matrix as [pp-dude](https://github.com/people-post/pp-dude) `build.yml`:
   - `ubuntu-24.04` — full build + test (required)
-  - `macos-15` — full build + test (required)
+  - `macos-15` — full build + test (required): on our Mac (the org's LocalMac runners, org variable `CI_MAC_BUILD_LABELS`; hosted `macos-15` when unset or for a fork PR), with a compiler cache on its disk
   - `windows-2022` — full build + test (required; MSVC + Ninja + Winsock)
 - **Purpose:** Build and test pp-ledger via `scripts/ci-build.sh`
 
