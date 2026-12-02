@@ -24,7 +24,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
 
-    runs-on: ${{ matrix.os }}
+    # macOS runs on our Mac (the org's LocalMac runners: CI_MAC_BUILD_LABELS; hosted macos-15 when unset), except a
+    # fork PR's: its code would run on that Mac as its user.
+    runs-on: ${{ matrix.os != 'macos-15' && matrix.os || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_MAC_BUILD_LABELS || '"macos-15"') || 'macos-15') }}
 
     steps:
       - name: Checkout repository
@@ -62,10 +64,24 @@ jobs:
       # ccache (MSVC included): objects whose sources and flags did not change are reused. The
       # key names the commit; any earlier cache of the OS is restored when it is new.
       - name: Compiler cache
+        if: runner.environment == 'github-hosted'
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ matrix.os }}
           max-size: 2G
+
+      # Our Mac keeps its cache on its own disk between runs instead (shared by the repos it builds: CCACHE_BASEDIR
+      # makes the same sources hit across them), never uploaded.
+      - name: Compiler cache (our Mac)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          {
+            echo "CCACHE_DIR=$HOME/.cache/pp-ci-ccache"
+            echo "CCACHE_BASEDIR=${{ github.workspace }}"
+            echo "CCACHE_MAXSIZE=8G"
+            echo "CCACHE_COMPRESSLEVEL=5"
+          } >> "$GITHUB_ENV"
 
       - name: Configure and build
         shell: bash
@@ -81,4 +97,10 @@ jobs:
         shell: bash
         env:
           RUNNER_OS: ${{ runner.os }}
-        run: ./scripts/ci-build.sh --run-tests
+        run: |
+          if [ "${{ runner.environment }}" = self-hosted ]; then
+            # A home of its own: on our Mac the runner is the Mac's user, whose ~/Library a test must not reach.
+            export HOME="$RUNNER_TEMP/test-home"
+            mkdir -p "$HOME"
+          fi
+          ./scripts/ci-build.sh --run-tests
