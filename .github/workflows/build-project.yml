@@ -6,7 +6,13 @@ on:
     branches: [main, 'release/**']
   pull_request:
     branches: [main, 'release/**']
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+
+# A newer push to a PR replaces its running build; pushes to main and release branches all finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   format:
@@ -18,11 +24,73 @@ jobs:
           pipx install clang-format==23.1.5
           ./scripts/check/check_format.sh
 
+  # What a change needs built (as pp-dude): docs alone build nothing (format still runs); a draft PR to main, or a PR to
+  # main that changes nothing a platform could build differently (scripts, deploy files, other workflows), builds on
+  # Linux alone; a push, a PR to a release branch (a backport) and a manual run (the backport bot's) build every system.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      build_os: ${{ steps.plan.outputs.build_os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: dorny/paths-filter@v4
+        id: code
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          # A file counts as code when it matches every pattern, i.e. none of the docs paths.
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '!**/*.md'
+              - '!docs/**'
+              - '!projects/**'
+              - '!.aicodeguide/**'
+              - '!.vscode/**'
+              - '!LICENSE'
+      - uses: dorny/paths-filter@v4
+        id: platform
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            platform:
+              - 'src/**'
+              - 'include/**'
+              - 'cmake/**'
+              - 'CMakeLists.txt'
+              - 'third_party/**'
+              - 'scripts/ci-build.sh'
+              - '.github/workflows/build-project.yml'
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          CODE: ${{ steps.code.outputs.code }}
+          PLATFORM: ${{ steps.platform.outputs.platform }}
+        run: |
+          all='["ubuntu-24.04","macos-15","windows-2022"]'
+          if [ "$EVENT" = workflow_dispatch ]; then
+            os=$all
+          elif [ "$CODE" != true ]; then
+            os='[]'
+          elif [ "$EVENT" = pull_request ] && [ "$BASE" = main ] && { [ "$DRAFT" = true ] || [ "$PLATFORM" != true ]; }; then
+            os='["ubuntu-24.04"]'
+          else
+            os=$all
+          fi
+          echo "build_os=$os" >> "$GITHUB_OUTPUT"
+          echo "Builds on: $os"
+
   build:
+    needs: changes
+    if: needs.changes.outputs.build_os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: ${{ fromJSON(needs.changes.outputs.build_os) }}
 
     # macOS runs on our Mac (the org's LocalMac runners: CI_MAC_BUILD_LABELS; hosted macos-15 when unset), except a
     # fork PR's: its code would run on that Mac as its user.

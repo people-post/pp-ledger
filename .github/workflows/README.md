@@ -14,6 +14,7 @@ This directory contains automated workflows for building, testing, and releasing
   - `macos-15` — full build + test (required): on our Mac (the org's LocalMac runners, org variable `CI_MAC_BUILD_LABELS`; hosted `macos-15` when unset or for a fork PR), with a compiler cache on its disk
   - `windows-2022` — full build + test (required; MSVC + Ninja + Winsock)
 - **Purpose:** Build and test pp-ledger via `scripts/ci-build.sh`
+- **What builds** (the `changes` job): docs alone build nothing (format still runs); a draft PR to `main`, or a PR to `main` that changes nothing under `src/`, `include/`, `cmake/`, `third_party/`, `CMakeLists.txt`, `scripts/ci-build.sh` or this workflow, builds on Ubuntu alone; pushes, PRs to a release branch and manual runs build all three. A newer push to a PR cancels its running build.
 
 **Steps (per matrix leg):**
 1. Checkout code
