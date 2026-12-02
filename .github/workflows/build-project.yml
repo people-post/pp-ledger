@@ -172,3 +172,26 @@ jobs:
             mkdir -p "$HOME"
           fi
           ./scripts/ci-build.sh --run-tests
+
+  # The one check branch protection requires: every job passed or was skipped as planned. A build the changes job skips
+  # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
+  # asks for this one instead of each build, as in pp-dude.
+  required:
+    needs: [format, changes, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job passed or was skipped
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          CHANGES: ${{ needs.changes.result }}
+          PLANNED: ${{ needs.changes.outputs.build_os }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' >/dev/null
+          # A build was planned yet skipped: a skip passed down where none was meant.
+          if [ "$CHANGES" = success ] && [ "$PLANNED" != '[]' ] && [ "$BUILD" = skipped ]; then
+            echo "::error::a build was planned ($PLANNED) but the build job was skipped"
+            exit 1
+          fi
