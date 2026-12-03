@@ -281,8 +281,8 @@ pp::Roe<void> writeToNewFile(const std::string& filePath, const std::string& con
 
 // --- ML-DSA-65
 
-pp::ledger::Meta MlDsaKeyPair::ltsToMeta() const {
-  pp::ledger::Meta m;
+Meta MlDsaKeyPair::ltsToMeta() const {
+  Meta m;
   m.set("publicKey", hexEncode(publicKey));
   m.set("privateKey", hexEncode(privateKey));
   return m;

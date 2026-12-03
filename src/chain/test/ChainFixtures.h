@@ -327,8 +327,8 @@ struct ComposeHarness {
     reserveKey = makeKeyPair();
     recycleKey = makeKeyPair();
 
-    producerDir = pp::ledger::test::uniqueTempPath("pp-ledger-compose-producer");
-    peerDir = pp::ledger::test::uniqueTempPath("pp-ledger-compose-peer");
+    producerDir = test::uniqueTempPath("pp-ledger-compose-producer");
+    peerDir = test::uniqueTempPath("pp-ledger-compose-peer");
     std::error_code ec;
     std::filesystem::remove_all(producerDir, ec);
     std::filesystem::remove_all(peerDir, ec);

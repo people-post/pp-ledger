@@ -9,12 +9,12 @@ ServerAmpSupport::~ServerAmpSupport() {
   Stop();
 }
 
-pp::ledger::Service::Roe<void> ServerAmpSupport::Start(LedgerAmpConfig config, DispatchFn dispatch,
-                                                       AmpLedgerServer::Options ingress) {
+Service::Roe<void> ServerAmpSupport::Start(LedgerAmpConfig config, DispatchFn dispatch,
+                                           AmpLedgerServer::Options ingress) {
   const auto read_timeout = config.rpc_read_timeout;
   auto runtime = std::make_unique<LedgerAmpRuntime>();
   if (auto started = runtime->Start(std::move(config)); !started) {
-    return pp::ledger::Service::Error(-1, started.error().message);
+    return Service::Error(-1, started.error().message);
   }
   own_ = runtime.get();
   host_ = std::move(runtime);
@@ -23,11 +23,11 @@ pp::ledger::Service::Roe<void> ServerAmpSupport::Start(LedgerAmpConfig config, D
   return {};
 }
 
-pp::ledger::Service::Roe<void> ServerAmpSupport::StartHosted(HostedAmpRuntime::Host host,
-                                                             const std::chrono::milliseconds readTimeout,
-                                                             DispatchFn dispatch, AmpLedgerServer::Options ingress) {
+Service::Roe<void> ServerAmpSupport::StartHosted(HostedAmpRuntime::Host host,
+                                                 const std::chrono::milliseconds readTimeout, DispatchFn dispatch,
+                                                 AmpLedgerServer::Options ingress) {
   if (!host.runtime) {
-    return pp::ledger::Service::Error(-1, "No host Amp runtime");
+    return Service::Error(-1, "No host Amp runtime");
   }
   auto hosted = std::make_unique<HostedAmpRuntime>(std::move(host));
   hosted_ = hosted.get();

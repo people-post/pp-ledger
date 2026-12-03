@@ -268,7 +268,7 @@ void RelayServer::dBlockAdd(const Client::Request& request, const RequestQueue::
 }
 
 void RelayServer::dRegister(const Client::Request& request, const RequestQueue::Reply& reply) {
-  auto unpacked = utl::binaryUnpack<pp::ledger::Meta>(request.payload);
+  auto unpacked = utl::binaryUnpack<Meta>(request.payload);
   if (!unpacked) {
     replyWith(reply,
               Roe<std::string>(Error(E_REQUEST, "Failed to unpack miner info Meta: " + unpacked.error().message)));
@@ -376,7 +376,7 @@ void RelayServer::dMinerList(const Client::Request& request, const RequestQueue:
                                                          "Failed to fetch miner list from upstream: ");
                                       return;
                                     }
-                                    std::vector<pp::ledger::Meta> list;
+                                    std::vector<Meta> list;
                                     list.reserve(miners.value().size());
                                     for (const auto& miner : miners.value()) {
                                       list.push_back(miner.ltsToMeta());

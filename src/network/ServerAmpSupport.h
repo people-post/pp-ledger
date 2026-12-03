@@ -29,11 +29,10 @@ public:
 
   /** Standalone: a runtime of its own on `config`'s socket and identity. `ingress`: who may send large
    *  requests, and the replies to refused ones (its io lane and read timeout are this runtime's). */
-  pp::ledger::Service::Roe<void> Start(LedgerAmpConfig config, DispatchFn dispatch,
-                                       AmpLedgerServer::Options ingress = {});
+  Service::Roe<void> Start(LedgerAmpConfig config, DispatchFn dispatch, AmpLedgerServer::Options ingress = {});
   /** Hosted: the protocol handlers on the host's runtime; the host keeps its runtime-wide settings. */
-  pp::ledger::Service::Roe<void> StartHosted(HostedAmpRuntime::Host host, std::chrono::milliseconds readTimeout,
-                                             DispatchFn dispatch, AmpLedgerServer::Options ingress = {});
+  Service::Roe<void> StartHosted(HostedAmpRuntime::Host host, std::chrono::milliseconds readTimeout,
+                                 DispatchFn dispatch, AmpLedgerServer::Options ingress = {});
   /** Unbind, then no call into the server from the io lane runs any more (and a standalone runtime stops). */
   void Stop();
 

@@ -124,7 +124,7 @@ struct Wallet {
     ar & mBalances & publicKeys & minSignatures & keyType & miner & recovery & domain;
   }
 
-  pp::ledger::Meta ltsToMeta() const;
+  Meta ltsToMeta() const;
 };
 
 struct UserAccount {
@@ -142,7 +142,7 @@ struct UserAccount {
 
   std::string ltsToString() const;
   bool ltsFromString(const std::string& str);
-  pp::ledger::Meta ltsToMeta() const;
+  Meta ltsToMeta() const;
 };
 
 std::ostream& operator<<(std::ostream& os, const Wallet& wallet);

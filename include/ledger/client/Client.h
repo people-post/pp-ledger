@@ -262,8 +262,8 @@ public:
     /** Domain-separated bytes the miner signs: network, id, issuedAt, peerId. */
     std::string signingMessage(const std::string& networkId) const;
 
-    pp::ledger::Meta ltsToMeta() const;
-    Roe<bool> ltsFromMeta(const pp::ledger::Meta& meta);
+    Meta ltsToMeta() const;
+    Roe<bool> ltsFromMeta(const Meta& meta);
   };
 
   struct MinerStatus {
@@ -278,8 +278,8 @@ public:
     /** The chain's network id (what transactions are signed for); the field BeaconState has too. */
     std::string networkId;
 
-    pp::ledger::Meta ltsToMeta() const;
-    Roe<bool> ltsFromMeta(const pp::ledger::Meta& meta);
+    Meta ltsToMeta() const;
+    Roe<bool> ltsFromMeta(const Meta& meta);
   };
 
   /**
@@ -487,8 +487,8 @@ public:
     /** The finality bound in force, in seconds (FN001); 0 before a config is loaded. */
     uint64_t finalitySeconds{0};
 
-    pp::ledger::Meta ltsToMeta() const;
-    Roe<bool> ltsFromMeta(const pp::ledger::Meta& meta);
+    Meta ltsToMeta() const;
+    Roe<bool> ltsFromMeta(const Meta& meta);
   };
 
   /**
@@ -561,8 +561,8 @@ public:
     /** Ready to serve, as reported by a live server thread. */
     bool readyNow() const { return live() && ready; }
 
-    pp::ledger::Meta ltsToMeta() const;
-    Roe<bool> ltsFromMeta(const pp::ledger::Meta& meta);
+    Meta ltsToMeta() const;
+    Roe<bool> ltsFromMeta(const Meta& meta);
   };
 
   struct TxGetByWalletRequest {
@@ -584,7 +584,7 @@ public:
       ar & transactions & nextBlockId;
     }
 
-    pp::ledger::Meta ltsToMeta() const;
+    Meta ltsToMeta() const;
   };
 
   /**
@@ -690,7 +690,7 @@ public:
       ar & msTimestamp & nextBlockId;
     }
 
-    pp::ledger::Meta ltsToMeta() const;
+    Meta ltsToMeta() const;
   };
 
   Client();

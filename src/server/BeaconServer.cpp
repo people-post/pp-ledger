@@ -1579,7 +1579,7 @@ BeaconServer::Roe<std::string> BeaconServer::hTxPull(const Client::Request& /*re
 }
 
 BeaconServer::Roe<std::string> BeaconServer::hRegister(const Client::Request& request) {
-  auto unpacked = utl::binaryUnpack<pp::ledger::Meta>(request.payload);
+  auto unpacked = utl::binaryUnpack<Meta>(request.payload);
   if (!unpacked) {
     return Error(E_REQUEST, "Failed to unpack miner info Meta: " + unpacked.error().message);
   }
@@ -1618,7 +1618,7 @@ BeaconServer::Roe<std::string> BeaconServer::hStatus(const Client::Request& /*re
 
 BeaconServer::Roe<std::string> BeaconServer::hMinerList(const Client::Request& /*request*/) {
   expireMinerRecords();
-  std::vector<pp::ledger::Meta> list;
+  std::vector<Meta> list;
   list.reserve(miners_.miners().size());
   for (const auto& [id, info] : miners_.miners()) {
     Client::MinerInfo listed = info;

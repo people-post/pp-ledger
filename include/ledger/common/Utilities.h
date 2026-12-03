@@ -172,7 +172,7 @@ struct MlDsaKeyPair {
   std::string privateKey;
 
   /** JSON/meta object with hex-encoded publicKey and privateKey (init key export). */
-  pp::ledger::Meta ltsToMeta() const;
+  Meta ltsToMeta() const;
 };
 
 /**

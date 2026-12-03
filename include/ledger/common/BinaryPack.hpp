@@ -5,7 +5,7 @@
 namespace pp::ledger {
 namespace utl {
 
-/** Compat wrappers: ledger call sites use pp::ledger::utl::*; implementation is pp::. */
+/** Compat wrappers: ledger call sites use utl::*; implementation is pp::. */
 template <typename T>
 std::string binaryPack(const T& t) {
   return ::pp::binaryPack(t);

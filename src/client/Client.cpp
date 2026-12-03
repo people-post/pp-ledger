@@ -105,8 +105,8 @@ std::string Client::MinerInfo::signingMessage(const std::string& networkId) cons
          utl::binaryPack(issuedAt) + utl::binaryPack(peerId);
 }
 
-pp::ledger::Meta Client::MinerInfo::ltsToMeta() const {
-  pp::ledger::Meta m;
+Meta Client::MinerInfo::ltsToMeta() const {
+  Meta m;
   m.setUIntForJson("id", id);
   m.set("tLastMessage", tLastMessage);
   m.set("issuedAt", issuedAt);
@@ -117,7 +117,7 @@ pp::ledger::Meta Client::MinerInfo::ltsToMeta() const {
   return m;
 }
 
-Client::Roe<bool> Client::MinerInfo::ltsFromMeta(const pp::ledger::Meta& meta) {
+Client::Roe<bool> Client::MinerInfo::ltsFromMeta(const Meta& meta) {
   id = meta.getNonNegInt("id").value_or(0);
   tLastMessage = meta.getOrDefault("tLastMessage", int64_t{0});
   issuedAt = meta.getOrDefault("issuedAt", int64_t{0});
@@ -133,8 +133,8 @@ Client::Roe<bool> Client::MinerInfo::ltsFromMeta(const pp::ledger::Meta& meta) {
   return true;
 }
 
-pp::ledger::Meta Client::MinerStatus::ltsToMeta() const {
-  pp::ledger::Meta m;
+Meta Client::MinerStatus::ltsToMeta() const {
+  Meta m;
   m.setUIntForJson("minerId", minerId);
   m.setUIntForJson("stake", stake);
   m.setUIntForJson("nextBlockId", nextBlockId);
@@ -147,7 +147,7 @@ pp::ledger::Meta Client::MinerStatus::ltsToMeta() const {
   return m;
 }
 
-Client::Roe<bool> Client::MinerStatus::ltsFromMeta(const pp::ledger::Meta& meta) {
+Client::Roe<bool> Client::MinerStatus::ltsFromMeta(const Meta& meta) {
   minerId = meta.getNonNegInt("minerId").value_or(0);
   stake = meta.getNonNegInt("stake").value_or(0);
   nextBlockId = meta.getNonNegInt("nextBlockId").value_or(0);
@@ -160,8 +160,8 @@ Client::Roe<bool> Client::MinerStatus::ltsFromMeta(const pp::ledger::Meta& meta)
   return true;
 }
 
-pp::ledger::Meta Client::BeaconState::ltsToMeta() const {
-  pp::ledger::Meta m;
+Meta Client::BeaconState::ltsToMeta() const {
+  Meta m;
   m.set("currentTimestamp", currentTimestamp);
   m.setUIntForJson("checkpointId", checkpointId);
   m.setUIntForJson("nextBlockId", nextBlockId);
@@ -201,7 +201,7 @@ pp::ledger::Meta Client::BeaconState::ltsToMeta() const {
   return m;
 }
 
-Client::Roe<bool> Client::BeaconState::ltsFromMeta(const pp::ledger::Meta& meta) {
+Client::Roe<bool> Client::BeaconState::ltsFromMeta(const Meta& meta) {
   currentTimestamp = meta.getOrDefault("currentTimestamp", int64_t{0});
   checkpointId = meta.getNonNegInt("checkpointId").value_or(0);
   nextBlockId = meta.getNonNegInt("nextBlockId").value_or(0);
@@ -308,8 +308,8 @@ std::string Client::requestTypeName(uint32_t type) {
   }
 }
 
-pp::ledger::Meta Client::NodeHealth::ltsToMeta() const {
-  pp::ledger::Meta m;
+Meta Client::NodeHealth::ltsToMeta() const {
+  Meta m;
   m.set("role", role);
   m.set("peerId", peerId);
   m.set("networkId", networkId);
@@ -333,17 +333,17 @@ pp::ledger::Meta Client::NodeHealth::ltsToMeta() const {
   m.set("standingDown", standingDown);
   m.setUIntForJson("requestQueueDepth", requestQueueDepth);
   m.set("reportAgeMs", reportAgeMs);
-  std::vector<pp::ledger::Meta::Value> counts;
+  std::vector<Meta::Value> counts;
   counts.reserve(requests.size());
   for (const auto& count : requests) {
-    auto c = std::make_shared<pp::ledger::Meta>();
+    auto c = std::make_shared<Meta>();
     c->setUIntForJson("type", count.type);
     c->setUIntForJson("served", count.served);
     c->setUIntForJson("waitMs", count.waitMs);
     c->setUIntForJson("serviceMs", count.serviceMs);
     counts.push_back(std::move(c));
   }
-  m.set("requests", pp::ledger::Meta::array(std::move(counts)));
+  m.set("requests", Meta::array(std::move(counts)));
   m.setUIntForJson("requestsBusy", requestsBusy);
   m.setUIntForJson("requestsRefused", requestsRefused);
   m.setUIntForJson("requestsExpired", requestsExpired);
@@ -380,7 +380,7 @@ pp::ledger::Meta Client::NodeHealth::ltsToMeta() const {
   return m;
 }
 
-Client::Roe<bool> Client::NodeHealth::ltsFromMeta(const pp::ledger::Meta& meta) {
+Client::Roe<bool> Client::NodeHealth::ltsFromMeta(const Meta& meta) {
   role = meta.getOrDefault("role", std::string{});
   peerId = meta.getOrDefault("peerId", std::string{});
   networkId = meta.getOrDefault("networkId", std::string{});
@@ -450,20 +450,20 @@ Client::Roe<bool> Client::NodeHealth::ltsFromMeta(const pp::ledger::Meta& meta) 
   return true;
 }
 
-pp::ledger::Meta Client::TxGetByWalletResponse::ltsToMeta() const {
-  std::vector<pp::ledger::Meta::Value> txs;
+Meta Client::TxGetByWalletResponse::ltsToMeta() const {
+  std::vector<Meta::Value> txs;
   txs.reserve(transactions.size());
   for (const auto& tx : transactions) {
-    txs.push_back(std::make_shared<pp::ledger::Meta>(tx.ltsToMeta()));
+    txs.push_back(std::make_shared<Meta>(tx.ltsToMeta()));
   }
-  pp::ledger::Meta j;
-  j.set("transactions", pp::ledger::Meta::array(std::move(txs)));
+  Meta j;
+  j.set("transactions", Meta::array(std::move(txs)));
   j.setUIntForJson("nextBlockId", nextBlockId);
   return j;
 }
 
-pp::ledger::Meta Client::CalibrationResponse::ltsToMeta() const {
-  pp::ledger::Meta j;
+Meta Client::CalibrationResponse::ltsToMeta() const {
+  Meta j;
   j.set("msTimestamp", msTimestamp);
   j.setUIntForJson("nextBlockId", nextBlockId);
   return j;
@@ -656,7 +656,7 @@ Client::Roe<GenesisAccountMeta> Client::fetchGenesisMeta() {
 }
 
 Client::Roe<Client::BeaconState> Client::parseBeaconState(const std::string& payload) {
-  auto metaResult = utl::binaryUnpack<pp::ledger::Meta>(payload);
+  auto metaResult = utl::binaryUnpack<Meta>(payload);
   if (!metaResult) {
     return Error(E_INVALID_RESPONSE, "Failed to unpack beacon state Meta: " + metaResult.error().message);
   }
@@ -673,7 +673,7 @@ Client::Roe<Client::NodeHealth> Client::fetchHealth() {
   if (!result) {
     return Error(result.error().code, result.error().message);
   }
-  auto meta = utl::binaryUnpack<pp::ledger::Meta>(result.value());
+  auto meta = utl::binaryUnpack<Meta>(result.value());
   if (!meta) {
     return Error(E_INVALID_RESPONSE, "Failed to unpack health Meta: " + meta.error().message);
   }
@@ -767,7 +767,7 @@ void Client::fetchCalibrationAsync(Done<CalibrationResponse> done) {
 }
 
 Client::Roe<std::vector<Client::MinerInfo>> Client::parseMinerList(const std::string& payload) {
-  auto listResult = utl::binaryUnpack<std::vector<pp::ledger::Meta>>(payload);
+  auto listResult = utl::binaryUnpack<std::vector<Meta>>(payload);
   if (!listResult) {
     return Error(E_INVALID_RESPONSE, "Failed to unpack miner list: " + listResult.error().message);
   }
@@ -989,7 +989,7 @@ Client::Roe<Client::MinerStatus> Client::fetchMinerStatus() {
     return Error(result.error().code, result.error().message);
   }
 
-  auto metaResult = utl::binaryUnpack<pp::ledger::Meta>(result.value());
+  auto metaResult = utl::binaryUnpack<Meta>(result.value());
   if (!metaResult) {
     return Error(E_INVALID_RESPONSE, "Failed to unpack miner status Meta: " + metaResult.error().message);
   }
