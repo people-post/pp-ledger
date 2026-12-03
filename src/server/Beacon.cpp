@@ -5,17 +5,17 @@
 #include "ledger/chain/TxFees.h"
 #include "ledger/client/AccountAttachment.h"
 #include "ledger/client/Client.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Crypto.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Crypto.h"
 #include "common/Logger.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <limits>
 #include <set>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {} // namespace
 
@@ -615,4 +615,4 @@ Beacon::Roe<void> Beacon::dropSignedTipAbove(uint64_t height) {
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

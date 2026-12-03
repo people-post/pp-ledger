@@ -20,7 +20,8 @@ if(PP_LEDGER_BUILD_TESTS)
   add_subdirectory(testing)
 endif()
 
-add_subdirectory(lib)
+add_subdirectory(cli)
+add_subdirectory(common)
 add_subdirectory(consensus)
 add_subdirectory(network)
 add_subdirectory(client)
@@ -31,7 +32,7 @@ add_subdirectory(server)
 
 # cpp-httplib: pp-http only. Nodes never link an HTTP library (docs/architecture/SERVER.md).
 if(PP_LEDGER_BUILD_HTTP)
-  add_subdirectory(lib/http)
+  add_subdirectory(http)
 endif()
 
 if(PP_LEDGER_BUILD_APPS)

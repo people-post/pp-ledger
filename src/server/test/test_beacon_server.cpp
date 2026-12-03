@@ -5,8 +5,8 @@
 #include "ledger/consensus/EpochSeed.h"
 #include "ledger/chain/AccountBuffer.h"
 #include "ledger/operation/Operation.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 #include "testing/TestTempPath.h"
 
 #include <gtest/gtest.h>
@@ -24,6 +24,7 @@
 #include <vector>
 
 using namespace pp;
+using namespace pp::ledger;
 
 namespace {
 
@@ -36,7 +37,7 @@ struct GenesisSetup {
   std::filesystem::path dir;
   std::vector<utl::MlDsaKeyPair> genesis, reserve, registrar, fee, recycle, recovery;
 
-  explicit GenesisSetup(const std::string& name) : dir(pp::test::uniqueTempPath(name)) {
+  explicit GenesisSetup(const std::string& name) : dir(pp::ledger::test::uniqueTempPath(name)) {
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     std::filesystem::create_directories(dir);
@@ -845,7 +846,7 @@ TEST(BeaconServerInitTest, PromotionRefusesADirectoryThatCannotTakeOver) {
   ASSERT_TRUE(setup.init({setup.keyFile(setup.genesis[0], "g0"), setup.keyFile(setup.genesis[1], "g1")}).isOk());
   const auto config = setup.dir / "config.json";
   const std::string relayConfig =
-      R"({"port": 18519, "beacon": "/ip4/127.0.0.1/udp/18517/adp/1.0.0/p2p/QmQxy7idP1HWWrhX6rzSxBp4Q94mKBzGGFjW3oCFgi69LZ"})";
+      R"({"port": 18519, "beacon": "/ip4/127.0.0.1/udp/18517/adp/2/p2p/QmQxy7idP1HWWrhX6rzSxBp4Q94mKBzGGFjW3oCFgi69LZ"})";
   auto promote = [&]() {
     BeaconServer server;
     server.setPromote(true);
@@ -968,7 +969,7 @@ TEST(RunConfigTest, AMinerWaitingForItsUpstreamStopsCleanlyOnRequest) {
   std::ofstream(scratch.dir / "miner.key") << utl::hexEncode(key.privateKey) << "\n";
   const auto silent = network::LedgerAmpConfigFromPrivateKey(utl::mlDsaGenerate().value().privateKey, 0);
   ASSERT_TRUE(silent.isOk());
-  const std::string upstream = "/ip4/127.0.0.1/udp/9/adp/1.0.0/p2p/" + silent.value().local_peer_id; // nobody there
+  const std::string upstream = "/ip4/127.0.0.1/udp/9/adp/2/p2p/" + silent.value().local_peer_id; // nobody there
   std::ofstream(scratch.dir / "config.json")
       << R"({"minerId": 1048576, "keys": ["miner.key"], "port": )" << 41000 + std::random_device{}() % 2000
       << R"(, "beacons": [")" << upstream << R"("]})";

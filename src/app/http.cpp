@@ -1,5 +1,5 @@
 /**
- * HTTP server that exposes the same interfaces as pp::Client.
+ * HTTP server that exposes the same interfaces as pp::ledger::Client.
  * Proxies requests to configured beacon and miner endpoints.
  * Also exposes a Model Context Protocol (MCP) server via SSE transport.
  */
@@ -9,10 +9,10 @@
 #include "ledger/client/AccountIds.h"
 #include "ledger/network/LedgerAmpRuntime.h"
 #include "ledger/network/amp/AmpIdentity.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Crypto.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Crypto.h"
 #include "common/Logger.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include "common/io/Json.h"
 #include "http_chain.h"
 #include <httplib.h>
@@ -57,8 +57,8 @@ using pp::common::io::metaToJsonString;
 using pp::common::io::valueFromJsonString;
 using pp::common::io::valueToJsonString;
 
-static constexpr uint64_t ID_GENESIS = pp::AccountIds::ID_GENESIS;
-static constexpr uint64_t ID_FIRST_USER = pp::AccountIds::ID_FIRST_USER;
+static constexpr uint64_t ID_GENESIS = pp::ledger::AccountIds::ID_GENESIS;
+static constexpr uint64_t ID_FIRST_USER = pp::ledger::AccountIds::ID_FIRST_USER;
 static constexpr size_t MAX_MCP_SESSIONS = 4;
 static constexpr size_t MAX_MCP_PENDING_EVENTS_PER_SESSION = 256;
 static constexpr size_t HTTP_PAYLOAD_MAX_LENGTH = 2 * 1024 * 1024; // 2 MiB
@@ -202,7 +202,7 @@ struct McpTool {
   std::string name;
   std::string description;
   Object inputSchema;
-  std::function<Object(const Object&, pp::Client&, pp::Client&)> handler;
+  std::function<Object(const Object&, pp::ledger::Client&, pp::ledger::Client&)> handler;
 };
 
 struct McpResource {
@@ -210,7 +210,7 @@ struct McpResource {
   std::string name;
   std::string description;
   std::string mimeType;
-  std::function<Object(pp::Client&, pp::Client&)> handler;
+  std::function<Object(pp::ledger::Client&, pp::ledger::Client&)> handler;
 };
 
 static std::vector<McpTool> g_mcpTools;
@@ -254,7 +254,8 @@ static Object emptySchema() {
 
 // ── MCP: JSON-RPC dispatcher ────────────────────────────────────────────────
 
-static std::optional<Object> handleMcpRpc(const Object& req, pp::Client& beaconClient, pp::Client& minerClient) {
+static std::optional<Object> handleMcpRpc(const Object& req, pp::ledger::Client& beaconClient,
+                                          pp::ledger::Client& minerClient) {
   auto jsonrpc = req.getString("jsonrpc");
   if (!jsonrpc || *jsonrpc != "2.0" || !req.contains("method"))
     return makeRpcError(Null{}, -32600, "Invalid Request");
@@ -440,7 +441,7 @@ static std::string makeErrorHtml(int status, const std::string& path, const std:
 
 // ── API route handlers ───────────────────────────────────────────────────────
 
-static void handleBeaconState(const httplib::Request&, httplib::Response& res, pp::Client& beaconClient) {
+static void handleBeaconState(const httplib::Request&, httplib::Response& res, pp::ledger::Client& beaconClient) {
   auto r = beaconClient.fetchBeaconState();
   if (!r) {
     setJsonError(res, 502, r.error().message);
@@ -450,7 +451,7 @@ static void handleBeaconState(const httplib::Request&, httplib::Response& res, p
 }
 
 /** A node's HEALTH as JSON: 200 when it answered (ready or not, see `ready`), 502 when it did not. */
-static void handleNodeHealth(const httplib::Request&, httplib::Response& res, pp::Client& client) {
+static void handleNodeHealth(const httplib::Request&, httplib::Response& res, pp::ledger::Client& client) {
   auto r = client.fetchHealth();
   if (!r) {
     setJsonError(res, 502, r.error().message);
@@ -462,7 +463,7 @@ static void handleNodeHealth(const httplib::Request&, httplib::Response& res, pp
 /** A node pp-http reports on `/metrics` (beacon, miner, and any `--metrics-target`). */
 struct MetricsNode {
   std::string name;
-  pp::Client* client;
+  pp::ledger::Client* client;
 };
 
 /**
@@ -470,21 +471,21 @@ struct MetricsNode {
  * parallel so a node that does not answer costs one timeout, not one per node.
  */
 static void handleMetrics(const httplib::Request&, httplib::Response& res, const std::vector<MetricsNode>& nodes) {
-  std::vector<std::future<std::optional<pp::Client::NodeHealth>>> answers;
+  std::vector<std::future<std::optional<pp::ledger::Client::NodeHealth>>> answers;
   for (const auto& node : nodes) {
     answers.push_back(std::async(std::launch::async, [client = node.client]() {
       auto r = client->fetchHealth();
-      return r ? std::optional<pp::Client::NodeHealth>(r.value()) : std::nullopt;
+      return r ? std::optional<pp::ledger::Client::NodeHealth>(r.value()) : std::nullopt;
     }));
   }
-  std::vector<pp::HealthMetricsTarget> targets;
+  std::vector<pp::ledger::HealthMetricsTarget> targets;
   for (size_t i = 0; i < nodes.size(); ++i) {
     targets.push_back({nodes[i].name, answers[i].get()});
   }
-  res.set_content(pp::renderHealthMetrics(targets), "text/plain; version=0.0.4");
+  res.set_content(pp::ledger::renderHealthMetrics(targets), "text/plain; version=0.0.4");
 }
 
-static void handleBeaconCalibration(const httplib::Request&, httplib::Response& res, pp::Client& beaconClient) {
+static void handleBeaconCalibration(const httplib::Request&, httplib::Response& res, pp::ledger::Client& beaconClient) {
   auto r = beaconClient.fetchCalibration();
   if (!r) {
     setJsonError(res, 502, r.error().message);
@@ -497,14 +498,14 @@ static void handleBeaconCalibration(const httplib::Request&, httplib::Response& 
  * Public view of a registered miner: id and last renewal only. Network
  * addresses are never published (relay-only access; LEDGER_TOPOLOGY.md, Security model).
  */
-static std::shared_ptr<Object> publicMinerJson(const pp::Client::MinerInfo& miner) {
+static std::shared_ptr<Object> publicMinerJson(const pp::ledger::Client::MinerInfo& miner) {
   auto obj = std::make_shared<Object>();
   obj->setUIntForJson("id", miner.id);
   obj->set("lastSeen", miner.tLastMessage);
   return obj;
 }
 
-static void handleBeaconMiners(const httplib::Request&, httplib::Response& res, pp::Client& beaconClient) {
+static void handleBeaconMiners(const httplib::Request&, httplib::Response& res, pp::ledger::Client& beaconClient) {
   auto r = beaconClient.fetchMinerList();
   if (!r) {
     setJsonError(res, 502, r.error().message);
@@ -517,7 +518,7 @@ static void handleBeaconMiners(const httplib::Request&, httplib::Response& res, 
   res.set_content(dumpJson(Object::array(std::move(elems))), "application/json");
 }
 
-static void handleMinerStatus(const httplib::Request&, httplib::Response& res, pp::Client& minerClient) {
+static void handleMinerStatus(const httplib::Request&, httplib::Response& res, pp::ledger::Client& minerClient) {
   auto r = minerClient.fetchMinerStatus();
   if (!r) {
     setJsonError(res, 502, r.error().message);
@@ -526,7 +527,7 @@ static void handleMinerStatus(const httplib::Request&, httplib::Response& res, p
   res.set_content(pp::common::io::metaToJsonString(r.value().ltsToMeta()), "application/json");
 }
 
-static void handleBlockGet(const httplib::Request& req, httplib::Response& res, pp::Client& beaconClient) {
+static void handleBlockGet(const httplib::Request& req, httplib::Response& res, pp::ledger::Client& beaconClient) {
   uint64_t blockId = std::stoull(req.matches[1].str());
   auto r = beaconClient.fetchBlock(blockId);
   if (!r) {
@@ -536,7 +537,7 @@ static void handleBlockGet(const httplib::Request& req, httplib::Response& res, 
   res.set_content(pp::common::io::metaToJsonString(r.value().ltsToMeta()), "application/json");
 }
 
-static void handleAccountGet(const httplib::Request& req, httplib::Response& res, pp::Client& beaconClient) {
+static void handleAccountGet(const httplib::Request& req, httplib::Response& res, pp::ledger::Client& beaconClient) {
   uint64_t accountId = std::stoull(req.matches[1].str());
   auto r = beaconClient.fetchUserAccount(accountId);
   if (!r) {
@@ -546,7 +547,7 @@ static void handleAccountGet(const httplib::Request& req, httplib::Response& res
   res.set_content(pp::common::io::metaToJsonString(r.value().ltsToMeta()), "application/json");
 }
 
-static void handleAccountCreate(const httplib::Request& req, httplib::Response& res, pp::Client& minerClient) {
+static void handleAccountCreate(const httplib::Request& req, httplib::Response& res, pp::ledger::Client& minerClient) {
   std::string parseErr;
   Value bodyVal = parseJsonOrEmpty(req.body, &parseErr);
   Object* bodyPtr = asObject(bodyVal);
@@ -575,59 +576,59 @@ static void handleAccountCreate(const httplib::Request& req, httplib::Response& 
     std::string pk = newPubkeyHex;
     if (pk.size() >= 2 && (pk[0] == '0' && (pk[1] == 'x' || pk[1] == 'X')))
       pk = pk.substr(2);
-    std::string decoded = pp::utl::hexDecode(pk);
-    if (decoded.size() != pp::utl::kMlDsaPublicKeyBytes) {
+    std::string decoded = pp::ledger::utl::hexDecode(pk);
+    if (decoded.size() != pp::ledger::utl::kMlDsaPublicKeyBytes) {
       setJsonError(res, 400, "newPubkey must be ML-DSA-65 public key (1952 bytes / 3904 hex chars)");
       return;
     }
     pubkeyToUse = decoded;
   } else {
-    auto pair = pp::utl::mlDsaGenerate();
+    auto pair = pp::ledger::utl::mlDsaGenerate();
     if (!pair.isOk()) {
       setJsonError(res, 500, std::string("Key generation failed: ") + pair.error().message);
       return;
     }
     pubkeyToUse = pair->publicKey;
-    privateKeyToPrint = pp::utl::hexEncode(pair->privateKey);
+    privateKeyToPrint = pp::ledger::utl::hexEncode(pair->privateKey);
   }
 
-  pp::Client::UserAccount userAccount;
+  pp::ledger::Client::UserAccount userAccount;
   userAccount.wallet.publicKeys.push_back(pubkeyToUse);
   userAccount.wallet.minSignatures = minSignatures;
-  userAccount.wallet.keyType = pp::Crypto::TK_ML_DSA_65;
+  userAccount.wallet.keyType = pp::ledger::Crypto::TK_ML_DSA_65;
   userAccount.wallet.mBalances[ID_GENESIS] = static_cast<int64_t>(amount);
   (void)metaDesc;
-  userAccount.meta = pp::AccountAttachment::emptySerialized();
+  userAccount.meta = pp::ledger::AccountAttachment::emptySerialized();
 
   // The HTTP "key" field must be the literal hex private key, never a file
-  // path: unlike the CLI, pp::utl::readPrivateKey() would happily read any
+  // path: unlike the CLI, pp::ledger::utl::readPrivateKey() would happily read any
   // local file the server process can access if the value happens to name one.
   std::string keyStr = objectString(body, "key");
   if (keyStr.size() >= 2 && (keyStr[0] == '0' && (keyStr[1] == 'x' || keyStr[1] == 'X')))
     keyStr = keyStr.substr(2);
-  std::string privateKey = pp::utl::hexDecode(keyStr);
-  if (privateKey.size() != pp::utl::kMlDsaPrivateKeyBytes) {
+  std::string privateKey = pp::ledger::utl::hexDecode(keyStr);
+  if (privateKey.size() != pp::ledger::utl::kMlDsaPrivateKeyBytes) {
     setJsonError(res, 400, "key must be ML-DSA-65 private key (4032 bytes / 8064 hex chars)");
     return;
   }
 
-  pp::Ledger::TxNewUser tx;
+  pp::ledger::Ledger::TxNewUser tx;
   tx.fromWalletId = fromWalletId;
   tx.toWalletId = toWalletId;
   tx.amount = amount;
   tx.fee = fee;
   tx.meta = userAccount.ltsToString();
   setValidationWindow(tx.idempotentId, tx.validationTsMin, tx.validationTsMax);
-  std::string payload = pp::utl::binaryPack(tx);
-  pp::Ledger::Record rec;
-  rec.type = pp::Ledger::T_NEW_USER;
+  std::string payload = pp::ledger::utl::binaryPack(tx);
+  pp::ledger::Ledger::Record rec;
+  rec.type = pp::ledger::Ledger::T_NEW_USER;
   rec.data = std::move(payload);
   auto networkId = minerClient.fetchNetworkId();
   if (!networkId) {
     setJsonError(res, 502, networkId.error().message);
     return;
   }
-  auto sigResult = pp::utl::mlDsaSign(privateKey, rec.signingMessage(networkId.value()));
+  auto sigResult = pp::ledger::utl::mlDsaSign(privateKey, rec.signingMessage(networkId.value()));
   if (!sigResult) {
     setJsonError(res, 500, std::string("Sign failed: ") + sigResult.error().message);
     return;
@@ -643,15 +644,15 @@ static void handleAccountCreate(const httplib::Request& req, httplib::Response& 
   Object resp;
   resp.setUIntForJson("newAccountId", toWalletId);
   if (!privateKeyToPrint.empty()) {
-    resp.set("publicKey", pp::utl::hexEncode(pubkeyToUse));
+    resp.set("publicKey", pp::ledger::utl::hexEncode(pubkeyToUse));
     resp.set("privateKey", privateKeyToPrint);
   }
   res.status = 201;
   res.set_content(dumpJson(resp), "application/json");
 }
 
-static void handleTxByWallet(const httplib::Request& req, httplib::Response& res, pp::Client& beaconClient) {
-  pp::Client::TxGetByWalletRequest wr;
+static void handleTxByWallet(const httplib::Request& req, httplib::Response& res, pp::ledger::Client& beaconClient) {
+  pp::ledger::Client::TxGetByWalletRequest wr;
   if (req.has_param("walletId")) {
     try {
       wr.walletId = std::stoull(req.get_param_value("walletId"));
@@ -676,7 +677,7 @@ static void handleTxByWallet(const httplib::Request& req, httplib::Response& res
   res.set_content(pp::common::io::metaToJsonString(r.value().ltsToMeta()), "application/json");
 }
 
-static void handleTxByIndex(const httplib::Request& req, httplib::Response& res, pp::Client& beaconClient) {
+static void handleTxByIndex(const httplib::Request& req, httplib::Response& res, pp::ledger::Client& beaconClient) {
   if (!req.has_param("txIndex")) {
     setJsonError(res, 400, "txIndex is required");
     return;
@@ -688,7 +689,7 @@ static void handleTxByIndex(const httplib::Request& req, httplib::Response& res,
     setJsonError(res, 400, "Invalid txIndex");
     return;
   }
-  pp::Client::TxGetByIndexRequest wr;
+  pp::ledger::Client::TxGetByIndexRequest wr;
   wr.txIndex = txIndex;
   auto r = beaconClient.fetchTransactionByIndex(wr);
   if (!r) {
@@ -708,7 +709,7 @@ static bool isHexStringStrict(const std::string& input) {
   return true;
 }
 
-static void handleTxBuild(const httplib::Request& req, httplib::Response& res, pp::Client& /*minerClient*/) {
+static void handleTxBuild(const httplib::Request& req, httplib::Response& res, pp::ledger::Client& /*minerClient*/) {
   Object body;
   std::string parseErr;
   if (!parseRequestObject(req.body, body, parseErr)) {
@@ -716,20 +717,21 @@ static void handleTxBuild(const httplib::Request& req, httplib::Response& res, p
     return;
   }
 
-  const uint16_t type = static_cast<uint16_t>(objectUint64(body, "type", pp::Ledger::T_DEFAULT));
+  const uint16_t type = static_cast<uint16_t>(objectUint64(body, "type", pp::ledger::Ledger::T_DEFAULT));
 
   uint64_t fromWalletId = 0;
   uint64_t toWalletId = 0;
   uint64_t walletId = 0;
   uint64_t tokenId = 0;
   uint64_t amount = 0;
-  if (type == pp::Ledger::T_USER_UPDATE || type == pp::Ledger::T_RENEWAL || type == pp::Ledger::T_END_USER) {
+  if (type == pp::ledger::Ledger::T_USER_UPDATE || type == pp::ledger::Ledger::T_RENEWAL ||
+      type == pp::ledger::Ledger::T_END_USER) {
     if (!body.contains("walletId")) {
       setJsonError(res, 400, "walletId is required for this transaction type");
       return;
     }
     walletId = objectUint64(body, "walletId", 0);
-  } else if (type == pp::Ledger::T_GENESIS || type == pp::Ledger::T_CONFIG) {
+  } else if (type == pp::ledger::Ledger::T_GENESIS || type == pp::ledger::Ledger::T_CONFIG) {
     // Genesis-only transactions: no wallet identifiers in payload.
   } else {
     if (!body.contains("fromWalletId") || !body.contains("toWalletId") || !body.contains("amount")) {
@@ -739,12 +741,12 @@ static void handleTxBuild(const httplib::Request& req, httplib::Response& res, p
     fromWalletId = objectUint64(body, "fromWalletId", 0);
     toWalletId = objectUint64(body, "toWalletId", 0);
     amount = objectUint64(body, "amount", 0);
-    if (type == pp::Ledger::T_DEFAULT) {
+    if (type == pp::ledger::Ledger::T_DEFAULT) {
       tokenId = objectUint64(body, "tokenId", 0);
     }
   }
 
-  pp::Ledger::TxCommon common;
+  pp::ledger::Ledger::TxCommon common;
   common.fee = objectUint64(body, "fee", 0);
 
   if (auto metaHexOpt = body.getString("metaHex")) {
@@ -754,7 +756,7 @@ static void handleTxBuild(const httplib::Request& req, httplib::Response& res, p
         setJsonError(res, 400, "metaHex must be an even-length hex string without 0x prefix");
         return;
       }
-      common.meta = pp::utl::hexDecode(metaHex);
+      common.meta = pp::ledger::utl::hexDecode(metaHex);
     }
   }
 
@@ -799,12 +801,12 @@ static void handleTxBuild(const httplib::Request& req, httplib::Response& res, p
       x.validationTsMax = validationTsMax;
     };
     switch (t) {
-      case pp::Ledger::T_GENESIS: {
-        pp::Ledger::TxGenesis x;
+      case pp::ledger::Ledger::T_GENESIS: {
+        pp::ledger::Ledger::TxGenesis x;
         fillCommon(x);
-        return pp::utl::binaryPack(x);
+        return pp::ledger::utl::binaryPack(x);
       }
-      case pp::Ledger::T_NEW_USER: {
+      case pp::ledger::Ledger::T_NEW_USER: {
         auto fill = [&](auto& x) {
           fillCommon(x);
           fillIdempotency(x);
@@ -812,36 +814,36 @@ static void handleTxBuild(const httplib::Request& req, httplib::Response& res, p
           x.toWalletId = toWalletId;
           x.amount = amount;
         };
-        pp::Ledger::TxNewUser x;
+        pp::ledger::Ledger::TxNewUser x;
         fill(x);
-        return pp::utl::binaryPack(x);
+        return pp::ledger::utl::binaryPack(x);
       }
-      case pp::Ledger::T_CONFIG: {
-        pp::Ledger::TxConfig x;
+      case pp::ledger::Ledger::T_CONFIG: {
+        pp::ledger::Ledger::TxConfig x;
         fillCommon(x);
         fillIdempotency(x);
-        return pp::utl::binaryPack(x);
+        return pp::ledger::utl::binaryPack(x);
       }
-      case pp::Ledger::T_USER_UPDATE: {
-        pp::Ledger::TxUserUpdate x;
+      case pp::ledger::Ledger::T_USER_UPDATE: {
+        pp::ledger::Ledger::TxUserUpdate x;
         fillCommon(x);
         fillIdempotency(x);
         x.walletId = walletId;
-        return pp::utl::binaryPack(x);
+        return pp::ledger::utl::binaryPack(x);
       }
-      case pp::Ledger::T_RENEWAL: {
-        pp::Ledger::TxRenewal x;
+      case pp::ledger::Ledger::T_RENEWAL: {
+        pp::ledger::Ledger::TxRenewal x;
         fillCommon(x);
         x.walletId = walletId;
-        return pp::utl::binaryPack(x);
+        return pp::ledger::utl::binaryPack(x);
       }
-      case pp::Ledger::T_END_USER: {
-        pp::Ledger::TxEndUser x;
+      case pp::ledger::Ledger::T_END_USER: {
+        pp::ledger::Ledger::TxEndUser x;
         fillCommon(x);
         x.walletId = walletId;
-        return pp::utl::binaryPack(x);
+        return pp::ledger::utl::binaryPack(x);
       }
-      case pp::Ledger::T_DEFAULT:
+      case pp::ledger::Ledger::T_DEFAULT:
       default: {
         auto fill = [&](auto& x) {
           fillCommon(x);
@@ -851,9 +853,9 @@ static void handleTxBuild(const httplib::Request& req, httplib::Response& res, p
           x.toWalletId = toWalletId;
           x.amount = amount;
         };
-        pp::Ledger::TxDefault x;
+        pp::ledger::Ledger::TxDefault x;
         fill(x);
-        return pp::utl::binaryPack(x);
+        return pp::ledger::utl::binaryPack(x);
       }
     }
   };
@@ -861,11 +863,11 @@ static void handleTxBuild(const httplib::Request& req, httplib::Response& res, p
   std::string unsignedTxPayload = packTyped(type);
   Object resp;
   resp.setJsonUInt("type", type);
-  resp.set("transactionHex", pp::utl::hexEncode(unsignedTxPayload));
+  resp.set("transactionHex", pp::ledger::utl::hexEncode(unsignedTxPayload));
   res.set_content(dumpJson(resp), "application/json");
 }
 
-static void handleTxSubmit(const httplib::Request& req, httplib::Response& res, pp::Client& minerClient) {
+static void handleTxSubmit(const httplib::Request& req, httplib::Response& res, pp::ledger::Client& minerClient) {
   Object body;
   std::string parseErr;
   if (!parseRequestObject(req.body, body, parseErr)) {
@@ -887,19 +889,19 @@ static void handleTxSubmit(const httplib::Request& req, httplib::Response& res, 
     return;
   }
 
-  const uint16_t type = static_cast<uint16_t>(objectUint64(body, "type", pp::Ledger::T_DEFAULT));
+  const uint16_t type = static_cast<uint16_t>(objectUint64(body, "type", pp::ledger::Ledger::T_DEFAULT));
   std::string transactionHex = *txHexOpt;
   if (!isHexStringStrict(transactionHex)) {
     setJsonError(res, 400, "transactionHex must be a non-empty even-length hex string without 0x prefix");
     return;
   }
-  std::string transactionPayload = pp::utl::hexDecode(transactionHex);
+  std::string transactionPayload = pp::ledger::utl::hexDecode(transactionHex);
   if (transactionPayload.empty()) {
     setJsonError(res, 400, "transactionHex failed to decode");
     return;
   }
 
-  pp::Ledger::Record rec;
+  pp::ledger::Ledger::Record rec;
   rec.type = type;
   rec.data = std::move(transactionPayload);
 
@@ -914,15 +916,15 @@ static void handleTxSubmit(const httplib::Request& req, httplib::Response& res, 
       return;
     }
     std::string sigHex = *sigHexOpt;
-    constexpr size_t kSigHexLen = pp::utl::kMlDsaSignatureBytes * 2;
+    constexpr size_t kSigHexLen = pp::ledger::utl::kMlDsaSignatureBytes * 2;
     if (!isHexStringStrict(sigHex) || sigHex.size() != kSigHexLen) {
       setJsonError(res, 400,
                    "each signature hex must be exactly " + std::to_string(kSigHexLen) +
                        " hex chars (ML-DSA-65), without 0x prefix");
       return;
     }
-    std::string sig = pp::utl::hexDecode(sigHex);
-    if (sig.size() != pp::utl::kMlDsaSignatureBytes) {
+    std::string sig = pp::ledger::utl::hexDecode(sigHex);
+    if (sig.size() != pp::ledger::utl::kMlDsaSignatureBytes) {
       setJsonError(res, 400, "signature hex failed to decode to ML-DSA-65 size");
       return;
     }
@@ -992,8 +994,9 @@ static void handleMcpSse(const httplib::Request& req, httplib::Response& res, co
       });
 }
 
-static void handleMcpMessages(const httplib::Request& req, httplib::Response& res, pp::Client& beaconClient,
-                              pp::Client& minerClient, std::map<std::string, std::shared_ptr<McpSession>>& mcpSessions,
+static void handleMcpMessages(const httplib::Request& req, httplib::Response& res, pp::ledger::Client& beaconClient,
+                              pp::ledger::Client& minerClient,
+                              std::map<std::string, std::shared_ptr<McpSession>>& mcpSessions,
                               std::mutex& mcpSessionsMutex) {
   std::string sessionId = req.get_param_value("sessionId");
   std::shared_ptr<McpSession> session;
@@ -1105,30 +1108,30 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  auto ephemeralKeys = pp::utl::mlDsaGenerate();
+  auto ephemeralKeys = pp::ledger::utl::mlDsaGenerate();
   if (!ephemeralKeys) {
     std::cerr << "Error: failed to generate ephemeral AMP identity: " << ephemeralKeys.error().message << "\n";
     return 1;
   }
-  auto ampCfg = pp::network::LedgerAmpConfigFromPrivateKey(ephemeralKeys->privateKey, 0);
+  auto ampCfg = pp::ledger::network::LedgerAmpConfigFromPrivateKey(ephemeralKeys->privateKey, 0);
   if (!ampCfg) {
     std::cerr << "Error: failed to configure AMP client: " << ampCfg.error().message << "\n";
     return 1;
   }
-  pp::network::LedgerAmpRuntime ampRuntime;
+  pp::ledger::network::LedgerAmpRuntime ampRuntime;
   if (auto started = ampRuntime.Start(*ampCfg); !started) {
     std::cerr << "Error: failed to start AMP runtime: " << started.error().message << "\n";
     return 1;
   }
 
-  pp::Client beaconClient;
+  pp::ledger::Client beaconClient;
   beaconClient.attachAmpTransport(ampRuntime, "beacon");
   if (auto dial = beaconClient.setAmpPeer("beacon", beaconMultiaddr); !dial) {
     std::cerr << "Error: failed to dial beacon: " << dial.error().message << "\n";
     return 1;
   }
 
-  pp::Client minerClient;
+  pp::ledger::Client minerClient;
   minerClient.attachAmpTransport(ampRuntime, "miner");
   if (auto dial = minerClient.setAmpPeer("miner", minerMultiaddr); !dial) {
     std::cerr << "Error: failed to dial miner: " << dial.error().message << "\n";
@@ -1137,7 +1140,7 @@ int main(int argc, char** argv) {
 
   // Nodes on /metrics: the beacon, the miner, and any other named target.
   std::vector<MetricsNode> metricsNodes{{"beacon", &beaconClient}, {"miner", &minerClient}};
-  std::vector<std::unique_ptr<pp::Client>> targetClients;
+  std::vector<std::unique_ptr<pp::ledger::Client>> targetClients;
   for (const auto& target : metricsTargets) {
     const auto eq = target.find('=');
     const std::string name = eq == std::string::npos ? std::string{} : target.substr(0, eq);
@@ -1148,7 +1151,7 @@ int main(int argc, char** argv) {
       std::cerr << "Error: --metrics-target must be NAME=MULTIADDR with a new name: " << target << "\n";
       return 1;
     }
-    auto client = std::make_unique<pp::Client>();
+    auto client = std::make_unique<pp::ledger::Client>();
     client->attachAmpTransport(ampRuntime, name);
     if (auto dial = client->setAmpPeer(name, multiaddr); !dial) {
       std::cerr << "Error: failed to dial " << name << ": " << dial.error().message << "\n";
@@ -1159,7 +1162,7 @@ int main(int argc, char** argv) {
   }
 
   // /api/chain/ reads the node on a client of its own (one call at a time).
-  pp::Client chainClient;
+  pp::ledger::Client chainClient;
   chainClient.attachAmpTransport(ampRuntime, "chain");
   if (auto dial = chainClient.setAmpPeer("chain", beaconMultiaddr); !dial) {
     std::cerr << "Error: failed to dial the node for /api/chain/: " << dial.error().message << "\n";
@@ -1223,12 +1226,12 @@ int main(int argc, char** argv) {
           [&](const httplib::Request& req, httplib::Response& res) { handleBeaconState(req, res, beaconClient); });
   registerMcpTool({"get_beacon_state",
                    "Get the current state of the pp-ledger beacon node (slot, epoch, checkpoint, stakeholders).",
-                   emptySchema(), [](const Object&, pp::Client& beacon, pp::Client&) {
+                   emptySchema(), [](const Object&, pp::ledger::Client& beacon, pp::ledger::Client&) {
                      auto r = beacon.fetchBeaconState();
                      return r ? mcpOk(metaToJsonString(r.value().ltsToMeta(), 2)) : mcpErr(r.error().message);
                    }});
   registerMcpResource({"beacon://state", "Beacon State", "Current state of the pp-ledger beacon node.",
-                       "application/json", [](pp::Client& beacon, pp::Client&) {
+                       "application/json", [](pp::ledger::Client& beacon, pp::ledger::Client&) {
                          auto r = beacon.fetchBeaconState();
                          if (!r) {
                            Object err;
@@ -1259,7 +1262,7 @@ int main(int argc, char** argv) {
           [&](const httplib::Request& req, httplib::Response& res) { handleBeaconMiners(req, res, beaconClient); });
   registerMcpTool({"list_miners",
                    "List the ids of miners currently registered with the beacon node (no network addresses).",
-                   emptySchema(), [](const Object&, pp::Client& beacon, pp::Client&) {
+                   emptySchema(), [](const Object&, pp::ledger::Client& beacon, pp::ledger::Client&) {
                      auto r = beacon.fetchMinerList();
                      if (!r)
                        return mcpErr(r.error().message);
@@ -1274,12 +1277,12 @@ int main(int argc, char** argv) {
           [&](const httplib::Request& req, httplib::Response& res) { handleMinerStatus(req, res, minerClient); });
   registerMcpTool({"get_miner_status",
                    "Get the current status of the connected miner (stake, slot leadership, pending transactions).",
-                   emptySchema(), [](const Object&, pp::Client&, pp::Client& miner) {
+                   emptySchema(), [](const Object&, pp::ledger::Client&, pp::ledger::Client& miner) {
                      auto r = miner.fetchMinerStatus();
                      return r ? mcpOk(metaToJsonString(r.value().ltsToMeta(), 2)) : mcpErr(r.error().message);
                    }});
   registerMcpResource({"miner://status", "Miner Status", "Current status of the connected miner.", "application/json",
-                       [](pp::Client&, pp::Client& miner) {
+                       [](pp::ledger::Client&, pp::ledger::Client& miner) {
                          auto r = miner.fetchMinerStatus();
                          if (!r) {
                            Object err;
@@ -1308,7 +1311,7 @@ int main(int argc, char** argv) {
     blockSchema.set("properties", props);
     blockSchema.set("required", Object::array({Value(std::string("block_id"))}));
     registerMcpTool({"get_block", "Fetch a block from the pp-ledger blockchain by its block ID.",
-                     std::move(blockSchema), [](const Object& args, pp::Client& beacon, pp::Client&) {
+                     std::move(blockSchema), [](const Object& args, pp::ledger::Client& beacon, pp::ledger::Client&) {
                        if (!args.contains("block_id"))
                          return mcpErr("block_id is required");
                        auto r = beacon.fetchBlock(objectUint64(args, "block_id", 0));

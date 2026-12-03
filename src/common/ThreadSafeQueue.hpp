@@ -6,7 +6,7 @@
 #include <optional>
 #include <queue>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * ThreadSafeQueue - A thread-safe wrapper around std::queue
@@ -94,4 +94,4 @@ private:
   std::queue<T> queue_;
 };
 
-} // namespace pp
+} // namespace pp::ledger

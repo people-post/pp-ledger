@@ -3,7 +3,7 @@
 // read and built without any network code (operation files, admin tools); Client keeps the names
 // (Client::Wallet, Client::UserAccount, Client::MinerState).
 
-#include "ledger/lib/common/Meta.h"
+#include "ledger/common/Meta.h"
 
 #include <cstdint>
 #include <map>
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Miner registration, liveness and producer key (docs/contracts/WIRE_SCHEMA.md).
@@ -124,7 +124,7 @@ struct Wallet {
     ar & mBalances & publicKeys & minSignatures & keyType & miner & recovery & domain;
   }
 
-  pp::common::Meta ltsToMeta() const;
+  pp::ledger::Meta ltsToMeta() const;
 };
 
 struct UserAccount {
@@ -142,10 +142,10 @@ struct UserAccount {
 
   std::string ltsToString() const;
   bool ltsFromString(const std::string& str);
-  pp::common::Meta ltsToMeta() const;
+  pp::ledger::Meta ltsToMeta() const;
 };
 
 std::ostream& operator<<(std::ostream& os, const Wallet& wallet);
 std::ostream& operator<<(std::ostream& os, const UserAccount& account);
 
-} // namespace pp
+} // namespace pp::ledger

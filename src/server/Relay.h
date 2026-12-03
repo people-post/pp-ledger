@@ -7,7 +7,7 @@
 #include <ostream>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Relay - a full copy of the chain from genesis, served downstream.
@@ -32,6 +32,6 @@ public:
 // Ostream operators for easy logging
 std::ostream& operator<<(std::ostream& os, const Relay::InitConfig& config);
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_RELAY_H

@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <functional>
 
-namespace pp::clock_calibration {
+namespace pp::ledger::clock_calibration {
 
 /** The beacon's clock as seen through one upstream: beacon time (ms) = local time (ms) + offsetMs. */
 struct Offset {
@@ -71,6 +71,6 @@ private:
   std::chrono::steady_clock::time_point notBefore_{};
 };
 
-} // namespace pp::clock_calibration
+} // namespace pp::ledger::clock_calibration
 
 #endif // PP_LEDGER_CLOCK_CALIBRATION_H

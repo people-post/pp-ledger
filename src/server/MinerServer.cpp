@@ -5,15 +5,15 @@
 #include "ledger/ledger/Ledger.h"
 #include "ledger/network/amp/AmpIdentity.h"
 #include "server/NetworkAnchor.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include "common/Logger.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 using pp::common::Array;
 using pp::common::asString;
@@ -682,4 +682,4 @@ MinerServer::Roe<Client::BeaconState> MinerServer::connectToBeacon() {
   return state;
 }
 
-} // namespace pp
+} // namespace pp::ledger

@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * The beacon's pending transactions. Clients submit TX_ADD to any relay or the
@@ -89,6 +89,6 @@ private:
   std::unordered_map<uint64_t, size_t> bySender_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_TX_POOL_H

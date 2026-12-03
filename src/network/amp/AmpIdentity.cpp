@@ -5,14 +5,14 @@
 #include "common/io/Json.h"
 #include "crypto/MlDsa.h"
 #include "crypto/PeerId.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <mldsa_native.h>
 
 #include <array>
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 namespace {
 
@@ -43,7 +43,7 @@ pp::Roe<LedgerAmpConfig> LedgerAmpConfigFromPrivateKey(const std::string& privat
     return pp::Error("failed to derive ML-DSA public key from secret key");
   }
 
-  auto peer_id = pp::PeerIdFromMlDsaPublicKey(identity.ml_dsa_public_key);
+  auto peer_id = pp::crypto::PeerIdFromMlDsaPublicKey(identity.ml_dsa_public_key);
   if (!peer_id) {
     return peer_id.error();
   }
@@ -79,4 +79,4 @@ pp::Roe<std::string> ParseBeaconMultiaddrString(const std::string& value) {
 }
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

@@ -1,10 +1,10 @@
 #include "ledger/chain/AccountStateTree.h"
 
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <array>
 
-namespace pp {
+namespace pp::ledger {
 namespace {
 
 std::string hashPair(const std::string& left, const std::string& right) {
@@ -123,4 +123,4 @@ void AccountStateTree::clearLeaf(uint64_t key) {
   rootHash_ = nodeHash(root_, kDepth);
 }
 
-} // namespace pp
+} // namespace pp::ledger

@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * A node that follows an upstream (Relay, Miner): it opens its ledger at a starting block, adds
@@ -56,6 +56,6 @@ protected:
   Roe<void> openLedger(const std::string& workDir, int64_t timeOffsetMs, uint64_t startingBlockId);
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_FOLLOWER_CORE_H

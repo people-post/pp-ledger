@@ -7,7 +7,7 @@
 #include <filesystem>
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 std::string StateSnapshot::ltsToString() const {
   std::ostringstream oss(std::ios::binary);
@@ -144,4 +144,4 @@ Roe<StateSnapshot> exportState(const std::string& ledgerDir, uint64_t height, co
 
 } // namespace state_export
 
-} // namespace pp
+} // namespace pp::ledger

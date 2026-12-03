@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 class Crypto {
 public:
@@ -17,6 +17,6 @@ public:
               const std::string& signature) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_CRYPTO_H

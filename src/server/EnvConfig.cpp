@@ -1,12 +1,12 @@
 #include "server/EnvConfig.h"
 #include "server/NodeFile.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
 
-namespace pp::env_config {
+namespace pp::ledger::env_config {
 
 namespace {
 
@@ -170,4 +170,4 @@ std::vector<Field> anchorFields() {
           {"PP_LEDGER_PREDECESSOR_DIR", "predecessorDir", Kind::String, "networkAnchor"}};
 }
 
-} // namespace pp::env_config
+} // namespace pp::ledger::env_config

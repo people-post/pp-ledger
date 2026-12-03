@@ -3,7 +3,7 @@
 #include "common/Module.h"
 #include <cstdint>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 /**
@@ -65,4 +65,4 @@ private:
 };
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

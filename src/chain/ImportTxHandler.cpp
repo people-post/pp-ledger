@@ -4,11 +4,11 @@
 #include "ledger/client/AccountIds.h"
 #include "ledger/chain/ErrorCodes.h"
 #include "chain/TxTyped.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 
 #include <algorithm>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<uint64_t> ImportTxHandler::getSignerAccountId(const Ledger::TypedTx& tx,
                                                             uint64_t /*slotLeaderId*/) const {
@@ -176,4 +176,4 @@ std::optional<std::string> ImportTxHandler::getUserAccountMetaForTx(const Ledger
   return user.ltsToString();
 }
 
-} // namespace pp
+} // namespace pp::ledger

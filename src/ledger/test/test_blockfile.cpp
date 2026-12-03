@@ -11,11 +11,11 @@ class FileStoreTest : public ::testing::Test {
 protected:
   std::string testDir;
   std::string testFile;
-  pp::FileStore fileStore;
-  pp::FileStore::InitConfig config;
+  pp::ledger::FileStore fileStore;
+  pp::ledger::FileStore::InitConfig config;
 
   void SetUp() override {
-    testDir = pp::test::uniqueTempPath("pp-ledger-test").string();
+    testDir = pp::ledger::test::uniqueTempPath("pp-ledger-test").string();
     testFile = testDir + "/test_block.dat";
 
     std::error_code ec;
@@ -157,7 +157,7 @@ TEST_F(FileStoreTest, ReopensPersistentFile) {
 
   // Close and reopen
   fileStore.close();
-  pp::FileStore fileStore2;
+  pp::ledger::FileStore fileStore2;
   auto reopenResult = fileStore2.mount(testFile, 1024 * 1024);
   ASSERT_TRUE(reopenResult.isOk());
 
@@ -231,8 +231,8 @@ TEST_F(FileStoreTest, MultipleFilesAreIndependent) {
   EXPECT_EQ(result1.value(), 0); // First block in file 1
 
   // Create second file
-  pp::FileStore fileStore2;
-  pp::FileStore::InitConfig config2;
+  pp::ledger::FileStore fileStore2;
+  pp::ledger::FileStore::InitConfig config2;
   config2.filepath = testFile2;
   config2.maxSize = 1024 * 1024;
   auto init2 = fileStore2.init(config2);
@@ -309,7 +309,7 @@ TEST_F(FileStoreTest, BuildBlockIndexRejectsCorruptedHugeBlockSize) {
     raw.write("junk", 4);
   }
 
-  pp::FileStore fileStore2;
+  pp::ledger::FileStore fileStore2;
   auto mountResult = fileStore2.mount(testFile, 1024 * 1024);
   ASSERT_TRUE(mountResult.isOk());
 
@@ -326,7 +326,7 @@ TEST_F(FileStoreTest, BuildBlockIndexRejectsCorruptedHugeBlockSize) {
 
 TEST_F(FileStoreTest, RequiresMinimumMaxSize) {
   // Test that init fails with max size less than 1MB
-  pp::FileStore::InitConfig smallConfig;
+  pp::ledger::FileStore::InitConfig smallConfig;
   smallConfig.filepath = testFile;
   smallConfig.maxSize = 512 * 1024; // 512KB (too small)
   auto result = fileStore.init(smallConfig);
@@ -359,7 +359,7 @@ TEST_F(FileStoreTest, MountKeepsOnlyCommittedBlocks) {
   EXPECT_TRUE(fileStore.hasUncommitted());
 
   const std::string crashed = snapshot(testFile, "crashed.dat");
-  pp::FileStore restarted;
+  pp::ledger::FileStore restarted;
   ASSERT_TRUE(restarted.mount(crashed, config.maxSize).isOk());
   EXPECT_EQ(restarted.getBlockCount(), 2u);
   EXPECT_EQ(std::filesystem::file_size(crashed), committedSize) << "the uncommitted tail is gone";
@@ -380,7 +380,7 @@ TEST_F(FileStoreTest, MountDropsATornTail) {
     std::ofstream out(testFile, std::ios::binary | std::ios::app);
     out << std::string(100, '\0'); // zeros parse as size prefixes of empty blocks
   }
-  pp::FileStore restarted;
+  pp::ledger::FileStore restarted;
   ASSERT_TRUE(restarted.mount(testFile, config.maxSize).isOk());
   EXPECT_EQ(restarted.getBlockCount(), 1u);
   EXPECT_EQ(std::filesystem::file_size(testFile), committedSize);
@@ -395,7 +395,7 @@ TEST_F(FileStoreTest, MountRefusesAHeaderAboveItsData) {
   ASSERT_TRUE(fileStore.commit().isOk());
   fileStore.close();
   std::filesystem::resize_file(testFile, std::filesystem::file_size(testFile) - 3);
-  pp::FileStore restarted;
+  pp::ledger::FileStore restarted;
   auto mounted = restarted.mount(testFile, config.maxSize);
   ASSERT_FALSE(mounted.isOk());
   EXPECT_NE(mounted.error().message.find("header commits 2"), std::string::npos) << mounted.error().message;
@@ -409,7 +409,7 @@ TEST_F(FileStoreTest, RewindIsCommitted) {
   }
   ASSERT_TRUE(fileStore.rewindTo(1).isOk());
   EXPECT_FALSE(fileStore.hasUncommitted());
-  pp::FileStore restarted;
+  pp::ledger::FileStore restarted;
   ASSERT_TRUE(restarted.mount(snapshot(testFile, "rewound.dat"), config.maxSize).isOk());
   EXPECT_EQ(restarted.getBlockCount(), 1u);
   EXPECT_EQ(restarted.readBlock(0).value(), "block-0");

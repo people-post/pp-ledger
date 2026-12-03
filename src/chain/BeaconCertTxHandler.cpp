@@ -7,7 +7,7 @@
 
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<uint64_t> BeaconCertTxHandler::getSignerAccountId(const Ledger::TypedTx& tx,
                                                                 uint64_t slotLeaderId) const {
@@ -159,4 +159,4 @@ chain_tx::Roe<void> BeaconCertTxHandler::applyBlock(const Ledger::TypedTx& tx, A
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

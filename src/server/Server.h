@@ -2,7 +2,7 @@
 #define PP_LEDGER_SERVER_H
 
 #include "ledger/client/Client.h"
-#include "ledger/lib/common/Service.h"
+#include "ledger/common/Service.h"
 #include "network/ServerAmpSupport.h"
 #include "server/BlockSync.h"
 #include "server/BlockWaitList.h"
@@ -25,7 +25,7 @@
 #include <set>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Base for role servers. The role's runLoop thread is the server thread: it
@@ -419,6 +419,6 @@ private:
   RequestQueue::Clock::time_point restartAt_{};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_SERVER_H

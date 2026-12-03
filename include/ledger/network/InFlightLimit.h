@@ -8,7 +8,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace pp::network {
+namespace pp::ledger::network {
 
 /**
  * Requests this node has in flight to each peer (dial key), at most `limit` — what the peer takes
@@ -62,6 +62,6 @@ private:
   std::unordered_map<std::string, Slot> slots_;
 };
 
-} // namespace pp::network
+} // namespace pp::ledger::network
 
 #endif // PP_LEDGER_IN_FLIGHT_LIMIT_H

@@ -12,6 +12,7 @@
 #include <string>
 
 using namespace pp;
+using namespace pp::ledger;
 
 namespace {
 

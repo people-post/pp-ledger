@@ -1,20 +1,20 @@
 #include "network/ServerAmpSupport.h"
 
-#include "ledger/lib/common/Service.h"
+#include "ledger/common/Service.h"
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 ServerAmpSupport::~ServerAmpSupport() {
   Stop();
 }
 
-pp::Service::Roe<void> ServerAmpSupport::Start(LedgerAmpConfig config, DispatchFn dispatch,
-                                               AmpLedgerServer::Options ingress) {
+pp::ledger::Service::Roe<void> ServerAmpSupport::Start(LedgerAmpConfig config, DispatchFn dispatch,
+                                                       AmpLedgerServer::Options ingress) {
   const auto read_timeout = config.rpc_read_timeout;
   auto runtime = std::make_unique<LedgerAmpRuntime>();
   if (auto started = runtime->Start(std::move(config)); !started) {
-    return pp::Service::Error(-1, started.error().message);
+    return pp::ledger::Service::Error(-1, started.error().message);
   }
   own_ = runtime.get();
   host_ = std::move(runtime);
@@ -23,11 +23,11 @@ pp::Service::Roe<void> ServerAmpSupport::Start(LedgerAmpConfig config, DispatchF
   return {};
 }
 
-pp::Service::Roe<void> ServerAmpSupport::StartHosted(HostedAmpRuntime::Host host,
-                                                     const std::chrono::milliseconds readTimeout, DispatchFn dispatch,
-                                                     AmpLedgerServer::Options ingress) {
+pp::ledger::Service::Roe<void> ServerAmpSupport::StartHosted(HostedAmpRuntime::Host host,
+                                                             const std::chrono::milliseconds readTimeout,
+                                                             DispatchFn dispatch, AmpLedgerServer::Options ingress) {
   if (!host.runtime) {
-    return pp::Service::Error(-1, "No host Amp runtime");
+    return pp::ledger::Service::Error(-1, "No host Amp runtime");
   }
   auto hosted = std::make_unique<HostedAmpRuntime>(std::move(host));
   hosted_ = hosted.get();
@@ -64,4 +64,4 @@ void ServerAmpSupport::Stop() {
 }
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

@@ -5,7 +5,7 @@
 #include "amp/L1/Types.h"
 #include "amp/link/AdpMultiaddr.h"
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 LedgerAmpRuntime::~LedgerAmpRuntime() {
@@ -167,4 +167,4 @@ void LedgerAmpRuntime::PumpLoop() {
 }
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

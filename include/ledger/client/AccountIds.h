@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Well-known ledger account ids (shared by client envelope validation and
@@ -42,6 +42,6 @@ struct AccountIds {
   constexpr static uint64_t INITIAL_TOKEN_SUPPLY = 1ULL << 30;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

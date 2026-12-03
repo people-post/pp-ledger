@@ -1,9 +1,9 @@
 #include "ledger/chain/Types.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 std::ostream& operator<<(std::ostream& os, const CheckpointConfig& config) {
   os << "CheckpointConfig{minBlocks: " << config.minBlocks << ", minAgeSeconds: " << config.minAgeSeconds << "}";
@@ -150,4 +150,4 @@ bool GenesisAccountMeta::ltsFromString(const std::string& str) {
   return true;
 }
 
-} // namespace pp
+} // namespace pp::ledger

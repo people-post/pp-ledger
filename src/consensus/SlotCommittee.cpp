@@ -1,13 +1,13 @@
 #include "ledger/consensus/SlotCommittee.h"
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include <algorithm>
 #include <chrono>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 SlotCommittee::SlotCommittee() {}
@@ -320,4 +320,4 @@ bool SlotCommittee::validateBlockTiming(int64_t blockTimestamp, uint64_t slot) c
 }
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

@@ -1,7 +1,7 @@
 #include "server/Relay.h"
 #include "common/Logger.h"
 
-namespace pp {
+namespace pp::ledger {
 
 std::ostream& operator<<(std::ostream& os, const Relay::InitConfig& config) {
   os << "InitConfig{workDir=\"" << config.workDir << "\", "
@@ -24,4 +24,4 @@ Relay::Roe<void> Relay::init(const InitConfig& config) {
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

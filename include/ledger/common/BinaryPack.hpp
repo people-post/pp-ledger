@@ -2,10 +2,10 @@
 
 #include "common/BinaryPack.hpp"
 
-namespace pp {
+namespace pp::ledger {
 namespace utl {
 
-/** Compat wrappers: ledger call sites use pp::utl::*; implementation is pp::. */
+/** Compat wrappers: ledger call sites use pp::ledger::utl::*; implementation is pp::. */
 template <typename T>
 std::string binaryPack(const T& t) {
   return ::pp::binaryPack(t);
@@ -17,4 +17,4 @@ Roe<T> binaryUnpack(const std::string& data) {
 }
 
 } // namespace utl
-} // namespace pp
+} // namespace pp::ledger

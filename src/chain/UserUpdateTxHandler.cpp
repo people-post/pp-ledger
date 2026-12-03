@@ -7,7 +7,7 @@
 
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<size_t> UserUpdateTxHandler::getBillableCustomMetaSizeForFee(const BlockChainConfig& config,
                                                                            const Ledger::TypedTx& tx) const {
@@ -79,4 +79,4 @@ std::optional<std::string> UserUpdateTxHandler::getUserAccountMetaForTx(const Le
   return p->meta;
 }
 
-} // namespace pp
+} // namespace pp::ledger

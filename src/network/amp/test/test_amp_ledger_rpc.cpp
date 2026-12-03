@@ -12,7 +12,7 @@
 #include "amp/link/Types.h"
 #include "ledger/client/Client.h"
 #include "crypto/MlDsa.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -26,10 +26,10 @@
 #include <vector>
 
 namespace {
-using pp::utl::binaryUnpack;
+using pp::ledger::utl::binaryUnpack;
 
 pp::Roe<std::string> DeriveTestPeerId(const pp::amp::ByteVector& identity_public_key) {
-  if (identity_public_key.size() != pp::kMlDsa65PublicKeyBytes) {
+  if (identity_public_key.size() != pp::crypto::kMlDsa65PublicKeyBytes) {
     return pp::Error("invalid ML-DSA-65 public key size");
   }
   unsigned char hash[crypto_generichash_BYTES_MIN];
@@ -73,8 +73,8 @@ struct RpcHarness {
     h->ep_b = std::make_unique<pp::adp::Endpoint>(h->io_b, h->clock);
     h->ep_b->SetAcceptEnabled(true);
 
-    auto alice_keys = pp::MlDsa::GenerateKeyPair();
-    auto bob_keys = pp::MlDsa::GenerateKeyPair();
+    auto alice_keys = pp::crypto::MlDsa::GenerateKeyPair();
+    auto bob_keys = pp::crypto::MlDsa::GenerateKeyPair();
     if (!alice_keys || !bob_keys) {
       return pp::Error("keygen failed");
     }
@@ -150,9 +150,9 @@ TEST_F(AmpLedgerRpcTest, RoundTripEcho) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
 
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
 
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
 
   const std::string payload = "ledger-rpc-payload";
   auto response = transport.roundTrip(payload, std::chrono::seconds(5));
@@ -167,7 +167,7 @@ TEST_F(AmpLedgerRpcTest, ServerDropsChannelThatNeverSends) {
   ASSERT_TRUE(created.isOk());
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
-  pp::network::AmpLedgerServer::Bind(
+  pp::ledger::network::AmpLedgerServer::Bind(
       h->runtime_b->Links(), [](const std::string& body) { return body; }, {}, {}, std::chrono::milliseconds(2000));
 
   std::optional<uint32_t> channel;
@@ -208,8 +208,8 @@ TEST_F(AmpLedgerRpcTest, AMebibyteTravels) {
   ASSERT_TRUE(created.isOk());
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
   const std::string payload(1024 * 1024, 'm');
   auto response = transport.roundTrip(payload, std::chrono::seconds(30));
   ASSERT_TRUE(response.isOk()) << response.error().message;
@@ -223,7 +223,7 @@ TEST_F(AmpLedgerRpcTest, APeerHasAFewRequestsArrivingAtOnce) {
   ASSERT_TRUE(created.isOk());
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
-  pp::network::AmpLedgerServer::Bind(
+  pp::ledger::network::AmpLedgerServer::Bind(
       h->runtime_b->Links(), [](const std::string& body) { return body; }, {}, {}, std::chrono::milliseconds(60000));
   std::vector<uint32_t> channels;
   for (size_t i = 0; i <= pp::ledger::rpc::kMaxReceivingPerPeer; ++i) {
@@ -257,7 +257,7 @@ TEST_F(AmpLedgerRpcTest, APeerHasFewerLargeRequestsArrivingAtOnce) {
   ASSERT_TRUE(created.isOk());
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
-  pp::network::AmpLedgerServer::Bind(
+  pp::ledger::network::AmpLedgerServer::Bind(
       h->runtime_b->Links(), [](const std::string& body) { return body; }, {}, {}, std::chrono::milliseconds(60000));
   std::vector<uint32_t> channels;
   for (size_t i = 0; i <= pp::ledger::rpc::kMaxBulkReceivingPerPeer; ++i) {
@@ -283,25 +283,25 @@ TEST_F(AmpLedgerRpcTest, APeerHasFewerLargeRequestsArrivingAtOnce) {
 
 namespace {
 
-std::string RefusalName(const pp::network::AmpLedgerServer::Refusal why) {
+std::string RefusalName(const pp::ledger::network::AmpLedgerServer::Refusal why) {
   switch (why) {
-    case pp::network::AmpLedgerServer::Refusal::NotAllowed:
+    case pp::ledger::network::AmpLedgerServer::Refusal::NotAllowed:
       return "not allowed";
-    case pp::network::AmpLedgerServer::Refusal::PeerBusy:
+    case pp::ledger::network::AmpLedgerServer::Refusal::PeerBusy:
       return "peer busy";
-    case pp::network::AmpLedgerServer::Refusal::NodeBusy:
+    case pp::ledger::network::AmpLedgerServer::Refusal::NodeBusy:
       return "node busy";
   }
   return "";
 }
 
 /** Echo server with `options`; counts the requests it was handed. */
-void BindEcho(pp::amp::PeerLinkManager& links, pp::network::AmpLedgerServer::Options options,
+void BindEcho(pp::amp::PeerLinkManager& links, pp::ledger::network::AmpLedgerServer::Options options,
               std::atomic<int>& handled) {
   options.refusal = RefusalName;
-  pp::network::AmpLedgerServer::BindAsync(
+  pp::ledger::network::AmpLedgerServer::BindAsync(
       links,
-      [&handled](std::string, std::string body, pp::network::AmpLedgerServer::Reply reply) {
+      [&handled](std::string, std::string body, pp::ledger::network::AmpLedgerServer::Reply reply) {
         ++handled;
         reply(std::move(body));
       },
@@ -318,10 +318,10 @@ TEST_F(AmpLedgerRpcTest, ALargeRequestPastTheNodesShareIsAnsweredAtOnce) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
   std::atomic<int> handled{0};
-  pp::network::AmpLedgerServer::Options options;
+  pp::ledger::network::AmpLedgerServer::Options options;
   options.bulkTotal = 0;
   BindEcho(h->runtime_b->Links(), std::move(options), handled);
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
 
   auto refused = transport.roundTrip(std::string(1024 * 1024, 'm'), std::chrono::seconds(30));
   ASSERT_TRUE(refused.isOk()) << refused.error().message;
@@ -339,26 +339,26 @@ TEST_F(AmpLedgerRpcTest, ALargeRequestHoldsItsPlaceUntilAnswered) {
   ASSERT_TRUE(created.isOk());
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
-  std::vector<pp::network::AmpLedgerServer::Reply> pending;
-  pp::network::AmpLedgerServer::Options options;
+  std::vector<pp::ledger::network::AmpLedgerServer::Reply> pending;
+  pp::ledger::network::AmpLedgerServer::Options options;
   options.bulkTotal = 1;
   options.refusal = RefusalName;
-  pp::network::AmpLedgerServer::BindAsync(
+  pp::ledger::network::AmpLedgerServer::BindAsync(
       h->runtime_b->Links(),
-      [&pending](std::string, std::string, pp::network::AmpLedgerServer::Reply reply) {
+      [&pending](std::string, std::string, pp::ledger::network::AmpLedgerServer::Reply reply) {
         pending.push_back(std::move(reply)); // answered later
       },
       std::move(options));
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
   // A block: chain work, so the client sends two at once (forwarded requests keep one place free).
-  pp::Client::Request block;
-  block.version = pp::Client::Request::VERSION;
-  block.type = pp::Client::T_REQ_BLOCK_ADD;
+  pp::ledger::Client::Request block;
+  block.version = pp::ledger::Client::Request::VERSION;
+  block.type = pp::ledger::Client::T_REQ_BLOCK_ADD;
   block.payload = std::string(pp::ledger::rpc::kMaxSmallRequestBytes + 1, 'm');
-  const std::string large = pp::utl::binaryPack(block);
+  const std::string large = pp::ledger::utl::binaryPack(block);
 
   std::optional<std::string> first;
-  transport.roundTripAsync(large, std::chrono::seconds(30), [&first](pp::ILedgerTransport::Roe<std::string> r) {
+  transport.roundTripAsync(large, std::chrono::seconds(30), [&first](pp::ledger::ILedgerTransport::Roe<std::string> r) {
     first = r ? r.value() : "error: " + r.error().message;
   });
   for (size_t i = 0; i < 2000 && pending.empty(); ++i) {
@@ -376,7 +376,7 @@ TEST_F(AmpLedgerRpcTest, ALargeRequestHoldsItsPlaceUntilAnswered) {
   }
   EXPECT_EQ(first, "done");
   std::optional<std::string> third;
-  transport.roundTripAsync(large, std::chrono::seconds(30), [&third](pp::ILedgerTransport::Roe<std::string> r) {
+  transport.roundTripAsync(large, std::chrono::seconds(30), [&third](pp::ledger::ILedgerTransport::Roe<std::string> r) {
     third = r ? r.value() : "error: " + r.error().message;
   });
   for (size_t i = 0; i < 2000 && pending.size() < 2; ++i) {
@@ -393,40 +393,40 @@ TEST_F(AmpLedgerRpcTest, PastTheWaitingLimitARequestIsBusyAtOnce) {
   ASSERT_TRUE(created.isOk());
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
-  std::vector<pp::network::AmpLedgerServer::Reply> pending; // never answered
-  pp::network::AmpLedgerServer::BindAsync(
+  std::vector<pp::ledger::network::AmpLedgerServer::Reply> pending; // never answered
+  pp::ledger::network::AmpLedgerServer::BindAsync(
       h->runtime_b->Links(),
-      [&pending](std::string, std::string, pp::network::AmpLedgerServer::Reply reply) {
+      [&pending](std::string, std::string, pp::ledger::network::AmpLedgerServer::Reply reply) {
         pending.push_back(std::move(reply));
       },
-      pp::network::AmpLedgerServer::Options{});
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+      pp::ledger::network::AmpLedgerServer::Options{});
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
   auto request = [](uint32_t type) {
-    pp::Client::Request r;
-    r.version = pp::Client::Request::VERSION;
+    pp::ledger::Client::Request r;
+    r.version = pp::ledger::Client::Request::VERSION;
     r.type = type;
-    return pp::utl::binaryPack(r);
+    return pp::ledger::utl::binaryPack(r);
   };
   const size_t normal =
       pp::ledger::rpc::kMaxReceivingPerPeer - pp::ledger::rpc::kReservedForDuties + pp::ledger::rpc::kMaxWaitingPerPeer;
   size_t answered = 0;
   for (size_t i = 0; i < normal; ++i) {
-    transport.roundTripAsync(request(pp::Client::T_REQ_ACCOUNT_GET), std::chrono::seconds(30),
-                             [&answered](pp::ILedgerTransport::Roe<std::string>) { ++answered; });
+    transport.roundTripAsync(request(pp::ledger::Client::T_REQ_ACCOUNT_GET), std::chrono::seconds(30),
+                             [&answered](pp::ledger::ILedgerTransport::Roe<std::string>) { ++answered; });
   }
-  std::optional<pp::ILedgerTransport::Roe<std::string>> busy;
-  transport.roundTripAsync(request(pp::Client::T_REQ_ACCOUNT_GET), std::chrono::seconds(30),
-                           [&busy](pp::ILedgerTransport::Roe<std::string> r) { busy = std::move(r); });
-  std::optional<pp::ILedgerTransport::Roe<std::string>> duty;
-  transport.roundTripAsync(request(pp::Client::T_REQ_BLOCK_GET), std::chrono::seconds(30),
-                           [&duty](pp::ILedgerTransport::Roe<std::string> r) { duty = std::move(r); });
+  std::optional<pp::ledger::ILedgerTransport::Roe<std::string>> busy;
+  transport.roundTripAsync(request(pp::ledger::Client::T_REQ_ACCOUNT_GET), std::chrono::seconds(30),
+                           [&busy](pp::ledger::ILedgerTransport::Roe<std::string> r) { busy = std::move(r); });
+  std::optional<pp::ledger::ILedgerTransport::Roe<std::string>> duty;
+  transport.roundTripAsync(request(pp::ledger::Client::T_REQ_BLOCK_GET), std::chrono::seconds(30),
+                           [&duty](pp::ledger::ILedgerTransport::Roe<std::string> r) { duty = std::move(r); });
   const size_t started = pp::ledger::rpc::kMaxReceivingPerPeer - pp::ledger::rpc::kReservedForDuties + 1;
   for (size_t i = 0; i < 400 && (!busy || pending.size() < started); ++i) {
     h->PumpBoth();
   }
   ASSERT_TRUE(busy);
   ASSERT_FALSE(busy->isOk());
-  EXPECT_EQ(busy->error().code, pp::Client::E_BUSY);
+  EXPECT_EQ(busy->error().code, pp::ledger::Client::E_BUSY);
   EXPECT_EQ(answered, 0u) << "the others wait their turn";
   EXPECT_FALSE(duty) << "chain work is not refused: it has its own places";
   EXPECT_EQ(pending.size(), started) << "the normal requests in flight, and the duty in a reserved place";
@@ -441,13 +441,13 @@ TEST_F(AmpLedgerRpcTest, AStrangersLargeRequestIsRefusedWhenItsChannelOpens) {
   ASSERT_TRUE(h->Associate());
   std::atomic<int> handled{0};
   std::string asked;
-  pp::network::AmpLedgerServer::Options options;
+  pp::ledger::network::AmpLedgerServer::Options options;
   options.admit = [&asked](const std::string& peer) {
     asked = peer;
     return false;
   };
   BindEcho(h->runtime_b->Links(), std::move(options), handled);
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
 
   auto refused =
       transport.roundTrip(std::string(pp::ledger::rpc::kMaxSmallRequestBytes + 1, 'm'), std::chrono::seconds(30));
@@ -499,32 +499,32 @@ TEST_F(AmpLedgerRpcTest, ClientRequestRoundTrip) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
 
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) {
-    auto req = pp::utl::binaryUnpack<pp::Client::Request>(body);
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) {
+    auto req = pp::ledger::utl::binaryUnpack<pp::ledger::Client::Request>(body);
     if (!req) {
-      pp::Client::Response err;
-      err.version = pp::Client::Response::VERSION;
+      pp::ledger::Client::Response err;
+      err.version = pp::ledger::Client::Response::VERSION;
       err.errorCode = 1;
       err.payload = req.error().message;
-      return pp::utl::binaryPack(err);
+      return pp::ledger::utl::binaryPack(err);
     }
-    pp::Client::Response resp;
-    resp.version = pp::Client::Response::VERSION;
+    pp::ledger::Client::Response resp;
+    resp.version = pp::ledger::Client::Response::VERSION;
     resp.errorCode = 0;
     resp.payload = req->payload;
-    return pp::utl::binaryPack(resp);
+    return pp::ledger::utl::binaryPack(resp);
   });
 
-  pp::Client::Request request;
-  request.version = pp::Client::Request::VERSION;
+  pp::ledger::Client::Request request;
+  request.version = pp::ledger::Client::Request::VERSION;
   request.type = 42;
   request.payload = "hello-ledger";
 
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
-  auto framed = transport.roundTrip(pp::utl::binaryPack(request), std::chrono::seconds(5));
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  auto framed = transport.roundTrip(pp::ledger::utl::binaryPack(request), std::chrono::seconds(5));
   ASSERT_TRUE(framed.isOk()) << framed.error().message;
 
-  auto unpacked = pp::utl::binaryUnpack<pp::Client::Response>(framed.value());
+  auto unpacked = pp::ledger::utl::binaryUnpack<pp::ledger::Client::Response>(framed.value());
   ASSERT_TRUE(unpacked.isOk());
   EXPECT_EQ(unpacked->errorCode, 0);
   EXPECT_EQ(unpacked->payload, request.payload);
@@ -536,13 +536,13 @@ TEST_F(AmpLedgerRpcTest, RoundTripFailsWhenDatagramsDropped) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
 
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
 
   // Drop every outbound datagram from the client after association so the RPC
   // cannot complete — in-process stand-in for L-NET-LOSS (purpose catalog).
   h->io_a->SetDropRate(1.0);
 
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
   auto response = transport.roundTrip("should-not-arrive", std::chrono::milliseconds(200));
   EXPECT_TRUE(response.isError()) << "expected timeout/failure under total loss";
 }
@@ -553,8 +553,8 @@ TEST_F(AmpLedgerRpcTest, SuccessThenLossFailsSecondRoundTrip) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
 
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
 
   auto first = transport.roundTrip("ok-before-loss", std::chrono::seconds(5));
   ASSERT_TRUE(first.isOk()) << first.error().message;
@@ -577,8 +577,8 @@ TEST_F(AmpLedgerRpcTest, RoundTripSurvivesReorderWindow) {
   h->io_a->SetRngSeed(0);
   h->io_b->SetRngSeed(1);
 
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() {
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() {
     h->PumpBoth();
     // Drive may emit several datagrams; flush after so held packets still make progress.
     h->io_a->FlushReorder();
@@ -603,8 +603,8 @@ TEST_F(AmpLedgerRpcTest, RoundTripSurvivesDatagramDuplication) {
   h->io_a->SetRngSeed(3);
   h->io_b->SetRngSeed(4);
 
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) { return body; });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
 
   auto response = transport.roundTrip("dup-datagram-payload", std::chrono::seconds(5));
   ASSERT_TRUE(response.isOk()) << response.error().message;
@@ -618,14 +618,14 @@ TEST_F(AmpLedgerRpcTest, ClientRejectsOversizeRequest) {
   ASSERT_TRUE(h->Associate());
 
   bool handler_called = false;
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [&](const std::string& body) {
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [&](const std::string& body) {
     handler_called = true;
     return body;
   });
 
   // L-ADV-INGRESS: AmpLedgerTransport refuses bodies above kMaxMessageBytes.
   const std::string huge(pp::ledger::rpc::kMaxMessageBytes + 1, 'x');
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
   auto response = transport.roundTrip(huge, std::chrono::seconds(2));
   EXPECT_TRUE(response.isError());
   EXPECT_FALSE(handler_called);
@@ -638,27 +638,27 @@ TEST_F(AmpLedgerRpcTest, TruncatedClientRequestReturnsErrorResponse) {
   ASSERT_TRUE(h->Associate());
 
   // L-ADV-INGRESS: malformed / truncated Client::Request is rejected cleanly.
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) {
-    auto req = pp::utl::binaryUnpack<pp::Client::Request>(body);
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [](const std::string& body) {
+    auto req = pp::ledger::utl::binaryUnpack<pp::ledger::Client::Request>(body);
     if (!req) {
-      pp::Client::Response err;
-      err.version = pp::Client::Response::VERSION;
+      pp::ledger::Client::Response err;
+      err.version = pp::ledger::Client::Response::VERSION;
       err.errorCode = 1;
       err.payload = req.error().message;
-      return pp::utl::binaryPack(err);
+      return pp::ledger::utl::binaryPack(err);
     }
-    pp::Client::Response resp;
-    resp.version = pp::Client::Response::VERSION;
+    pp::ledger::Client::Response resp;
+    resp.version = pp::ledger::Client::Response::VERSION;
     resp.errorCode = 0;
     resp.payload = req->payload;
-    return pp::utl::binaryPack(resp);
+    return pp::ledger::utl::binaryPack(resp);
   });
 
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
   auto framed = transport.roundTrip(std::string("\x01\x02\x03", 3), std::chrono::seconds(5));
   ASSERT_TRUE(framed.isOk()) << framed.error().message;
 
-  auto unpacked = pp::utl::binaryUnpack<pp::Client::Response>(framed.value());
+  auto unpacked = pp::ledger::utl::binaryUnpack<pp::ledger::Client::Response>(framed.value());
   ASSERT_TRUE(unpacked.isOk());
   EXPECT_NE(unpacked->errorCode, 0);
   EXPECT_FALSE(unpacked->payload.empty());
@@ -671,12 +671,12 @@ TEST_F(AmpLedgerRpcTest, IdenticalRequestReplayIsIdempotentEcho) {
   ASSERT_TRUE(h->Associate());
 
   size_t handler_calls = 0;
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [&](const std::string& body) {
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), [&](const std::string& body) {
     ++handler_calls;
     return body;
   });
 
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
   const std::string payload = "replay-same-body";
   auto first = transport.roundTrip(payload, std::chrono::seconds(5));
   auto second = transport.roundTrip(payload, std::chrono::seconds(5));
@@ -689,27 +689,27 @@ TEST_F(AmpLedgerRpcTest, IdenticalRequestReplayIsIdempotentEcho) {
 
 // Mirrors Server::handleRequest unpack + BeaconServer unsupported-type path.
 std::string DispatchClientRequestOrReject(const std::string& body) {
-  auto req = pp::utl::binaryUnpack<pp::Client::Request>(body);
+  auto req = pp::ledger::utl::binaryUnpack<pp::ledger::Client::Request>(body);
   if (!req) {
-    pp::Client::Response err;
-    err.version = pp::Client::Response::VERSION;
+    pp::ledger::Client::Response err;
+    err.version = pp::ledger::Client::Response::VERSION;
     err.errorCode = 1;
     err.payload = req.error().message;
-    return pp::utl::binaryPack(err);
+    return pp::ledger::utl::binaryPack(err);
   }
   // Only STATUS is treated as supported in this ingress fixture.
-  if (req->type != pp::Client::T_REQ_STATUS) {
-    pp::Client::Response err;
-    err.version = pp::Client::Response::VERSION;
+  if (req->type != pp::ledger::Client::T_REQ_STATUS) {
+    pp::ledger::Client::Response err;
+    err.version = pp::ledger::Client::Response::VERSION;
     err.errorCode = 1;
     err.payload = "Unsupported request type: " + std::to_string(req->type);
-    return pp::utl::binaryPack(err);
+    return pp::ledger::utl::binaryPack(err);
   }
-  pp::Client::Response resp;
-  resp.version = pp::Client::Response::VERSION;
+  pp::ledger::Client::Response resp;
+  resp.version = pp::ledger::Client::Response::VERSION;
   resp.errorCode = 0;
   resp.payload = req->payload;
-  return pp::utl::binaryPack(resp);
+  return pp::ledger::utl::binaryPack(resp);
 }
 
 TEST_F(AmpLedgerRpcTest, EmptyRequestBodyReturnsErrorResponse) {
@@ -718,12 +718,12 @@ TEST_F(AmpLedgerRpcTest, EmptyRequestBodyReturnsErrorResponse) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
 
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), DispatchClientRequestOrReject);
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), DispatchClientRequestOrReject);
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
 
   auto framed = transport.roundTrip(std::string{}, std::chrono::seconds(5));
   ASSERT_TRUE(framed.isOk()) << framed.error().message;
-  auto unpacked = pp::utl::binaryUnpack<pp::Client::Response>(framed.value());
+  auto unpacked = pp::ledger::utl::binaryUnpack<pp::ledger::Client::Response>(framed.value());
   ASSERT_TRUE(unpacked.isOk());
   EXPECT_TRUE(unpacked->isError());
   EXPECT_FALSE(unpacked->payload.empty());
@@ -735,17 +735,17 @@ TEST_F(AmpLedgerRpcTest, UnknownRequestTypeReturnsErrorResponse) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
 
-  pp::network::AmpLedgerServer::Bind(h->runtime_b->Links(), DispatchClientRequestOrReject);
-  pp::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
+  pp::ledger::network::AmpLedgerServer::Bind(h->runtime_b->Links(), DispatchClientRequestOrReject);
+  pp::ledger::AmpLedgerTransport transport(*h->runtime_a, "b", [&h]() { h->PumpBoth(); });
 
-  pp::Client::Request request;
-  request.version = pp::Client::Request::VERSION;
+  pp::ledger::Client::Request request;
+  request.version = pp::ledger::Client::Request::VERSION;
   request.type = 0xDEADBEEFu;
   request.payload = "nope";
 
-  auto framed = transport.roundTrip(pp::utl::binaryPack(request), std::chrono::seconds(5));
+  auto framed = transport.roundTrip(pp::ledger::utl::binaryPack(request), std::chrono::seconds(5));
   ASSERT_TRUE(framed.isOk()) << framed.error().message;
-  auto unpacked = pp::utl::binaryUnpack<pp::Client::Response>(framed.value());
+  auto unpacked = pp::ledger::utl::binaryUnpack<pp::ledger::Client::Response>(framed.value());
   ASSERT_TRUE(unpacked.isOk());
   EXPECT_TRUE(unpacked->isError());
   EXPECT_NE(unpacked->payload.find("Unsupported request type"), std::string::npos);
@@ -766,12 +766,12 @@ pp::amp::PeerLinkConfig TestLinkConfig() {
   return link_cfg;
 }
 
-pp::Roe<pp::network::LedgerAmpConfig> TestAmpConfig() {
-  auto keys = pp::MlDsa::GenerateKeyPair();
+pp::Roe<pp::ledger::network::LedgerAmpConfig> TestAmpConfig() {
+  auto keys = pp::crypto::MlDsa::GenerateKeyPair();
   if (!keys) {
     return pp::Error("keygen failed");
   }
-  pp::network::LedgerAmpConfig cfg;
+  pp::ledger::network::LedgerAmpConfig cfg;
   cfg.identity.ml_dsa_secret_key = std::move(keys->secret_key);
   cfg.identity.ml_dsa_public_key = std::move(keys->public_key);
   auto id = DeriveTestPeerId(cfg.identity.ml_dsa_public_key);
@@ -788,8 +788,8 @@ struct ThreadedPair {
   std::shared_ptr<pp::adp::MemoryDatagramHub> hub = pp::adp::MemoryDatagramIo::MakeHub();
   std::shared_ptr<pp::adp::MemoryDatagramIo> io_a;
   std::shared_ptr<pp::adp::MemoryDatagramIo> io_b;
-  pp::network::LedgerAmpRuntime a;
-  pp::network::LedgerAmpRuntime b;
+  pp::ledger::network::LedgerAmpRuntime a;
+  pp::ledger::network::LedgerAmpRuntime b;
 
   pp::Roe<void> Start() {
     io_a = std::make_shared<pp::adp::MemoryDatagramIo>(hub, pp::adp::IpEndpoint::V4(10, 1, 0, 1, 1000));
@@ -802,7 +802,7 @@ struct ThreadedPair {
     if (auto r = b.StartForTest(io_b, std::make_shared<pp::adp::WallClock>(), std::move(*cfg_b)); !r) {
       return r;
     }
-    pp::network::AmpLedgerServer::Bind(
+    pp::ledger::network::AmpLedgerServer::Bind(
         b.links(), [](const std::string& body) { return body; }, {},
         [this](std::function<void()> task) { b.post(std::move(task)); });
     return a.StartForTest(io_a, std::make_shared<pp::adp::WallClock>(), std::move(*cfg_a));
@@ -824,7 +824,7 @@ struct ThreadedPair {
 TEST_F(AmpLedgerRpcTest, ThreadedRoundTripsFromManyCallerThreads) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
 
   constexpr int kThreads = 4;
@@ -853,7 +853,7 @@ TEST_F(AmpLedgerRpcTest, ThreadedRoundTripsFromManyCallerThreads) {
 TEST_F(AmpLedgerRpcTest, ThreadedTimeoutThenRecovery) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
   ASSERT_TRUE(transport.roundTrip("warm-up", std::chrono::seconds(5)).isOk());
 
@@ -871,7 +871,7 @@ TEST_F(AmpLedgerRpcTest, ThreadedTimeoutThenRecovery) {
 TEST_F(AmpLedgerRpcTest, ThreadedRoundTripOnPumpThreadIsRefused) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
 
   std::promise<std::string> error;
@@ -887,13 +887,14 @@ TEST_F(AmpLedgerRpcTest, ThreadedRoundTripOnPumpThreadIsRefused) {
 TEST_F(AmpLedgerRpcTest, ThreadedAsyncRoundTripCompletesOnIoLane) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
 
   std::promise<std::pair<std::string, bool>> done;
-  transport.roundTripAsync("async-payload", std::chrono::seconds(5), [&](pp::ILedgerTransport::Roe<std::string> r) {
-    done.set_value({r ? r.value() : r.error().message, pair.a.onIoThread()});
-  });
+  transport.roundTripAsync("async-payload", std::chrono::seconds(5),
+                           [&](pp::ledger::ILedgerTransport::Roe<std::string> r) {
+                             done.set_value({r ? r.value() : r.error().message, pair.a.onIoThread()});
+                           });
   auto f = done.get_future();
   ASSERT_EQ(f.wait_for(std::chrono::seconds(10)), std::future_status::ready);
   auto [body, onIoLane] = f.get();
@@ -904,7 +905,7 @@ TEST_F(AmpLedgerRpcTest, ThreadedAsyncRoundTripCompletesOnIoLane) {
 // load-resilience lr6: at most `limit` started per peer; the rest start in order as places free up,
 // and one that gave up while waiting is skipped.
 TEST(InFlightLimitTest, StartsInOrderAsPlacesFreeUp) {
-  pp::network::InFlightLimit limit(2);
+  pp::ledger::network::InFlightLimit limit(2);
   std::vector<int> started;
   std::vector<bool> live(5, true);
   for (int i = 0; i < 5; ++i) {
@@ -928,11 +929,12 @@ TEST(InFlightLimitTest, StartsInOrderAsPlacesFreeUp) {
 
 // lr8 (LR009): a node's own chain work keeps places its forwards cannot take, and goes first.
 TEST(InFlightLimitTest, DutiesHaveReservedPlacesAndGoFirst) {
-  using Class = pp::network::InFlightLimit::Class;
-  pp::network::InFlightLimit limit(4, /*reserved=*/1);
+  using Class = pp::ledger::network::InFlightLimit::Class;
+  pp::ledger::network::InFlightLimit limit(4, /*reserved=*/1);
   std::vector<std::string> started;
   auto waiter = [&started](std::string name) {
-    return pp::network::InFlightLimit::Waiter{[]() { return true; }, [&started, name]() { started.push_back(name); }};
+    return pp::ledger::network::InFlightLimit::Waiter{[]() { return true; },
+                                                      [&started, name]() { started.push_back(name); }};
   };
   for (int i = 0; i < 5; ++i) {
     EXPECT_TRUE(limit.run("p", waiter("n" + std::to_string(i)), Class::Normal));
@@ -953,9 +955,9 @@ TEST(InFlightLimitTest, DutiesHaveReservedPlacesAndGoFirst) {
 // lr8 (LR009): past `maxWaiting`, a normal request is refused at once — its caller answers busy now
 // instead of letting it wait out its deadline; a duty always waits.
 TEST(InFlightLimitTest, NormalRequestsWaitBoundedDutiesAlways) {
-  using Class = pp::network::InFlightLimit::Class;
-  pp::network::InFlightLimit limit(1, /*reserved=*/0, /*maxWaiting=*/2);
-  auto waiter = []() { return pp::network::InFlightLimit::Waiter{[]() { return true; }, []() {}}; };
+  using Class = pp::ledger::network::InFlightLimit::Class;
+  pp::ledger::network::InFlightLimit limit(1, /*reserved=*/0, /*maxWaiting=*/2);
+  auto waiter = []() { return pp::ledger::network::InFlightLimit::Waiter{[]() { return true; }, []() {}}; };
   EXPECT_TRUE(limit.run("p", waiter()));
   EXPECT_TRUE(limit.run("p", waiter()));
   EXPECT_TRUE(limit.run("p", waiter()));
@@ -970,7 +972,7 @@ TEST(InFlightLimitTest, NormalRequestsWaitBoundedDutiesAlways) {
 TEST_F(AmpLedgerRpcTest, ThreadedBurstPastThePerPeerLimitWaitsItsTurn) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
   ASSERT_TRUE(transport.roundTrip("warm-up", std::chrono::seconds(5)).isOk());
 
@@ -981,7 +983,7 @@ TEST_F(AmpLedgerRpcTest, ThreadedBurstPastThePerPeerLimitWaitsItsTurn) {
   std::vector<std::string> errors;
   for (size_t i = 0; i < kCalls; ++i) {
     transport.roundTripAsync("burst-" + std::to_string(i), std::chrono::seconds(10),
-                             [&](pp::ILedgerTransport::Roe<std::string> r) {
+                             [&](pp::ledger::ILedgerTransport::Roe<std::string> r) {
                                std::lock_guard<std::mutex> lock(mu);
                                if (!r) {
                                  errors.push_back(r.error().message);
@@ -999,14 +1001,14 @@ TEST_F(AmpLedgerRpcTest, ThreadedBurstPastThePerPeerLimitWaitsItsTurn) {
 TEST_F(AmpLedgerRpcTest, ThreadedAsyncRoundTripFromPumpThread) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
 
   std::promise<std::string> done;
   pair.a.post([&]() {
-    transport.roundTripAsync("from-pump", std::chrono::seconds(5), [&](pp::ILedgerTransport::Roe<std::string> r) {
-      done.set_value(r ? r.value() : r.error().message);
-    });
+    transport.roundTripAsync(
+        "from-pump", std::chrono::seconds(5),
+        [&](pp::ledger::ILedgerTransport::Roe<std::string> r) { done.set_value(r ? r.value() : r.error().message); });
   });
   auto f = done.get_future();
   ASSERT_EQ(f.wait_for(std::chrono::seconds(10)), std::future_status::ready);
@@ -1016,14 +1018,14 @@ TEST_F(AmpLedgerRpcTest, ThreadedAsyncRoundTripFromPumpThread) {
 TEST_F(AmpLedgerRpcTest, ThreadedAsyncRoundTripTimesOut) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
   ASSERT_TRUE(transport.roundTrip("warm-up", std::chrono::seconds(5)).isOk());
   pair.SetClientDropRate(1.0);
 
   std::promise<bool> done;
   transport.roundTripAsync("lost", std::chrono::milliseconds(200),
-                           [&](pp::ILedgerTransport::Roe<std::string> r) { done.set_value(r.isError()); });
+                           [&](pp::ledger::ILedgerTransport::Roe<std::string> r) { done.set_value(r.isError()); });
   auto f = done.get_future();
   ASSERT_EQ(f.wait_for(std::chrono::seconds(5)), std::future_status::ready);
   EXPECT_TRUE(f.get());
@@ -1063,13 +1065,13 @@ TEST_F(AmpLedgerRpcTest, ThreadedPostFromPumpAndCallerConcurrently) {
 // so the reply never arrived (BlockSync's parallel block fetches timed out).
 namespace {
 
-void ExpectEchoes(pp::AmpLedgerTransport& transport, const std::vector<size_t>& sizes) {
+void ExpectEchoes(pp::ledger::AmpLedgerTransport& transport, const std::vector<size_t>& sizes) {
   std::vector<std::promise<std::string>> results(sizes.size());
   for (size_t i = 0; i < sizes.size(); ++i) {
     const std::string payload(sizes[i], static_cast<char>('a' + i));
     transport.roundTripAsync(
         payload, std::chrono::seconds(10),
-        [&results, i, size = payload.size()](pp::ILedgerTransport::Roe<std::string> r) {
+        [&results, i, size = payload.size()](pp::ledger::ILedgerTransport::Roe<std::string> r) {
           results[i].set_value(r ? (r.value().size() == size ? "" : "size mismatch") : r.error().message);
         });
   }
@@ -1085,7 +1087,7 @@ void ExpectEchoes(pp::AmpLedgerTransport& transport, const std::vector<size_t>& 
 TEST_F(AmpLedgerRpcTest, ThreadedConcurrentLargeRoundTrips) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
   for (int round = 0; round < 3; ++round) {
     ExpectEchoes(transport, {48 * 1024, 48 * 1024 + 1, 48 * 1024 + 2, 48 * 1024 + 3});
@@ -1095,7 +1097,7 @@ TEST_F(AmpLedgerRpcTest, ThreadedConcurrentLargeRoundTrips) {
 TEST_F(AmpLedgerRpcTest, ThreadedMessageLargerThanTransportWindow) {
   ThreadedPair pair;
   ASSERT_TRUE(pair.Start().isOk());
-  pp::AmpLedgerTransport transport(pair.a, "b");
+  pp::ledger::AmpLedgerTransport transport(pair.a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", pair.b.listenMultiaddr()));
   ExpectEchoes(transport, {200 * 1024});
   ExpectEchoes(transport, {pp::ledger::rpc::kMaxMessageBytes - 64});
@@ -1112,18 +1114,18 @@ TEST_F(AmpLedgerRpcTest, OsUdpConcurrentLargeRoundTrips) {
   auto cfg_a = TestAmpConfig();
   auto cfg_b = TestAmpConfig();
   ASSERT_TRUE(cfg_a.isOk() && cfg_b.isOk());
-  pp::network::LedgerAmpRuntime a;
-  pp::network::LedgerAmpRuntime b;
+  pp::ledger::network::LedgerAmpRuntime a;
+  pp::ledger::network::LedgerAmpRuntime b;
   ASSERT_TRUE(b.StartForTest(std::shared_ptr<pp::adp::DatagramIo>(std::move(*io_b)),
                              std::make_shared<pp::adp::WallClock>(), std::move(cfg_b.value()))
                   .isOk());
-  pp::network::AmpLedgerServer::Bind(
+  pp::ledger::network::AmpLedgerServer::Bind(
       b.links(), [](const std::string& body) { return body; }, {},
       [&b](std::function<void()> task) { b.post(std::move(task)); });
   ASSERT_TRUE(a.StartForTest(std::shared_ptr<pp::adp::DatagramIo>(std::move(*io_a)),
                              std::make_shared<pp::adp::WallClock>(), std::move(cfg_a.value()))
                   .isOk());
-  pp::AmpLedgerTransport transport(a, "b");
+  pp::ledger::AmpLedgerTransport transport(a, "b");
   ASSERT_TRUE(transport.registerEndpoint("b", b.listenMultiaddr()));
   for (int round = 0; round < 10; ++round) {
     ExpectEchoes(transport, {90 * 1024, 90 * 1024 + 1, 90 * 1024 + 2, 90 * 1024 + 3});

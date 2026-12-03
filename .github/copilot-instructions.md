@@ -40,7 +40,7 @@ make -j$(nproc)
 
 - C++20, GCC 13+ or Clang 12+, CMake 3.15+
 - Required: `build-essential`, `libstdc++-14-dev` (for Clang)
-- Vendored: CLI11 under `src/lib/cli`; crypto via pp-cpp-crypto (libsodium + ML-DSA-65); Value/JSON via pp-cpp-common
+- Vendored: CLI11 under `src/cli`; crypto via pp-cpp-crypto (libsodium + ML-DSA-65); Value/JSON via pp-cpp-common
 - HTTP server: add `-DPP_LEDGER_BUILD_HTTP=ON`
 
 ## Test
@@ -54,7 +54,7 @@ cd build && ctest --output-on-failure
 ## Lint
 
 ```bash
-clang-tidy -p build src/lib/**/*.cpp src/consensus/*.cpp src/ledger/*.cpp \
+clang-tidy -p build src/common/**/*.cpp src/consensus/*.cpp src/ledger/*.cpp \
   src/network/*.cpp src/chain/*.cpp src/server/*.cpp src/client/*.cpp src/app/*.cpp
 ```
 
@@ -101,7 +101,7 @@ See `.aicodeguide` for the full style guide. Key points:
 |------|---------|
 | Build | `cd build && cmake .. && make -j$(nproc)` |
 | Run all tests | `cd build && ctest --output-on-failure` |
-| Lint | `clang-tidy -p build src/lib/**/*.cpp ...` |
+| Lint | `clang-tidy -p build src/common/**/*.cpp ...` |
 | Start test network | `./test-network.sh` |
 | Init beacon (first time) | `./build/app/pp-beacon -d beacon --init` |
 | Start beacon | `./build/app/pp-beacon -d beacon` |

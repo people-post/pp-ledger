@@ -1,5 +1,5 @@
-#include "lib/common/FileSync.h"
-#include "ledger/lib/common/Utilities.h"
+#include "common/FileSync.h"
+#include "ledger/common/Utilities.h"
 #include "testing/TestTempPath.h"
 #include <gtest/gtest.h>
 
@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 namespace utl {
 
 // SHA-256 tests
@@ -208,7 +208,7 @@ std::string rawKeyWithEdges(const std::string& head, const std::string& tail) {
 }
 
 std::filesystem::path writeKeyFile(const std::string& name, const std::string& bytes) {
-  const auto path = pp::test::uniqueTempPath(name);
+  const auto path = pp::ledger::test::uniqueTempPath(name);
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   return path;
@@ -268,7 +268,7 @@ TEST(WriteToNewFileTest, WritesOwnerOnlyPermissions) {
 #if defined(_WIN32)
   GTEST_SKIP() << "0600 is POSIX-only; std::filesystem has no group/others on Windows";
 #endif
-  std::filesystem::path path = pp::test::uniqueTempPath("pp-ledger-write-to-new-file-perms-test.txt");
+  std::filesystem::path path = pp::ledger::test::uniqueTempPath("pp-ledger-write-to-new-file-perms-test.txt");
   std::error_code ec;
   std::filesystem::remove(path, ec);
 
@@ -288,7 +288,7 @@ TEST(WriteToNewFileTest, WritesOwnerOnlyPermissions) {
 }
 
 TEST(WriteToNewFileTest, NeverOverwritesExistingFile) {
-  std::filesystem::path path = pp::test::uniqueTempPath("pp-ledger-write-to-new-file-exists-test.txt");
+  std::filesystem::path path = pp::ledger::test::uniqueTempPath("pp-ledger-write-to-new-file-exists-test.txt");
   std::error_code ec;
   std::filesystem::remove(path, ec);
 
@@ -305,32 +305,32 @@ TEST(WriteToNewFileTest, NeverOverwritesExistingFile) {
 }
 
 } // namespace utl
-} // namespace pp
+} // namespace pp::ledger
 
 // A path that does not exist is reported as a missing file, not as a
 // malformed inline key.
 TEST(ReadPrivateKeyTest, MissingKeyFileIsReportedAsNotFound) {
-  auto key = pp::utl::readPrivateKey("keys/missing.key", "/nonexistent-dir");
+  auto key = pp::ledger::utl::readPrivateKey("keys/missing.key", "/nonexistent-dir");
   ASSERT_FALSE(key.isOk());
   EXPECT_NE(key.error().message.find("Key file not found"), std::string::npos) << key.error().message;
 }
 
 // Durable replace (FileSync): the new bytes replace the old whole, and nothing is left aside.
 TEST(FileSyncTest, ReplaceFileSwapsContentAndLeavesNoTemp) {
-  const auto dir = pp::test::uniqueTempPath("pp-ledger-file-sync-test");
+  const auto dir = pp::ledger::test::uniqueTempPath("pp-ledger-file-sync-test");
   std::error_code ec;
   std::filesystem::remove_all(dir, ec);
   std::filesystem::create_directories(dir);
   const std::string path = (dir / "state.dat").string();
-  ASSERT_TRUE(pp::utl::replaceFile(path, "first").isOk());
-  ASSERT_TRUE(pp::utl::replaceFile(path, std::string("second\0bytes", 12)).isOk());
+  ASSERT_TRUE(pp::ledger::utl::replaceFile(path, "first").isOk());
+  ASSERT_TRUE(pp::ledger::utl::replaceFile(path, std::string("second\0bytes", 12)).isOk());
   std::ifstream in(path, std::ios::binary);
   const std::string read((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   in.close();
   EXPECT_EQ(read, std::string("second\0bytes", 12));
   EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
-  EXPECT_TRUE(pp::utl::syncFile(path).isOk());
-  EXPECT_TRUE(pp::utl::syncDirectory(dir.string()).isOk());
-  EXPECT_FALSE(pp::utl::syncFile((dir / "missing.dat").string()).isOk());
+  EXPECT_TRUE(pp::ledger::utl::syncFile(path).isOk());
+  EXPECT_TRUE(pp::ledger::utl::syncDirectory(dir.string()).isOk());
+  EXPECT_FALSE(pp::ledger::utl::syncFile((dir / "missing.dat").string()).isOk());
   std::filesystem::remove_all(dir, ec);
 }

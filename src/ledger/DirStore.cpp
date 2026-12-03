@@ -4,7 +4,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 std::string DirStore::formatId(uint32_t id) {
   std::ostringstream oss;
@@ -42,4 +42,4 @@ DirStore::Roe<void> DirStore::validateMinFileSize(size_t maxFileSize) const {
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

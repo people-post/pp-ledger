@@ -8,8 +8,8 @@
 #include "amp/L1/MemoryDatagramIo.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/AmpStack.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 #include "testing/TestAmpHost.h"
 #include "testing/TestTempPath.h"
 
@@ -22,6 +22,7 @@
 #include <thread>
 
 using namespace pp;
+using namespace pp::ledger;
 using namespace std::chrono_literals;
 
 // platform-integration pi1: a ledger node runs on a host's Amp runtime — pp-node's mesh — with the
@@ -30,11 +31,11 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr const char* kHostProtocol = pp::test::TestAmpHost::kProtocol;
-using Host = pp::test::TestAmpHost;
+constexpr const char* kHostProtocol = pp::ledger::test::TestAmpHost::kProtocol;
+using Host = pp::ledger::test::TestAmpHost;
 
 network::LedgerAmpConfig freshIdentity() {
-  return pp::test::freshAmpIdentity();
+  return pp::ledger::test::freshAmpIdentity();
 }
 
 /** A ledger node answering request type 1 with "echo:<payload>". */
@@ -86,7 +87,7 @@ std::string payloadOf(const AmpLedgerTransport::Roe<std::string>& response) {
 class HostedAmpTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    dir_ = pp::test::uniqueTempPath("pp-ledger-hosted-amp-test");
+    dir_ = pp::ledger::test::uniqueTempPath("pp-ledger-hosted-amp-test");
     std::filesystem::create_directories(dir_);
     host_.start(hub_, pp::adp::IpEndpoint::V4(10, 2, 0, 1, 1000));
     auto io = std::make_shared<pp::adp::MemoryDatagramIo>(hub_, pp::adp::IpEndpoint::V4(10, 2, 0, 2, 2000));
@@ -137,7 +138,7 @@ TEST_F(HostedAmpTest, ANodeServesLedgerRpcOnTheHostsRuntime) {
 }
 
 TEST_F(HostedAmpTest, ANodesClientsCallOutOnTheHostsRuntime) {
-  pp::network::AmpLedgerServer::Bind(
+  pp::ledger::network::AmpLedgerServer::Bind(
       peer_.links(), [](const std::string& body) { return body; }, {},
       [this](std::function<void()> task) { peer_.post(std::move(task)); });
   LedgerNode node;
@@ -212,8 +213,7 @@ TEST(HostedAmpRuntimeTest, WorkQueuedBeforeTheCloseDoesNotRunAfterIt) {
 
   // A call to a peer that never answers: its timeout fires on the io lane after the node closed.
   AmpLedgerTransport transport(*hosted, "nobody");
-  ASSERT_TRUE(
-      transport.registerEndpoint("nobody", "/ip4/10.4.0.9/udp/9/adp/1.0.0/p2p/" + freshIdentity().local_peer_id));
+  ASSERT_TRUE(transport.registerEndpoint("nobody", "/ip4/10.4.0.9/udp/9/adp/2/p2p/" + freshIdentity().local_peer_id));
   std::atomic<bool> doneCalled{false};
   transport.roundTripAsync(request("lost"), 300ms, [&](AmpLedgerTransport::Roe<std::string>) { doneCalled = true; });
 

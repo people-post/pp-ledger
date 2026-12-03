@@ -3,7 +3,7 @@
 
 #include "ledger/network/HostedAmpRuntime.h"
 #include "common/Module.h"
-#include "ledger/lib/common/Service.h"
+#include "ledger/common/Service.h"
 
 #include <atomic>
 #include <cstdint>
@@ -11,7 +11,7 @@
 #include <optional>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Runs one ledger role on its work directory until asked to stop (platform-integration pi2): what
@@ -70,6 +70,6 @@ private:
   std::atomic<bool> stop_{false};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_ROLE_RUNNER_H

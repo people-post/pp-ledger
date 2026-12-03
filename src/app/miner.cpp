@@ -13,11 +13,11 @@
 
 namespace {
 /** Set while the role runs: a signal stops it (one atomic store). */
-std::atomic<pp::RoleRunner*> g_runner{nullptr};
+std::atomic<pp::ledger::RoleRunner*> g_runner{nullptr};
 
 void signalHandler(int signal) {
   if (signal == SIGINT || signal == SIGTERM) {
-    if (pp::RoleRunner* runner = g_runner.load()) {
+    if (pp::ledger::RoleRunner* runner = g_runner.load()) {
       runner->stop();
     }
   }
@@ -27,7 +27,7 @@ void signalHandler(int signal) {
 int main(int argc, char* argv[]) {
   CLI::App app{"pp-miner - Miner server for pp-ledger"};
 
-  pp::app::NodeOptions options;
+  pp::ledger::app::NodeOptions options;
   options.add(app);
 
   uint64_t approvedRewindGeneration = 0;
@@ -51,12 +51,12 @@ int main(int argc, char* argv[]) {
   std::signal(SIGINT, signalHandler);
   std::signal(SIGTERM, signalHandler);
 
-  pp::RoleRunner::Options run;
-  run.role = pp::RoleRunner::Role::Miner;
+  pp::ledger::RoleRunner::Options run;
+  run.role = pp::ledger::RoleRunner::Role::Miner;
   run.workDir = options.workDir;
   run.approvedRewindGeneration = approvedRewindGeneration;
   run.logFile = options.logFile;
-  pp::RoleRunner runner(std::move(run));
+  pp::ledger::RoleRunner runner(std::move(run));
   runner.redirectLogger("pp");
   g_runner = &runner;
   auto ran = runner.run();

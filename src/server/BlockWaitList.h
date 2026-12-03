@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Parked BLOCK_WAIT requests (server thread only). A downstream asks "tell me
@@ -50,6 +50,6 @@ private:
   std::unordered_map<std::string, Wait> waits_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_BLOCK_WAIT_LIST_H

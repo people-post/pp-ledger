@@ -8,7 +8,7 @@
 #include "ledger/client/Client.h"
 #include "ledger/ledger/Ledger.h"
 #include "common/Logger.h"
-#include "ledger/lib/common/Crypto.h"
+#include "ledger/common/Crypto.h"
 
 #include <cstdint>
 #include <functional>
@@ -16,7 +16,7 @@
 #include <string>
 #include <string_view>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 using FnPublisherExists = std::function<bool(uint64_t)>;
 
@@ -203,6 +203,6 @@ Roe<void> seedFeeAccountIfNeeded(AccountBuffer& working, const AccountBuffer& co
  */
 Roe<size_t> billableUserCustomMetaSize(const BlockChainConfig& config, const std::string& serializedUserAccount);
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

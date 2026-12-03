@@ -8,7 +8,7 @@
 #include "ledger/client/Client.h"
 #include "ledger/network/amp/AmpIdentity.h"
 #include "common/ResultOrError.hpp"
-#include "ledger/lib/common/Meta.h"
+#include "ledger/common/Meta.h"
 #include <map>
 #include <optional>
 #include <mutex>
@@ -18,7 +18,7 @@
 #include <atomic>
 #include <memory>
 
-namespace pp {
+namespace pp::ledger {
 
 class BeaconServer : public Server {
 public:
@@ -315,6 +315,6 @@ private:
   static constexpr std::chrono::minutes MINER_RECORD_TTL{5};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_BEACON_SERVER_H

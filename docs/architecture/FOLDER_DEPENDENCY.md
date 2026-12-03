@@ -104,38 +104,38 @@ and cpp-httplib keep their own (`<CLI/CLI.hpp>`, `<httplib.h>`). `scripts/check/
 | `src/chain/test/` | `pp_chain`, gtest | `test_chain`, `test_account_buffer` |
 | `src/operation/test/` | `pp_operation`, gtest | `test_operation` (links no network code) |
 
-Other component tests remain under their folders (e.g. `src/lib/common/test`, `src/ledger/test`, `src/network/test`).
+Other component tests remain under their folders (e.g. `src/common/test`, `src/ledger/test`, `src/network/test`).
 
 ## Layer summary
 
 | Layer | Folders | Depends on |
 |-------|---------|------------|
-| **1 – Base** | `lib` | — |
-| **2 – Core** | `consensus`, `network`, `ledger` | `lib` |
-| **3 – Client API** | `client` | `lib` + core; also uses `consensus` (types, no link) |
-| **4 – Chain domain** | `chain` | `lib`, `ledger`, `client`, `consensus`, `network` |
+| **1 – Base** | `common` | — |
+| **2 – Core** | `consensus`, `network`, `ledger` | `common` |
+| **3 – Client API** | `client` | `common` + core; also uses `consensus` (types, no link) |
+| **4 – Chain domain** | `chain` | `common`, `ledger`, `client`, `consensus`, `network` |
 | **5 – Servers** | `server` | `chain` and the same core/client stack as before (direct links plus `pp_chain`) |
-| **6 – Entrypoints** | `app` | `lib`, `server`; some executables also use `client`, `ledger`, `consensus` as needed |
+| **6 – Entrypoints** | `app` | `common`, `server`; some executables also use `client`, `ledger`, `consensus` as needed |
 
 ## Per-folder dependencies
 
 | Folder | Depends on | Notes |
 |--------|------------|--------|
-| **lib** | — | Logger, Module, Service, ResultOrError, Serialize, BinaryPack shims; Utilities (ML-DSA via pp-cpp-crypto); Value/Meta/JSON via pp-cpp-common |
-| **consensus** | lib | SlotCommittee, EpochManager, SlotTimer, SlotLeaderSelection |
-| **network** | lib | AMP ledger RPC: AmpHost (LedgerAmpRuntime, HostedAmpRuntime), AmpLedgerServer, ServerAmpSupport, NetworkTuning |
-| **ledger** | lib | Ledger, DirStore, FileStore, FileDirStore, VolumeStore |
-| **client** | lib, ledger, network | Client; also includes `consensus/Types.hpp` (no `pp_consensus` link in CMake) |
-| **chain** | lib, ledger, client, consensus, network | `pp_chain`: Chain, AccountBuffer, `Tx*`, handler interface; `pp_chain_types` (Types) links lib and ledger only |
-| **operation** | lib, ledger, chain (`pp_chain_types` only) | `pp_operation`: operation files — build, read, sign, merge, summarize |
-| **server** | lib, ledger, client, consensus, network, **chain** | Beacon, Miner, Relay, `Server*` facades (Chain comes from `pp_chain`) |
-| **app** | lib, server, chain | `pp-beacon`, `pp-relay`, `pp-miner` link `pp_server`; `pp-client` links `pp_client`, `pp_ledger`, `pp_operation`; `pp-http` links `pp_client` and `pp_chain` (decoding) |
+| **common** | — | Logger, Module, Service, ResultOrError, Serialize, BinaryPack shims; Utilities (ML-DSA via pp-cpp-crypto); Value/Meta/JSON via pp-cpp-common. Public headers are `include/ledger/common/` |
+| **consensus** | common | SlotCommittee, EpochManager, SlotTimer, SlotLeaderSelection |
+| **network** | common | AMP ledger RPC: AmpHost (LedgerAmpRuntime, HostedAmpRuntime), AmpLedgerServer, ServerAmpSupport, NetworkTuning |
+| **ledger** | common | Ledger, DirStore, FileStore, FileDirStore, VolumeStore |
+| **client** | common, ledger, network | Client; also includes `consensus/Types.hpp` (no `pp_consensus` link in CMake) |
+| **chain** | common, ledger, client, consensus, network | `pp_chain`: Chain, AccountBuffer, `Tx*`, handler interface; `pp_chain_types` (Types) links common and ledger only |
+| **operation** | common, ledger, chain (`pp_chain_types` only) | `pp_operation`: operation files — build, read, sign, merge, summarize |
+| **server** | common, ledger, client, consensus, network, **chain** | Beacon, Miner, Relay, `Server*` facades (Chain comes from `pp_chain`) |
+| **app** | common, server, chain | `pp-beacon`, `pp-relay`, `pp-miner` link `pp_server`; `pp-client` links `pp_client`, `pp_ledger`, `pp_operation`; `pp-http` links `pp_client` and `pp_chain` (decoding) |
 
 ## Root CMake order
 
 The root `CMakeLists.txt` adds `src/`, and `src/CMakeLists.txt` adds subdirectories in dependency order:
 
-1. `src/lib`
+1. `src/cli`, `src/common` (`src/http` only when `PP_LEDGER_BUILD_HTTP`)
 2. `src/consensus`
 3. `src/network`
 4. `src/client`

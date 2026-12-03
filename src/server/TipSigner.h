@@ -5,14 +5,14 @@
 #include "ledger/client/Client.h"
 #include "common/Module.h"
 #include "common/ResultOrError.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * The beacon's signed tip (beacon-authority ba3, B009): signs each block the beacon commits and
@@ -66,6 +66,6 @@ private:
   std::optional<Client::SignedTip> latest_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_TIP_SIGNER_H

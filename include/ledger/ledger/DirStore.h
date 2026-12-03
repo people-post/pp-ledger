@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * DirStore is an abstract base for directory-based block stores
@@ -49,6 +49,6 @@ protected:
   Roe<void> validateMinFileSize(size_t maxFileSize) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_DIR_STORE_H

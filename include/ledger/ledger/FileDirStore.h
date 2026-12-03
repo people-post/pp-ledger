@@ -3,7 +3,7 @@
 
 #include "ledger/ledger/DirStore.h"
 #include "ledger/ledger/FileStore.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include <cstdint>
 #include <fstream>
 #include <memory>
@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * FileDirStore stores blocks in a directory of files.
@@ -157,6 +157,6 @@ private:
   void updateCurrentFileId();
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_FILE_DIR_STORE_H

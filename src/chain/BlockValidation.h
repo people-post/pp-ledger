@@ -13,7 +13,7 @@
 #include <optional>
 #include <string>
 
-namespace pp::chain_block {
+namespace pp::ledger::chain_block {
 
 /** Block hash: SHA-256 of header LTS only (records committed via txRoot). */
 std::string calculateBlockHash(const Ledger::Block& block);
@@ -162,6 +162,6 @@ chain_tx::Roe<void> checkBlock(const Ledger::ChainNode& block, BlockAdmissionMod
                                const std::optional<BlockChainConfig>& optChainConfig, const Checkpoint& checkpoint,
                                const RecordHandler& recordHandler);
 
-} // namespace pp::chain_block
+} // namespace pp::ledger::chain_block
 
 #endif

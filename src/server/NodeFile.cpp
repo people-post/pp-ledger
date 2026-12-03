@@ -1,11 +1,11 @@
 #include "server/NodeFile.h"
-#include "lib/common/FileSync.h"
+#include "common/FileSync.h"
 
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 
-namespace pp::node_file {
+namespace pp::ledger::node_file {
 
 Roe<std::optional<std::string>> readIfExists(const std::string& path) {
   if (!std::filesystem::exists(path)) {
@@ -36,4 +36,4 @@ Roe<void> remove(const std::string& path) {
   return {};
 }
 
-} // namespace pp::node_file
+} // namespace pp::ledger::node_file

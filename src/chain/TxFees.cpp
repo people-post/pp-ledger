@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 namespace {
 
@@ -150,4 +150,4 @@ Roe<uint64_t> calculateMinimumFeeForAccountMeta(const Ledger& ledger, const Bloc
   return calculateMinimumFeeFromNonFreeMetaSize(config, static_cast<uint64_t>(nonFreeResult.value()));
 }
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx

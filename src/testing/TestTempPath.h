@@ -10,7 +10,7 @@
 #include <unistd.h>
 #endif
 
-namespace pp::test {
+namespace pp::ledger::test {
 
 /**
  * A path in the system temp directory, named after `name` and private to this test process.
@@ -31,6 +31,6 @@ inline std::filesystem::path uniqueTempPath(const std::string& name) {
          (base.stem().string() + "-" + std::to_string(pid) + base.extension().string());
 }
 
-} // namespace pp::test
+} // namespace pp::ledger::test
 
 #endif // PP_LEDGER_TESTING_TEST_TEMP_PATH_H

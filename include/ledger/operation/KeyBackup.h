@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 
-namespace pp::operation {
+namespace pp::ledger::operation {
 
 inline constexpr const char* kKeyBackupFormat = "pp-ledger-key-backup";
 inline constexpr uint32_t kKeyBackupVersion = 1;
@@ -46,4 +46,4 @@ pp::Roe<BackedUpKey> keyBackupFromJson(const std::string& json, std::string_view
 /** The public key a backup names (raw), read without the passphrase. */
 pp::Roe<std::string> keyBackupPublicKey(const std::string& json);
 
-} // namespace pp::operation
+} // namespace pp::ledger::operation

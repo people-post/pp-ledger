@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Pulls missing blocks from an upstream without blocking the server thread, and commits only
@@ -194,6 +194,6 @@ private:
   std::chrono::steady_clock::time_point notBefore_{};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_BLOCK_SYNC_H

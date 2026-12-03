@@ -5,8 +5,8 @@
 #include "ledger/chain/Genesis.h"
 #include "server/TipSigner.h"
 
-#include "ledger/lib/common/Meta.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Meta.h"
+#include "ledger/common/Utilities.h"
 
 #include <cstdint>
 #include <functional>
@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Beacon - Core consensus and ledger management
@@ -210,6 +210,6 @@ private:
 // Ostream operators for easy logging
 std::ostream& operator<<(std::ostream& os, const Beacon::InitConfig& config);
 std::ostream& operator<<(std::ostream& os, const Beacon::MountConfig& config);
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_BEACON_H

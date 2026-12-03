@@ -5,6 +5,7 @@
 #include <map>
 
 using namespace pp;
+using namespace pp::ledger;
 
 // beacon-authority bp2b: a relay or miner ranks its upstreams — the highest beacon generation it
 // would follow, then the longest chain — so it moves to a new beacon even when nothing fails.
@@ -12,7 +13,7 @@ using namespace pp;
 namespace {
 
 std::string addr(const std::string& peer) {
-  return "/ip4/127.0.0.1/udp/9000/adp/1.0.0/p2p/" + peer;
+  return "/ip4/127.0.0.1/udp/9000/adp/2/p2p/" + peer;
 }
 
 Client::BeaconState stateAt(uint64_t generation, uint64_t nextBlockId, const std::string& hash = "") {

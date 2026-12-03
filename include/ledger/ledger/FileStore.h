@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * FileStore manages writing block data to a single file with a size limit.
@@ -252,4 +252,4 @@ private:
   bool indexBuilt_{false};             // Whether block index has been built
 };
 
-} // namespace pp
+} // namespace pp::ledger

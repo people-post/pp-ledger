@@ -20,7 +20,7 @@
 #include "chain/RenewalTxHandler.h"
 #include "chain/UserUpdateTxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 RecordHandler::RecordHandler() {
   auto install = [this](std::size_t type, std::unique_ptr<ITxHandler> handler) {
@@ -226,4 +226,4 @@ chain_tx::Roe<uint64_t> minimumFeeFor(const BlockChainConfig& config, const Ledg
   return fee.value() + config.newAccountFee;
 }
 
-} // namespace pp
+} // namespace pp::ledger

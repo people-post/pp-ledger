@@ -6,13 +6,13 @@
 #include "ledger/client/Client.h"
 #include "ledger/ledger/Ledger.h"
 #include "common/Logger.h"
-#include "ledger/lib/common/Crypto.h"
+#include "ledger/common/Crypto.h"
 
 #include <cstdint>
 #include <optional>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * The beacon authority along a run of blocks that are not committed yet (beacon-authority ba5),
@@ -108,6 +108,6 @@ private:
   mutable logging::Logger logger_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_AUTHORITY_TRAIL_H

@@ -1,13 +1,13 @@
 #include "ledger/operation/KeyBackup.h"
 
 #include "common/io/Json.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <sodium.h>
 
 #include <memory>
 
-namespace pp::operation {
+namespace pp::ledger::operation {
 
 using pp::common::Object;
 
@@ -212,4 +212,4 @@ pp::Roe<BackedUpKey> keyBackupFromJson(const std::string& json, std::string_view
   return key;
 }
 
-} // namespace pp::operation
+} // namespace pp::ledger::operation

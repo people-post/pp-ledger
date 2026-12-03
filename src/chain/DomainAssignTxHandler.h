@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * T_DOMAIN_ASSIGN (projects/domains): the registrar gives an issued account its domain — one it has
@@ -32,6 +32,6 @@ private:
                             chain_block::BlockAdmissionMode admissionMode) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace pp::verify {
+namespace pp::ledger::verify {
 
 /** Block 0 is the one `genesisHash` names: its hash recomputed from its contents. */
 chain_tx::Roe<void> checkGenesis(const Ledger::ChainNode& genesis, const std::string& genesisHash);
@@ -67,6 +67,6 @@ struct ProvenDomain {
 chain_tx::Roe<ProvenDomain> checkDomainProof(const Ledger::Block& block, const Client::DomainProof& proof,
                                              const std::string& domain);
 
-} // namespace pp::verify
+} // namespace pp::ledger::verify
 
 #endif // PP_LEDGER_CLIENT_VERIFY_H

@@ -2,7 +2,7 @@
 #include "server/Beacon.h"
 #include "ledger/server/RoleRunner.h"
 #include "common/Logger.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include "common/io/Json.h"
 
 #include "NodeOptions.h"
@@ -19,11 +19,11 @@
 
 namespace {
 /** Set while the beacon runs: a signal stops it (one atomic store). */
-std::atomic<pp::RoleRunner*> g_runner{nullptr};
+std::atomic<pp::ledger::RoleRunner*> g_runner{nullptr};
 
 void signalHandler(int signal) {
   if (signal == SIGINT || signal == SIGTERM) {
-    if (pp::RoleRunner* runner = g_runner.load()) {
+    if (pp::ledger::RoleRunner* runner = g_runner.load()) {
       runner->stop();
     }
   }
@@ -32,7 +32,7 @@ void signalHandler(int signal) {
 
 int initBeacon(const std::string& workDir, const std::vector<std::string>& genesisKeys, bool force,
                const std::string& importState) {
-  pp::BeaconServer beaconServer;
+  pp::ledger::BeaconServer beaconServer;
   beaconServer.redirectLogger("pp.BeaconServer");
 
   auto result = beaconServer.init(workDir, genesisKeys, force, importState);
@@ -48,7 +48,7 @@ int initBeacon(const std::string& workDir, const std::vector<std::string>& genes
 }
 
 int initBeaconSigned(const std::string& workDir, const std::string& operationPath, bool force) {
-  pp::BeaconServer beaconServer;
+  pp::ledger::BeaconServer beaconServer;
   beaconServer.redirectLogger("pp.BeaconServer");
   if (auto result = beaconServer.initSigned(workDir, operationPath, force); !result) {
     std::cerr << "Error: Failed to initialize beacon: " << result.error().message << "\n";
@@ -61,7 +61,7 @@ int initBeaconSigned(const std::string& workDir, const std::string& operationPat
 
 /** `start`: Unix seconds, or +N seconds from now; empty: now. */
 pp::Roe<int64_t> parseStart(const std::string& start) {
-  const int64_t now = pp::utl::getCurrentTime();
+  const int64_t now = pp::ledger::utl::getCurrentTime();
   if (start.empty()) {
     return now;
   }
@@ -85,14 +85,14 @@ int planGenesis(const std::string& workDir, const std::string& outputPath, const
     std::cerr << "Error: " << startTime.error().message << "\n";
     return 1;
   }
-  pp::BeaconServer beaconServer;
+  pp::ledger::BeaconServer beaconServer;
   beaconServer.redirectLogger("pp.BeaconServer");
   if (auto result = beaconServer.planGenesis(workDir, outputPath, startTime.value(), notes); !result) {
     std::cerr << "Error: Failed to plan the genesis: " << result.error().message << "\n";
     return 1;
   }
   std::cout << "Genesis plan written to " << outputPath << "; the network starts at "
-            << pp::utl::formatTimestampLocal(startTime.value()) << ".\n"
+            << pp::ledger::utl::formatTimestampLocal(startTime.value()) << ".\n"
             << "Each admin key holder signs a copy (pp-client op sign); merge them (pp-client op merge), then:\n"
             << "  pp-beacon -d " << workDir << " --init --genesis-op <signed file>\n";
   return 0;
@@ -100,14 +100,14 @@ int planGenesis(const std::string& workDir, const std::string& outputPath, const
 
 int runBeacon(const std::string& workDir, uint64_t approvedRewindGeneration, bool promote, bool acceptLedgerTip,
               const std::string& logFile) {
-  pp::RoleRunner::Options run;
-  run.role = pp::RoleRunner::Role::Beacon;
+  pp::ledger::RoleRunner::Options run;
+  run.role = pp::ledger::RoleRunner::Role::Beacon;
   run.workDir = workDir;
   run.approvedRewindGeneration = approvedRewindGeneration;
   run.logFile = logFile;
   run.promote = promote;
   run.acceptLedgerTip = acceptLedgerTip;
-  pp::RoleRunner runner(std::move(run));
+  pp::ledger::RoleRunner runner(std::move(run));
   runner.redirectLogger("pp");
   g_runner = &runner;
   auto ran = runner.run();
@@ -123,7 +123,7 @@ int runBeacon(const std::string& workDir, uint64_t approvedRewindGeneration, boo
 int main(int argc, char* argv[]) {
   CLI::App app{"pp-beacon - Beacon server for pp-ledger"};
 
-  pp::app::NodeOptions options;
+  pp::ledger::app::NodeOptions options;
   options.add(app);
 
   bool initMode = false;

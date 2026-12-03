@@ -2,7 +2,7 @@
 #include "consensus/SlotTimer.h"
 #include <gtest/gtest.h>
 
-using namespace pp::consensus;
+using namespace pp::ledger::consensus;
 
 class EpochManagerTest : public ::testing::Test {
 protected:

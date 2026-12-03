@@ -10,7 +10,7 @@
 #include <optional>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Equivocation evidence a node holds (beacon-authority ba6): found in its own tips, served on
@@ -61,6 +61,6 @@ private:
   std::string lastRefused_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_EQUIVOCATION_STORE_H

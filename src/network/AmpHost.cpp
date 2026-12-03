@@ -1,7 +1,7 @@
 #include "ledger/network/AmpHost.h"
 #include "ledger/network/LedgerRpcProtocol.h"
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 std::shared_ptr<InFlightLimit> makeInFlightLimit() {
@@ -33,4 +33,4 @@ void AmpHost::close() {
 }
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

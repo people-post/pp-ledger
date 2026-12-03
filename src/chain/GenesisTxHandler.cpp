@@ -6,11 +6,11 @@
 #include "chain/TxTyped.h"
 #include "ledger/chain/Types.h"
 #include "ledger/client/AccountIds.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <set>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<uint64_t> GenesisTxHandler::getSignerAccountId(const Ledger::TypedTx& tx, uint64_t slotLeaderId) const {
   (void)slotLeaderId;
@@ -177,4 +177,4 @@ std::optional<std::string> GenesisTxHandler::getGenesisAccountMetaForTx(const Le
   return p->meta;
 }
 
-} // namespace pp
+} // namespace pp::ledger

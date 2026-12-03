@@ -1,12 +1,12 @@
 #include "server/FollowerServer.h"
 #include "chain/PredecessorCheck.h"
 #include "ledger/network/amp/AmpIdentity.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include "common/Logger.h"
 
 #include <algorithm>
 
-namespace pp {
+namespace pp::ledger {
 
 FollowerServer::FollowerServer(const std::string& name) {
   redirectLogger(name);
@@ -529,4 +529,4 @@ void FollowerServer::dEquivocationAdd(const Client::Request& request, const Requ
       *budget);
 }
 
-} // namespace pp
+} // namespace pp::ledger

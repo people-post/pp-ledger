@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 class RelayServer : public FollowerServer {
 public:
@@ -77,6 +77,6 @@ private:
   UpstreamSignedTip upstreamTip_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_RELAY_SERVER_H

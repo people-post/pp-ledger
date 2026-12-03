@@ -6,7 +6,7 @@
 #include "chain/BlockValidation.h"
 #include "ledger/chain/ErrorCodes.h"
 
-namespace pp::verify {
+namespace pp::ledger::verify {
 
 namespace {
 
@@ -152,4 +152,4 @@ chain_tx::Roe<ProvenDomain> checkDomainProof(const Ledger::Block& block, const C
   return out;
 }
 
-} // namespace pp::verify
+} // namespace pp::ledger::verify

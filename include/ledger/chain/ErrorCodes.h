@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-namespace pp::chain_err {
+namespace pp::ledger::chain_err {
 
 // Mirrors Chain operational codes (single source for shared tx helpers).
 
@@ -46,6 +46,6 @@ constexpr int32_t E_INTERNAL_DESERIALIZE = 90;
 constexpr int32_t E_INTERNAL_BUFFER = 91;
 constexpr int32_t E_INTERNAL = 99;
 
-} // namespace pp::chain_err
+} // namespace pp::ledger::chain_err
 
 #endif

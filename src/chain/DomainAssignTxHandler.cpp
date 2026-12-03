@@ -8,7 +8,7 @@
 #include <limits>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<uint64_t> DomainAssignTxHandler::getSignerAccountId(const Ledger::TypedTx& tx,
                                                                   uint64_t /*slotLeaderId*/) const {
@@ -131,4 +131,4 @@ chain_tx::Roe<void> DomainAssignTxHandler::apply(const Ledger::TxDomainAssign& t
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

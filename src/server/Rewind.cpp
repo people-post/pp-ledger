@@ -1,11 +1,11 @@
 #include "server/Rewind.h"
 #include "server/NodeFile.h"
 #include "ledger/ledger/Ledger.h"
-#include "lib/common/FileSync.h"
+#include "common/FileSync.h"
 
 #include <filesystem>
 
-namespace pp::rewind {
+namespace pp::ledger::rewind {
 
 namespace {
 
@@ -126,4 +126,4 @@ pp::Roe<std::optional<Client::RewindReport>> lastApplied(const std::string& data
   return readReport(pathIn(dataDir, FILE_DONE));
 }
 
-} // namespace pp::rewind
+} // namespace pp::ledger::rewind

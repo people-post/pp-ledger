@@ -12,7 +12,7 @@
 #include <mutex>
 #include <optional>
 
-namespace pp {
+namespace pp::ledger {
 namespace {
 
 using pp::ledger::rpc::LedgerRpcChannelPolicy;
@@ -451,4 +451,4 @@ void AmpLedgerTransport::roundTripAsync(const std::string& requestBody, const st
   post([call]() { call->enqueue(); });
 }
 
-} // namespace pp
+} // namespace pp::ledger

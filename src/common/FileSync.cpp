@@ -1,4 +1,4 @@
-#include "lib/common/FileSync.h"
+#include "common/FileSync.h"
 
 #include <cerrno>
 #include <cstring>
@@ -15,7 +15,7 @@
 #include <unistd.h>
 #endif
 
-namespace pp::utl {
+namespace pp::ledger::utl {
 
 namespace {
 
@@ -121,4 +121,4 @@ pp::Roe<void> replaceFile(const std::string& path, const std::string& bytes) {
 #endif
 }
 
-} // namespace pp::utl
+} // namespace pp::ledger::utl

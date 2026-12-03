@@ -18,7 +18,7 @@
 #include <string>
 #include <thread>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 /** Slim AMP runtime for standalone pp-ledger servers (no product L4). */
@@ -97,4 +97,4 @@ private:
 };
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

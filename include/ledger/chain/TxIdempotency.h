@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 /** Per-record (walletId, idempotentId) for cross-block idempotency scan. */
 using FnIdempotencyKeyForRecord =
@@ -76,6 +76,6 @@ Roe<void> validateIdempotencyRules(const Ledger& ledger, const consensus::SlotCo
                                    const FnIdempotencyKeyForRecord& fnIdempotencyKeyForRecord,
                                    bool requireNonZeroId = false, IdempotencyScanCache* cache = nullptr);
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

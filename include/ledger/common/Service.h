@@ -1,11 +1,11 @@
 #pragma once
 
 #include "common/Module.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include <atomic>
 #include <thread>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Service - Base class for components that run in a dedicated thread.
@@ -87,4 +87,4 @@ private:
   std::thread thread_;
 };
 
-} // namespace pp
+} // namespace pp::ledger

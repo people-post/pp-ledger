@@ -1,7 +1,7 @@
-#include "ledger/lib/common/Crypto.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Crypto.h"
+#include "ledger/common/Utilities.h"
 
-namespace pp {
+namespace pp::ledger {
 
 bool Crypto::isSupported(uint8_t keyType) const {
   switch (keyType) {
@@ -31,4 +31,4 @@ bool Crypto::verify(uint8_t keyType, const std::string& publicKey, const std::st
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

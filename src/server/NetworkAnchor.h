@@ -2,13 +2,13 @@
 
 #include "ledger/client/Client.h"
 #include "common/ResultOrError.hpp"
-#include "ledger/lib/common/Meta.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Meta.h"
+#include "ledger/common/Utilities.h"
 
 #include <cstdint>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /** Optional participant pin for network identity (see docs/architecture/LEDGER_TOPOLOGY.md, Network anchor). */
 struct NetworkAnchor {
@@ -76,4 +76,4 @@ struct NetworkAnchor {
   }
 };
 
-} // namespace pp
+} // namespace pp::ledger

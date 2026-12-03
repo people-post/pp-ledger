@@ -5,14 +5,14 @@
 #include "ledger/chain/TxFees.h"
 #include "chain/TxTyped.h"
 #include "ledger/client/Client.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <algorithm>
 #include <string>
 #include <limits>
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {
 
@@ -272,4 +272,4 @@ std::optional<std::string> NewUserTxHandler::getUserAccountMetaForTx(const Ledge
   return p->meta;
 }
 
-} // namespace pp
+} // namespace pp::ledger

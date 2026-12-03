@@ -13,7 +13,7 @@
 #include <string>
 #include <unordered_map>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Bounded inbox of RPC requests for a role's server thread.
@@ -102,6 +102,6 @@ private:
   bool closed_{false};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_REQUEST_QUEUE_H

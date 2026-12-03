@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 /**
@@ -77,4 +77,4 @@ public:
 };
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

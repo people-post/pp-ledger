@@ -6,10 +6,10 @@
 #include <cstdint>
 #include <sstream>
 #include <vector>
-#include "ledger/lib/common/Meta.h"
+#include "ledger/common/Meta.h"
 #include "common/Error.h"
 
-namespace pp {
+namespace pp::ledger {
 
 namespace utl {
 
@@ -172,7 +172,7 @@ struct MlDsaKeyPair {
   std::string privateKey;
 
   /** JSON/meta object with hex-encoded publicKey and privateKey (init key export). */
-  pp::common::Meta ltsToMeta() const;
+  pp::ledger::Meta ltsToMeta() const;
 };
 
 /**
@@ -221,6 +221,6 @@ inline bool isValidPublicKey(const std::string& str) {
 pp::Roe<std::string> readPrivateKey(const std::string& keyOrPath, const std::string& baseDir);
 
 } // namespace utl
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_UTILITIES_H

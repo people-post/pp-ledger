@@ -6,16 +6,16 @@
 #include "ledger/chain/RecordHandler.h"
 #include "ledger/chain/TxFees.h"
 #include "ledger/client/AccountAttachment.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Crypto.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Crypto.h"
+#include "ledger/common/Utilities.h"
 
 #include <algorithm>
 #include <iterator>
 #include <limits>
 #include <set>
 
-namespace pp::chain_genesis {
+namespace pp::ledger::chain_genesis {
 
 namespace {
 
@@ -315,4 +315,4 @@ pp::Roe<GenesisAccountMeta> metaOf(const Ledger::Record& genesisRecord) {
   return gm;
 }
 
-} // namespace pp::chain_genesis
+} // namespace pp::ledger::chain_genesis

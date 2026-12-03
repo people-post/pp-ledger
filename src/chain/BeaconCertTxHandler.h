@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * T_BEACON_CERT (beacon-authority ba2): the admin set (genesis account, M-of-N) certifies the next
@@ -43,6 +43,6 @@ private:
                                          chain_block::BlockAdmissionMode admissionMode) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

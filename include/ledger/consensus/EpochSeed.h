@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 /** Most consecutive epochs without a block a seed derives through; a chain idle longer stops. */
@@ -39,4 +39,4 @@ std::string deriveEpochSeedV2(uint64_t epoch, const std::string& networkId, cons
                               const std::optional<std::string>& beaconReveal);
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

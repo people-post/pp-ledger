@@ -3,7 +3,7 @@
 
 #include "chain/UserAccountUpsertBase.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /** T_RENEWAL when renewing the genesis account (miner-signed). */
 class RenewalTxHandler final : public UserAccountUpsertBase {
@@ -36,6 +36,6 @@ private:
                                    uint64_t blockId, uint64_t slot, bool isBufferMode,
                                    chain_block::BlockAdmissionMode admissionMode) const;
 };
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

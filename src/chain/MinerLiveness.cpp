@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <string>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 bool isMinerDue(const Client::MinerState& miner, uint64_t slot, const BlockChainConfig& config) {
   return miner.registered && config.minerDueAfterSlots > 0 && slot >= miner.lastProducedSlot &&
@@ -80,4 +80,4 @@ Roe<void> applyMinerLiveness(AccountBuffer& bank, const consensus::SlotCommittee
   return {};
 }
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx

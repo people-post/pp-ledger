@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * A server that follows an upstream (RelayServer, MinerServer): it ranks its upstreams and follows
@@ -195,6 +195,6 @@ private:
   std::vector<PendingBlockGet> pendingBlockGets_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_FOLLOWER_SERVER_H

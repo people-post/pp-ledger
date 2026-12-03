@@ -3,8 +3,8 @@
 #include "ledger/chain/ErrorCodes.h"
 #include "ledger/chain/TxFees.h"
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 #include "ledger/consensus/EpochSeed.h"
 
 #include <algorithm>
@@ -14,7 +14,7 @@
 #include <sstream>
 #include <utility>
 
-namespace pp::chain_block {
+namespace pp::ledger::chain_block {
 
 namespace {
 
@@ -849,4 +849,4 @@ chain_tx::Roe<void> checkBlock(const Ledger::ChainNode& block, BlockAdmissionMod
   return checkBlockBodyPolicy(block, bank, ledger, consensus, optChainConfig, checkpoint, recordHandler);
 }
 
-} // namespace pp::chain_block
+} // namespace pp::ledger::chain_block

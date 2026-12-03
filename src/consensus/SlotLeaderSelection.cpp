@@ -3,7 +3,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 VRF::VRF() {}
@@ -165,4 +165,4 @@ std::string EpochNonce::combineHashes(const std::vector<std::string>& hashes) co
 }
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

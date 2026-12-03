@@ -5,7 +5,7 @@
 #include <gmock/gmock.h>
 #include <set>
 
-using namespace pp::consensus;
+using namespace pp::ledger::consensus;
 using ::testing::AnyOf;
 using ::testing::Eq;
 using ::testing::Ge;

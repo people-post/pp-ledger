@@ -1,4 +1,4 @@
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include <gtest/gtest.h>
 #include <cmath>
 #include <string>
@@ -11,6 +11,7 @@
 #include <sstream>
 
 using namespace pp;
+using namespace pp::ledger;
 
 // Helper function to serialize using Archive
 template <typename T>

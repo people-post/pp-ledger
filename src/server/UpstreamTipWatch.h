@@ -9,7 +9,7 @@
 #include <functional>
 #include <memory>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Keeps one BLOCK_WAIT open to the upstream so new blocks propagate down the
@@ -61,6 +61,6 @@ private:
   std::chrono::steady_clock::time_point notBefore_{};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_UPSTREAM_TIP_WATCH_H

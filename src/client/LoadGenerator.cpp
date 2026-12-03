@@ -4,9 +4,9 @@
 #include "ledger/network/LedgerAmpRuntime.h"
 #include "ledger/network/amp/AmpIdentity.h"
 #include "common/io/Json.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Crypto.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Crypto.h"
+#include "ledger/common/Utilities.h"
 
 #include <algorithm>
 #include <atomic>
@@ -23,7 +23,7 @@
 #include <thread>
 #include <unordered_map>
 
-namespace pp::load {
+namespace pp::ledger::load {
 
 using Clock = std::chrono::steady_clock;
 using pp::common::Object;
@@ -816,4 +816,4 @@ pp::Roe<std::vector<Account>> setup(const SetupConfig& cfg, std::string& network
   return created;
 }
 
-} // namespace pp::load
+} // namespace pp::ledger::load

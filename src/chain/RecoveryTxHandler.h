@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * T_RECOVERY (beacon-authority ba7, B004 / B007): the recovery set announces a new admin set. The
@@ -39,6 +39,6 @@ private:
                                             uint64_t slot, chain_block::BlockAdmissionMode admissionMode) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

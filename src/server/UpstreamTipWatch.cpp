@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace pp {
+namespace pp::ledger {
 
 UpstreamTipWatch::UpstreamTipWatch(Client& client, Hooks hooks)
     : UpstreamTipWatch(client, std::move(hooks), Options{}) {}
@@ -52,4 +52,4 @@ void UpstreamTipWatch::onReply(Client::Roe<Client::TipReply> result) {
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

@@ -12,7 +12,7 @@
 #include <optional>
 #include <string>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 using FnUserAccountMetaForRecord = std::function<std::optional<std::string>(const Ledger::Record&, uint64_t accountId)>;
 using FnGenesisAccountMetaForRecord =
@@ -37,6 +37,6 @@ Roe<std::string> getUpdatedAccountMetadataForRenewal(const Ledger::Block& block,
                                                      const FnUserAccountMetaForRecord& fnUserMetaForRecord,
                                                      const FnGenesisAccountMetaForRecord& fnGenesisMetaForRecord);
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

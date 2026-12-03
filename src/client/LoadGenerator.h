@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace pp::load {
+namespace pp::ledger::load {
 
 /**
  * pp-client load (projects/load-resilience, lr2): requests sent at a fixed rate whatever the replies
@@ -145,6 +145,6 @@ struct SetupConfig {
 /** Create `cfg.accounts` funded accounts (T_NEW_USER from `cfg.from`); returns those that exist. */
 pp::Roe<std::vector<Account>> setup(const SetupConfig& cfg, std::string& networkId);
 
-} // namespace pp::load
+} // namespace pp::ledger::load
 
 #endif // PP_LEDGER_LOAD_GENERATOR_H

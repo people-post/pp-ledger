@@ -1,10 +1,10 @@
 #pragma once
 
 #include "ledger/ledger/VolumeStore.h"
-#include "ledger/lib/common/Meta.h"
+#include "ledger/common/Meta.h"
 #include "common/Module.h"
 #include "common/ResultOrError.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <atomic>
 #include <vector>
@@ -15,7 +15,7 @@
 #include <optional>
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 
 class Ledger : public Module {
 public:
@@ -58,7 +58,7 @@ public:
       ar & fee & meta;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /** Optional client-provided idempotency + validation window fields for user-submitted tx types. */
@@ -72,7 +72,7 @@ public:
       ar & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   struct TxDefault : TxCommon, TxIdempotencyWindow {
@@ -86,7 +86,7 @@ public:
       ar & tokenId & fromWalletId & toWalletId & amount & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
   struct TxGenesis : TxCommon {
     template <typename Archive>
@@ -94,7 +94,7 @@ public:
       ar & fee & meta;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
   struct TxNewUser : TxCommon, TxIdempotencyWindow {
     uint64_t fromWalletId{0}; // Source wallet ID
@@ -106,7 +106,7 @@ public:
       ar & fromWalletId & toWalletId & amount & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
   struct TxConfig : TxCommon, TxIdempotencyWindow {
     template <typename Archive>
@@ -114,7 +114,7 @@ public:
       ar & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
   struct TxUserUpdate : TxCommon, TxIdempotencyWindow {
     uint64_t walletId{0}; // Wallet ID being updated
@@ -124,7 +124,7 @@ public:
       ar & walletId & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
   struct TxRenewal : TxCommon {
     uint64_t walletId{0}; // Wallet ID being renewed
@@ -134,7 +134,7 @@ public:
       ar & walletId & fee & meta;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
   struct TxEndUser : TxCommon {
     uint64_t walletId{0}; // Wallet ID being ended
@@ -144,7 +144,7 @@ public:
       ar & walletId & fee & meta;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /** T_MINER_REGISTER / T_MINER_REVOKE: signed by the account itself; no account meta. */
@@ -156,7 +156,7 @@ public:
       ar & walletId & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
   struct TxMinerRegister : TxMiner {};
   struct TxMinerRevoke : TxMiner {};
@@ -173,7 +173,7 @@ public:
       ar & walletId & fee & meta & idempotentId & validationTsMin & validationTsMax & producerKey;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /**
@@ -186,7 +186,7 @@ public:
       ar & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /**
@@ -199,7 +199,7 @@ public:
       ar & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /**
@@ -215,7 +215,7 @@ public:
       ar & walletId & fee & meta;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /**
@@ -231,7 +231,7 @@ public:
       ar & walletId & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /**
@@ -247,7 +247,7 @@ public:
       ar & epoch & reveal;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /**
@@ -263,7 +263,7 @@ public:
       ar & walletId & domain & fee & meta & idempotentId & validationTsMin & validationTsMax;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /**
@@ -305,7 +305,7 @@ public:
     /** Decode this Record's packed payload into TypedTx. */
     Roe<TypedTx> decode() const;
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /** A member of an epoch's committee: a stakeholder and its stake (consensus::Stakeholder). */
@@ -401,7 +401,7 @@ public:
     /** Full block LTS for disk / RawBlock (header + body). */
     std::string ltsToString() const;
     bool ltsFromString(const std::string& str);
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   /**
@@ -426,7 +426,7 @@ public:
      */
     bool ltsFromString(const std::string& str);
 
-    pp::common::Meta ltsToMeta() const;
+    pp::ledger::Meta ltsToMeta() const;
   };
 
   Ledger();
@@ -549,4 +549,4 @@ private:
   Roe<void> cleanupData();
 };
 
-} // namespace pp
+} // namespace pp::ledger

@@ -1,8 +1,8 @@
 #include "ledger/ledger/Ledger.h"
-#include "lib/common/FileSync.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "common/FileSync.h"
+#include "ledger/common/BinaryPack.hpp"
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include <filesystem>
 #include <iterator>
 #include <variant>
@@ -12,7 +12,7 @@
 #include <sstream>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {
 
@@ -114,8 +114,8 @@ bool Ledger::Block::ltsFromString(const std::string& str) {
   return true;
 }
 
-pp::common::Meta Ledger::TxCommon::ltsToMeta() const {
-  pp::common::Meta m;
+pp::ledger::Meta Ledger::TxCommon::ltsToMeta() const {
+  pp::ledger::Meta m;
   m.setUIntForJson("fee", fee);
   m.set("meta", utl::toJsonSafeString(meta));
   return m;
@@ -123,23 +123,23 @@ pp::common::Meta Ledger::TxCommon::ltsToMeta() const {
 
 namespace {
 template <typename TxT>
-void appendIdempotencyMeta(pp::common::Meta& m, const TxT& tx) {
+void appendIdempotencyMeta(pp::ledger::Meta& m, const TxT& tx) {
   m.setUIntForJson("idempotentId", tx.idempotentId);
   m.set("validationTsMin", tx.validationTsMin);
   m.set("validationTsMax", tx.validationTsMax);
 }
 } // namespace
 
-pp::common::Meta Ledger::TxIdempotencyWindow::ltsToMeta() const {
-  pp::common::Meta m;
+pp::ledger::Meta Ledger::TxIdempotencyWindow::ltsToMeta() const {
+  pp::ledger::Meta m;
   m.setUIntForJson("idempotentId", idempotentId);
   m.set("validationTsMin", validationTsMin);
   m.set("validationTsMax", validationTsMax);
   return m;
 }
 
-pp::common::Meta Ledger::TxDefault::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxDefault::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
   appendIdempotencyMeta(m, *this);
   m.setUIntForJson("tokenId", tokenId);
   m.setUIntForJson("amount", amount);
@@ -148,12 +148,12 @@ pp::common::Meta Ledger::TxDefault::ltsToMeta() const {
   return m;
 }
 
-pp::common::Meta Ledger::TxGenesis::ltsToMeta() const {
+pp::ledger::Meta Ledger::TxGenesis::ltsToMeta() const {
   return static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
 }
 
-pp::common::Meta Ledger::TxNewUser::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxNewUser::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
   appendIdempotencyMeta(m, *this);
   m.setUIntForJson("amount", amount);
   m.setUIntForJson("fromWalletId", fromWalletId);
@@ -161,80 +161,80 @@ pp::common::Meta Ledger::TxNewUser::ltsToMeta() const {
   return m;
 }
 
-pp::common::Meta Ledger::TxConfig::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxConfig::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
   appendIdempotencyMeta(m, *this);
   return m;
 }
 
-pp::common::Meta Ledger::TxBeaconCert::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxBeaconCert::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
   appendIdempotencyMeta(m, *this);
   return m;
 }
 
-pp::common::Meta Ledger::TxImport::ltsToMeta() const {
-  pp::common::Meta m = TxCommon::ltsToMeta();
+pp::ledger::Meta Ledger::TxImport::ltsToMeta() const {
+  pp::ledger::Meta m = TxCommon::ltsToMeta();
   m.setUIntForJson("walletId", walletId);
   return m;
 }
 
-pp::common::Meta Ledger::TxAccountRecovery::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxAccountRecovery::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
   appendIdempotencyMeta(m, *this);
   m.setUIntForJson("walletId", walletId);
   return m;
 }
 
-pp::common::Meta Ledger::TxDomainAssign::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxDomainAssign::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
   appendIdempotencyMeta(m, *this);
   m.setUIntForJson("walletId", walletId);
   m.set("domain", domain);
   return m;
 }
 
-pp::common::Meta Ledger::TxBeaconSeed::ltsToMeta() const {
-  pp::common::Meta m;
+pp::ledger::Meta Ledger::TxBeaconSeed::ltsToMeta() const {
+  pp::ledger::Meta m;
   m.setUIntForJson("epoch", epoch);
   m.set("reveal", utl::toJsonSafeString(reveal));
   return m;
 }
 
-pp::common::Meta Ledger::TxRecovery::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxRecovery::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
   appendIdempotencyMeta(m, *this);
   return m;
 }
 
-pp::common::Meta Ledger::TxUserUpdate::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
-  appendIdempotencyMeta(m, *this);
-  m.setUIntForJson("walletId", walletId);
-  return m;
-}
-
-pp::common::Meta Ledger::TxRenewal::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
-  m.setUIntForJson("walletId", walletId);
-  return m;
-}
-
-pp::common::Meta Ledger::TxEndUser::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
-  m.setUIntForJson("walletId", walletId);
-  return m;
-}
-
-pp::common::Meta Ledger::TxMiner::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxUserUpdate::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
   appendIdempotencyMeta(m, *this);
   m.setUIntForJson("walletId", walletId);
   return m;
 }
 
-pp::common::Meta Ledger::TxMinerProducerKey::ltsToMeta() const {
-  pp::common::Meta m = static_cast<const Ledger::TxMiner&>(*this).ltsToMeta();
+pp::ledger::Meta Ledger::TxRenewal::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+  m.setUIntForJson("walletId", walletId);
+  return m;
+}
+
+pp::ledger::Meta Ledger::TxEndUser::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+  m.setUIntForJson("walletId", walletId);
+  return m;
+}
+
+pp::ledger::Meta Ledger::TxMiner::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+  appendIdempotencyMeta(m, *this);
+  m.setUIntForJson("walletId", walletId);
+  return m;
+}
+
+pp::ledger::Meta Ledger::TxMinerProducerKey::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxMiner&>(*this).ltsToMeta();
   m.set("producerKey", utl::toJsonSafeString(producerKey));
   return m;
 }
@@ -248,21 +248,21 @@ uint16_t Ledger::typeOf(const TypedTx& tx) {
   return kTypeByIndex[tx.index()];
 }
 
-pp::common::Meta Ledger::Record::ltsToMeta() const {
-  pp::common::Meta j;
+pp::ledger::Meta Ledger::Record::ltsToMeta() const {
+  pp::ledger::Meta j;
   j.set("type", std::string(transactionTypeToHumanString(type)));
   j.setJsonUInt("typeId", type);
 
   auto txRoe = decode();
   if (txRoe) {
-    const pp::common::Meta dataMeta =
-        std::visit([](const auto& tx) -> pp::common::Meta { return tx.ltsToMeta(); }, txRoe.value());
+    const pp::ledger::Meta dataMeta =
+        std::visit([](const auto& tx) -> pp::ledger::Meta { return tx.ltsToMeta(); }, txRoe.value());
     j.set("data", dataMeta);
   } else {
     j.set("data", utl::toJsonSafeString(data));
   }
 
-  std::vector<pp::common::Meta::Value> sigVals;
+  std::vector<pp::ledger::Meta::Value> sigVals;
   sigVals.reserve(signatures.size());
   for (const auto& sig : signatures) {
     // Named local avoids GCC -Wmaybe-uninitialized false positive on
@@ -270,7 +270,7 @@ pp::common::Meta Ledger::Record::ltsToMeta() const {
     std::string safe = utl::toJsonSafeString(sig);
     sigVals.emplace_back(std::move(safe));
   }
-  j.set("signatures", pp::common::Meta::array(std::move(sigVals)));
+  j.set("signatures", pp::ledger::Meta::array(std::move(sigVals)));
   return j;
 }
 
@@ -405,8 +405,8 @@ Ledger::Roe<Ledger::TypedTx> Ledger::Record::decode() const {
   }
 }
 
-pp::common::Meta Ledger::Block::ltsToMeta() const {
-  pp::common::Meta j;
+pp::ledger::Meta Ledger::Block::ltsToMeta() const {
+  pp::ledger::Meta j;
   j.setUIntForJson("index", index);
   j.set("timestamp", utl::formatTimestampLocal(timestamp));
   j.set("previousHash", utl::toJsonSafeString(previousHash));
@@ -420,28 +420,28 @@ pp::common::Meta Ledger::Block::ltsToMeta() const {
   j.set("epochSeed", utl::toJsonSafeString(epochSeed));
   j.set("finalAt", finalAt);
 
-  std::vector<pp::common::Meta::Value> recVals;
+  std::vector<pp::ledger::Meta::Value> recVals;
   recVals.reserve(records.size());
   for (const auto& rec : records) {
-    recVals.push_back(std::make_shared<pp::common::Meta>(rec.ltsToMeta()));
+    recVals.push_back(std::make_shared<pp::ledger::Meta>(rec.ltsToMeta()));
   }
-  j.set("records", pp::common::Meta::array(std::move(recVals)));
+  j.set("records", pp::ledger::Meta::array(std::move(recVals)));
   if (!committee.empty()) {
-    std::vector<pp::common::Meta::Value> members;
+    std::vector<pp::ledger::Meta::Value> members;
     members.reserve(committee.size());
     for (const auto& member : committee) {
-      auto m = std::make_shared<pp::common::Meta>();
+      auto m = std::make_shared<pp::ledger::Meta>();
       m->setUIntForJson("id", member.id);
       m->setUIntForJson("stake", member.stake);
       members.push_back(m);
     }
-    j.set("committee", pp::common::Meta::array(std::move(members)));
+    j.set("committee", pp::ledger::Meta::array(std::move(members)));
   }
   return j;
 }
 
-pp::common::Meta Ledger::ChainNode::ltsToMeta() const {
-  pp::common::Meta j;
+pp::ledger::Meta Ledger::ChainNode::ltsToMeta() const {
+  pp::ledger::Meta j;
   j.set("hash", utl::toJsonSafeString(hash));
   j.set("block", block.ltsToMeta());
   return j;
@@ -889,4 +889,4 @@ Ledger::Roe<void> Ledger::cleanupData() {
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

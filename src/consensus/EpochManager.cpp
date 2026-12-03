@@ -3,7 +3,7 @@
 #include <chrono>
 #include <thread>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 // ========== EpochManager Implementation ==========
@@ -146,4 +146,4 @@ int64_t EpochManager::getSlotEndTime(uint64_t slot) const {
 }
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

@@ -6,7 +6,7 @@
 #include <functional>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 struct LedgerTransportError : RoeErrorBase {
   using RoeErrorBase::RoeErrorBase;
@@ -42,4 +42,4 @@ public:
   }
 };
 
-} // namespace pp
+} // namespace pp::ledger

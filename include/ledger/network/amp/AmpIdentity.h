@@ -4,11 +4,11 @@
 #include "amp/L2/Types.h"
 #include "amp/link/Types.h"
 #include "common/ResultOrError.hpp"
-#include "ledger/lib/common/Meta.h"
+#include "ledger/common/Meta.h"
 
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 /** Build link config with fleet-compatible PeerId derivation. */
@@ -24,4 +24,4 @@ pp::Roe<std::string> PublicKeyFromPrivateKey(const std::string& private_key_raw)
 pp::Roe<std::string> ParseBeaconMultiaddrString(const std::string& value);
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

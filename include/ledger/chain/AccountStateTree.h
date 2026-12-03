@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Persistent sparse Merkle tree over uint64 keys (depth 64).
@@ -68,4 +68,4 @@ private:
   static std::string nodeHash(const std::shared_ptr<Node>& node, int height);
 };
 
-} // namespace pp
+} // namespace pp::ledger

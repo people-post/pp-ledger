@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 class DefaultTxHandler final : public ITxHandler {
 public:
@@ -28,6 +28,6 @@ private:
                                                 AccountBuffer& bank) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

@@ -3,8 +3,8 @@
 #include "ledger/chain/Types.h"
 #include "ledger/client/AccountIds.h"
 #include "common/io/Json.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 
 #include <sodium.h>
 
@@ -16,7 +16,7 @@
 #include <type_traits>
 #include <variant>
 
-namespace pp::operation {
+namespace pp::ledger::operation {
 
 using pp::common::Object;
 using pp::common::Value;
@@ -1270,4 +1270,4 @@ pp::Roe<Operation> wrap(const Common& common, const Ledger::Record& record) {
   return op;
 }
 
-} // namespace pp::operation
+} // namespace pp::ledger::operation

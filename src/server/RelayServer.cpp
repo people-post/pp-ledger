@@ -5,15 +5,15 @@
 #include "ledger/client/AccountIds.h"
 #include "ledger/client/Client.h"
 #include "ledger/ledger/Ledger.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include "common/Logger.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 using pp::common::Object;
 
@@ -268,7 +268,7 @@ void RelayServer::dBlockAdd(const Client::Request& request, const RequestQueue::
 }
 
 void RelayServer::dRegister(const Client::Request& request, const RequestQueue::Reply& reply) {
-  auto unpacked = utl::binaryUnpack<pp::common::Meta>(request.payload);
+  auto unpacked = utl::binaryUnpack<pp::ledger::Meta>(request.payload);
   if (!unpacked) {
     replyWith(reply,
               Roe<std::string>(Error(E_REQUEST, "Failed to unpack miner info Meta: " + unpacked.error().message)));
@@ -376,7 +376,7 @@ void RelayServer::dMinerList(const Client::Request& request, const RequestQueue:
                                                          "Failed to fetch miner list from upstream: ");
                                       return;
                                     }
-                                    std::vector<pp::common::Meta> list;
+                                    std::vector<pp::ledger::Meta> list;
                                     list.reserve(miners.value().size());
                                     for (const auto& miner : miners.value()) {
                                       list.push_back(miner.ltsToMeta());
@@ -386,4 +386,4 @@ void RelayServer::dMinerList(const Client::Request& request, const RequestQueue:
                               *budget);
 }
 
-} // namespace pp
+} // namespace pp::ledger

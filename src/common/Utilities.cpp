@@ -1,4 +1,4 @@
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include "common/io/Json.h"
 #include "crypto/MlDsa.h"
@@ -22,7 +22,7 @@
 #include <unistd.h>
 #endif
 
-namespace pp {
+namespace pp::ledger {
 namespace utl {
 
 // Initialize libsodium (safe to call multiple times)
@@ -36,11 +36,12 @@ struct SodiumInitializer {
 };
 static SodiumInitializer sodium_initializer;
 
-ByteVector toBytes(const std::string& s) {
-  return ByteVector(reinterpret_cast<const uint8_t*>(s.data()), reinterpret_cast<const uint8_t*>(s.data()) + s.size());
+pp::crypto::ByteVector toBytes(const std::string& s) {
+  return pp::crypto::ByteVector(reinterpret_cast<const uint8_t*>(s.data()),
+                                reinterpret_cast<const uint8_t*>(s.data()) + s.size());
 }
 
-std::string fromBytes(const ByteVector& v) {
+std::string fromBytes(const pp::crypto::ByteVector& v) {
   return std::string(reinterpret_cast<const char*>(v.data()), v.size());
 }
 } // namespace
@@ -280,15 +281,15 @@ pp::Roe<void> writeToNewFile(const std::string& filePath, const std::string& con
 
 // --- ML-DSA-65
 
-pp::common::Meta MlDsaKeyPair::ltsToMeta() const {
-  pp::common::Meta m;
+pp::ledger::Meta MlDsaKeyPair::ltsToMeta() const {
+  pp::ledger::Meta m;
   m.set("publicKey", hexEncode(publicKey));
   m.set("privateKey", hexEncode(privateKey));
   return m;
 }
 
 pp::Roe<MlDsaKeyPair> mlDsaGenerate() {
-  auto result = MlDsa::GenerateKeyPair();
+  auto result = pp::crypto::MlDsa::GenerateKeyPair();
   if (result.isError()) {
     return Error(1, result.error().message.empty() ? "ML-DSA-65 keygen failed" : result.error().message);
   }
@@ -302,7 +303,7 @@ pp::Roe<std::string> mlDsaSign(const std::string& privateKey, const std::string&
   if (privateKey.size() != kMlDsaPrivateKeyBytes) {
     return Error(1, "mlDsaSign: private key must be " + std::to_string(kMlDsaPrivateKeyBytes) + " bytes");
   }
-  auto result = MlDsa::Sign(toBytes(privateKey), toBytes(message));
+  auto result = pp::crypto::MlDsa::Sign(toBytes(privateKey), toBytes(message));
   if (result.isError()) {
     return Error(1, result.error().message.empty() ? "ML-DSA-65 sign failed" : result.error().message);
   }
@@ -313,7 +314,7 @@ bool mlDsaVerify(const std::string& publicKey, const std::string& message, const
   if (publicKey.size() != kMlDsaPublicKeyBytes || signature.size() != kMlDsaSignatureBytes) {
     return false;
   }
-  auto result = MlDsa::Verify(toBytes(publicKey), toBytes(message), toBytes(signature));
+  auto result = pp::crypto::MlDsa::Verify(toBytes(publicKey), toBytes(message), toBytes(signature));
   if (result.isError()) {
     return false;
   }
@@ -427,4 +428,4 @@ pp::Roe<std::string> readPrivateKey(const std::string& keyOrPath, const std::str
 }
 
 } // namespace utl
-} // namespace pp
+} // namespace pp::ledger

@@ -7,7 +7,7 @@
 #include <memory>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 /**
@@ -51,4 +51,4 @@ private:
 };
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

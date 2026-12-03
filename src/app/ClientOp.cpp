@@ -5,8 +5,8 @@
 #include "ledger/client/Client.h"
 #include "ledger/chain/Domains.h"
 #include "ledger/operation/Operation.h"
-#include "ledger/lib/common/Crypto.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Crypto.h"
+#include "ledger/common/Utilities.h"
 
 #include <algorithm>
 #include <cctype>
@@ -15,7 +15,7 @@
 #include <iostream>
 #include <sstream>
 
-namespace op = pp::operation;
+namespace op = pp::ledger::operation;
 
 namespace {
 
@@ -40,8 +40,8 @@ std::string readPublicKey(const std::string& arg) {
   if (hex.rfind("0x", 0) == 0) {
     hex = hex.substr(2);
   }
-  std::string key = pp::utl::hexDecode(hex);
-  return key.size() == pp::utl::kMlDsaPublicKeyBytes ? key : std::string{};
+  std::string key = pp::ledger::utl::hexDecode(hex);
+  return key.size() == pp::ledger::utl::kMlDsaPublicKeyBytes ? key : std::string{};
 }
 
 pp::Roe<std::vector<std::string>> readPublicKeys(const std::vector<std::string>& args, const std::string& option) {
@@ -57,7 +57,7 @@ pp::Roe<std::vector<std::string>> readPublicKeys(const std::vector<std::string>&
 }
 
 std::string shortHex(const std::string& raw) {
-  const std::string hex = pp::utl::hexEncode(raw);
+  const std::string hex = pp::ledger::utl::hexEncode(raw);
   return hex.size() > 16 ? hex.substr(0, 16) + "…" : hex;
 }
 
@@ -75,8 +75,8 @@ void print(const op::Operation& operation) {
             << (operation.genesisHash.empty() ? std::string("not named") : shortHex(operation.genesisHash)) << "\n";
   if (summary && summary.value().validUntil != 0) {
     const int64_t now = nowSeconds();
-    std::cout << "Valid: " << pp::utl::formatTimestampLocal(summary.value().validFrom) << " until "
-              << pp::utl::formatTimestampLocal(summary.value().validUntil);
+    std::cout << "Valid: " << pp::ledger::utl::formatTimestampLocal(summary.value().validFrom) << " until "
+              << pp::ledger::utl::formatTimestampLocal(summary.value().validUntil);
     if (now > summary.value().validUntil) {
       std::cout << " — EXPIRED: make the operation again";
     } else if (now < summary.value().validFrom) {
@@ -309,7 +309,7 @@ bool OpCommands::needsNode() const {
   return create && (update || create->networkId.empty() || create->signerKeys.empty());
 }
 
-int OpCommands::run(pp::Client* client) {
+int OpCommands::run(pp::ledger::Client* client) {
   if (show_->parsed()) {
     auto operation = loadChecked(file_);
     if (!operation) {
@@ -324,7 +324,7 @@ int OpCommands::run(pp::Client* client) {
     if (!operation) {
       return fail(operation.error().message);
     }
-    auto privateKey = pp::utl::readPrivateKey(key_, "");
+    auto privateKey = pp::ledger::utl::readPrivateKey(key_, "");
     if (!privateKey) {
       return fail("--key: " + privateKey.error().message);
     }
@@ -421,9 +421,9 @@ int OpCommands::run(pp::Client* client) {
   return fail("unknown op command");
 }
 
-int OpCommands::runCreate(const Create& create, pp::Client* client) {
+int OpCommands::runCreate(const Create& create, pp::ledger::Client* client) {
   // The transaction a wrap carries decides its signers' account; the others are built from options.
-  pp::Ledger::Record wrapped;
+  pp::ledger::Ledger::Record wrapped;
   std::optional<uint64_t> account;
   if (&create == &wrap_) {
     std::ifstream in(file_, std::ios::binary);
@@ -432,16 +432,16 @@ int OpCommands::runCreate(const Create& create, pp::Client* client) {
     }
     std::ostringstream content;
     content << in.rdbuf();
-    auto record = pp::utl::binaryUnpack<pp::Ledger::Record>(content.str());
+    auto record = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::Record>(content.str());
     if (!record) {
       return fail(file_ + ": not a transaction file: " + record.error().message);
     }
     wrapped = record.value();
     account = op::signerAccountOf(wrapped);
   } else if (&create == &mint_) {
-    account = pp::AccountIds::ID_GENESIS;
+    account = pp::ledger::AccountIds::ID_GENESIS;
   } else if (&create == &assignDomain_) {
-    account = pp::AccountIds::ID_REGISTRAR;
+    account = pp::ledger::AccountIds::ID_REGISTRAR;
   } else {
     account = from_;
   }
@@ -453,7 +453,7 @@ int OpCommands::runCreate(const Create& create, pp::Client* client) {
   common.notes = create.notes;
   common.createdAt = nowSeconds();
   if (!create.genesisHash.empty()) {
-    common.genesisHash = pp::utl::hexDecode(create.genesisHash);
+    common.genesisHash = pp::ledger::utl::hexDecode(create.genesisHash);
     if (common.genesisHash.size() != 32) {
       return fail("--genesis-hash: not a 32-byte hash in hex");
     }
@@ -566,7 +566,7 @@ int OpCommands::runCreate(const Create& create, pp::Client* client) {
   } else if (&create == &withdrawRecovery_) {
     built = op::withdrawRecovery(common, from_, create.fee);
   } else if (&create == &assignDomain_) {
-    auto name = pp::chain_domain::normalize(domain_);
+    auto name = pp::ledger::chain_domain::normalize(domain_);
     if (!name) {
       return fail("--domain: 1 to 7 letters A-Z");
     }
@@ -588,14 +588,14 @@ int OpCommands::runCreate(const Create& create, pp::Client* client) {
     if (accountMinSignatures_ == 0 || accountMinSignatures_ > keys.value().size() || accountMinSignatures_ > 255) {
       return fail("--account-min-signatures must be between 1 and the number of --account-key");
     }
-    pp::UserAccount newAccount;
+    pp::ledger::UserAccount newAccount;
     newAccount.wallet.publicKeys = keys.value();
     newAccount.wallet.minSignatures = static_cast<uint8_t>(accountMinSignatures_);
-    newAccount.wallet.keyType = pp::Crypto::TK_ML_DSA_65;
-    newAccount.wallet.mBalances[pp::AccountIds::ID_GENESIS] = static_cast<int64_t>(amount_);
-    newAccount.meta = pp::AccountAttachment::emptySerialized();
+    newAccount.wallet.keyType = pp::ledger::Crypto::TK_ML_DSA_65;
+    newAccount.wallet.mBalances[pp::ledger::AccountIds::ID_GENESIS] = static_cast<int64_t>(amount_);
+    newAccount.meta = pp::ledger::AccountAttachment::emptySerialized();
     if (!domain_.empty()) {
-      auto name = pp::chain_domain::normalize(domain_);
+      auto name = pp::ledger::chain_domain::normalize(domain_);
       if (!name) {
         return fail("--domain: 1 to 7 letters A-Z");
       }

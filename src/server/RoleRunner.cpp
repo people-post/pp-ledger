@@ -5,7 +5,7 @@
 #include "server/RelayServer.h"
 #include "server/RoleLoop.h"
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {
 
@@ -73,4 +73,4 @@ Service::Roe<void> RoleRunner::run() {
       stop_, log());
 }
 
-} // namespace pp
+} // namespace pp::ledger

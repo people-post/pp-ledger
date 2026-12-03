@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * What every node role (Beacon, Relay, Miner) holds: the chain under its work directory, the
@@ -165,6 +165,6 @@ private:
   uint64_t heldBackGeneration_{0};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_NODE_CORE_H

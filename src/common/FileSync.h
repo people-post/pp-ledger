@@ -5,7 +5,7 @@
 
 #include <string>
 
-namespace pp::utl {
+namespace pp::ledger::utl {
 
 /**
  * Durable file writes: what survives a power loss, not only a process crash. Writing and flushing a
@@ -28,6 +28,6 @@ pp::Roe<void> syncDirectory(const std::string& path);
  */
 pp::Roe<void> replaceFile(const std::string& path, const std::string& bytes);
 
-} // namespace pp::utl
+} // namespace pp::ledger::utl
 
 #endif // PP_LEDGER_FILE_SYNC_H

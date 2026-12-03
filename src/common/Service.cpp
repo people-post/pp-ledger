@@ -1,6 +1,6 @@
-#include "ledger/lib/common/Service.h"
+#include "ledger/common/Service.h"
 
-namespace pp {
+namespace pp::ledger {
 
 Service::~Service() {
   stop();
@@ -60,4 +60,4 @@ Service::Roe<void> Service::run() {
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

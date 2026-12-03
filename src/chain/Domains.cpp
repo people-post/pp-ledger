@@ -3,12 +3,12 @@
 #include "ledger/chain/ErrorCodes.h"
 #include "ledger/client/AccountIds.h"
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <cctype>
 #include <sstream>
 
-namespace pp::chain_domain {
+namespace pp::ledger::chain_domain {
 
 bool isWellFormed(std::string_view domain) {
   if (domain.empty() || domain.size() > kMaxLetters) {
@@ -74,4 +74,4 @@ std::string leafHash(std::string_view domain, uint64_t accountId) {
   return utl::sha256Raw(std::string("pp-ledger/domain-leaf/v1") + oss.str());
 }
 
-} // namespace pp::chain_domain
+} // namespace pp::ledger::chain_domain

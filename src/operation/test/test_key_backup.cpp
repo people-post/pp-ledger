@@ -1,12 +1,13 @@
 // Key backups (docs/contracts/KEY_BACKUP.md): written and read back, refused when anything is off.
 #include "ledger/operation/KeyBackup.h"
 
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <gtest/gtest.h>
 
 using namespace pp;
-using namespace pp::operation;
+using namespace pp::ledger;
+using namespace pp::ledger::operation;
 
 namespace {
 

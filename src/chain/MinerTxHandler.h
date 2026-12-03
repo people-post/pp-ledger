@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * T_MINER_REGISTER / T_MINER_REVOKE / T_MINER_PRODUCER_KEY (docs/contracts/WIRE_SCHEMA.md § Miner
@@ -48,6 +48,6 @@ private:
   Kind kind_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

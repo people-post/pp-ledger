@@ -83,7 +83,7 @@ ledger.join();   // then MeshHost::Stop()
 
 The role reads `PP_LEDGER_*` environment variables as a standalone node does.
 
-**`src/lib/common`** (`pp_ledger_common`) keeps only ledger-specific pieces: `Crypto`, `Meta`
+**`src/common`** (`pp_ledger_common`) keeps only ledger-specific pieces: `Crypto`, `Meta`
 (an alias of pp-cpp-common `Object`), `BinaryPack` wrappers, `Service`, `ThreadSafeQueue`,
 `Utilities` (ML-DSA helpers, JSON loading). Everything generic comes from pp-cpp-common. Vendored:
 CLI11 and cpp-httplib (HTTP only).

@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace pp {
+namespace pp::ledger {
 
 RequestQueue::RequestQueue(size_t capacity) : capacity_(capacity), lowCapacity_(std::max<size_t>(1, capacity / 4)) {}
 
@@ -149,4 +149,4 @@ size_t RequestQueue::size() const {
   return trusted_.size() + normal_.size() + low_.size();
 }
 
-} // namespace pp
+} // namespace pp::ledger

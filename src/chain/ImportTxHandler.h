@@ -4,7 +4,7 @@
 #include "ledger/chain/ITxHandler.h"
 #include "chain/StateSnapshot.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * T_IMPORT (beacon-authority B032): one account of the network a re-genesis comes from, in an
@@ -47,6 +47,6 @@ public:
                                                         uint64_t blockId);
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

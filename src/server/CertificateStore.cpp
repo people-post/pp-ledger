@@ -1,8 +1,8 @@
 #include "server/CertificateStore.h"
 #include "server/NodeFile.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 
-namespace pp {
+namespace pp::ledger {
 
 CertificateStore::CertificateStore(Chain& chain, std::string path) : chain_(chain), path_(std::move(path)) {
   redirectLogger("CertificateStore");
@@ -103,4 +103,4 @@ void CertificateStore::remove() {
   stored_ = false;
 }
 
-} // namespace pp
+} // namespace pp::ledger

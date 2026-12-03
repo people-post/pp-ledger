@@ -9,7 +9,7 @@
 #include "ledger/chain/TxIdempotency.h"
 #include "ledger/consensus/SlotCommittee.h"
 #include "ledger/ledger/Ledger.h"
-#include "ledger/lib/common/Crypto.h"
+#include "ledger/common/Crypto.h"
 
 #include <cstdint>
 #include <functional>
@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /** Callables for scanning block records for serialized account metadata. */
 struct FnAccountMetaForRecord {
@@ -106,6 +106,6 @@ struct BlockApplyContext {
   chain_block::BlockAdmissionMode admissionMode{chain_block::BlockAdmissionMode::Full};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

@@ -1,7 +1,7 @@
 #include "consensus/SlotLeaderSelection.h"
 #include <gtest/gtest.h>
 
-using namespace pp::consensus;
+using namespace pp::ledger::consensus;
 
 class VRFTest : public ::testing::Test {
 protected:

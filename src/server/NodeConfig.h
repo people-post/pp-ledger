@@ -4,7 +4,7 @@
 #include "server/EnvConfig.h"
 #include "server/NetworkAnchor.h"
 #include "common/ResultOrError.hpp"
-#include "ledger/lib/common/Meta.h"
+#include "ledger/common/Meta.h"
 
 #include <cstdint>
 #include <optional>
@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * config.json fields every node reads (CONFIGURATION.md § config.json): `port`, `allowedPeers`,
@@ -67,6 +67,6 @@ struct FollowerConfig : NodeConfig {
   static std::vector<env_config::Field> envFields();
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_NODE_CONFIG_H

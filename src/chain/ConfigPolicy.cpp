@@ -3,7 +3,7 @@
 
 #include <string>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 Roe<void> validateLivenessSettings(const BlockChainConfig& config) {
   if (config.heartbeatSlots > config.slotsPerEpoch) {
@@ -48,4 +48,4 @@ Roe<void> validateBlockLimits(const BlockChainConfig& config) {
   return {};
 }
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx

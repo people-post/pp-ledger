@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace pp::env_config {
+namespace pp::ledger::env_config {
 
 /**
  * Configuration from the environment (docs/ops/CONFIGURATION.md § Environment). Every `config.json`
@@ -65,6 +65,6 @@ std::vector<Field> commonFields();
  *  `PP_LEDGER_TRUSTED_CHECKPOINT`, `PP_LEDGER_PREDECESSOR_DIR`. */
 std::vector<Field> anchorFields();
 
-} // namespace pp::env_config
+} // namespace pp::ledger::env_config
 
 #endif // PP_LEDGER_ENV_CONFIG_H

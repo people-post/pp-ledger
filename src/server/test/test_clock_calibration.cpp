@@ -8,7 +8,8 @@
 #include <thread>
 
 using namespace pp;
-using namespace pp::clock_calibration;
+using namespace pp::ledger;
+using namespace pp::ledger::clock_calibration;
 
 // beacon-authority bp3: relays and miners estimate the beacon's clock through an upstream, in
 // milliseconds, and estimate it again when a new beacon generation is in force.

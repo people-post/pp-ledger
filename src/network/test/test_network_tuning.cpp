@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-using pp::network::NetworkTuning;
+using pp::ledger::network::NetworkTuning;
 
 // Every deadline derives from the one RPC timeout, so they cannot drift apart.
 TEST(NetworkTuningTest, DeadlinesDeriveFromTheRpcTimeout) {

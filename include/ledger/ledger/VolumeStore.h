@@ -3,7 +3,7 @@
 
 #include "ledger/ledger/DirStore.h"
 #include "ledger/ledger/FileDirStore.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * VolumeStore — ordered volumes of FileDirStore.
@@ -127,6 +127,6 @@ private:
   void updateCurrentVolumeId();
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_VOLUME_STORE_H

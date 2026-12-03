@@ -10,7 +10,7 @@
 #include <optional>
 #include <string>
 
-namespace pp::rewind {
+namespace pp::ledger::rewind {
 
 /**
  * A rewind is a restart (beacon-authority bp1, B022). A node ordered to rewind — it holds blocks
@@ -58,6 +58,6 @@ pp::Roe<std::optional<Client::RewindReport>> applyPendingOrder(const std::string
 /** The last rewind this node applied; none if none. */
 pp::Roe<std::optional<Client::RewindReport>> lastApplied(const std::string& dataDir);
 
-} // namespace pp::rewind
+} // namespace pp::ledger::rewind
 
 #endif // PP_LEDGER_REWIND_H

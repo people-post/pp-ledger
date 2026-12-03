@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Miner - Block Producer
@@ -161,6 +161,6 @@ private:
   std::string sealNotReadyReason_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_MINER_H

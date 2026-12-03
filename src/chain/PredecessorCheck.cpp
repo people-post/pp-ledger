@@ -2,12 +2,12 @@
 
 #include "chain/BlockValidation.h"
 #include "ledger/chain/Types.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 
 #include <filesystem>
 
-namespace pp::predecessor_check {
+namespace pp::ledger::predecessor_check {
 
 namespace {
 
@@ -79,4 +79,4 @@ pp::Roe<void> check(const Ledger::ChainNode& genesis, const std::string& oldWork
   return {};
 }
 
-} // namespace pp::predecessor_check
+} // namespace pp::ledger::predecessor_check

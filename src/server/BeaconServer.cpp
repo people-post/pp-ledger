@@ -5,10 +5,10 @@
 #include "server/BlockAddPolicy.h"
 #include "ledger/client/Client.h"
 #include "ledger/ledger/Ledger.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include "common/Logger.h"
-#include "lib/common/FileSync.h"
-#include "ledger/lib/common/Utilities.h"
+#include "common/FileSync.h"
+#include "ledger/common/Utilities.h"
 #include "ledger/consensus/EpochSeed.h"
 #include <sodium.h>
 #include <algorithm>
@@ -22,7 +22,7 @@
 #include <set>
 #include "common/io/Json.h"
 
-namespace pp {
+namespace pp::ledger {
 namespace {
 using pp::common::Array;
 using pp::common::ArrayPtr;
@@ -1579,7 +1579,7 @@ BeaconServer::Roe<std::string> BeaconServer::hTxPull(const Client::Request& /*re
 }
 
 BeaconServer::Roe<std::string> BeaconServer::hRegister(const Client::Request& request) {
-  auto unpacked = utl::binaryUnpack<pp::common::Meta>(request.payload);
+  auto unpacked = utl::binaryUnpack<pp::ledger::Meta>(request.payload);
   if (!unpacked) {
     return Error(E_REQUEST, "Failed to unpack miner info Meta: " + unpacked.error().message);
   }
@@ -1618,7 +1618,7 @@ BeaconServer::Roe<std::string> BeaconServer::hStatus(const Client::Request& /*re
 
 BeaconServer::Roe<std::string> BeaconServer::hMinerList(const Client::Request& /*request*/) {
   expireMinerRecords();
-  std::vector<pp::common::Meta> list;
+  std::vector<pp::ledger::Meta> list;
   list.reserve(miners_.miners().size());
   for (const auto& [id, info] : miners_.miners()) {
     Client::MinerInfo listed = info;
@@ -1655,4 +1655,4 @@ void BeaconServer::fillHealth(Client::NodeHealth& health) const {
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

@@ -1,7 +1,7 @@
 #include "ledger/chain/ClientVerify.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Crypto.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Crypto.h"
+#include "ledger/common/Utilities.h"
 #include "ledger/chain/AccountBuffer.h"
 #include "chain/Chain.h"
 #include "ledger/chain/ConfigPolicy.h"
@@ -27,10 +27,11 @@
 #include <map>
 
 using namespace pp;
+using namespace pp::ledger;
 
 #include "ChainFixtures.h"
 
-using namespace pp::chain_test;
+using namespace pp::ledger::chain_test;
 
 TEST(ChainTest, GenesisAccountMeta_RoundTrip) {
   Chain::GenesisAccountMeta gm;
@@ -308,7 +309,7 @@ TEST(ChainTest, AddBlock_AddsValidGenesisBlock) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -342,7 +343,7 @@ TEST(ChainTest, TheGenesisMetaInForceIsTheConfigAdminKeysAndAuthority) {
   consensusConfig.slotDuration = 1;
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-meta-test");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-meta-test");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   Ledger::InitConfig ledgerConfig;
@@ -407,7 +408,7 @@ TEST(ChainTest, FindTransactionsByWalletId_ReturnsEmptyWhenChainHasNoBlocks) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-findtx");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-findtx");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -444,7 +445,7 @@ TEST(ChainTest, FindTransactionsByWalletId_WhenStartBlockIdZero_ScansFromLatest)
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-findtx");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-findtx");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -539,7 +540,7 @@ TEST(ChainTest, FindTransactionsByWalletId_ReturnsTransactionsInvolvingWallet) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-findtx");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-findtx");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -637,7 +638,7 @@ TEST(ChainTest, FindTransactionsByWalletId_ReturnsEmptyForUnknownWallet) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-findtx");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-findtx");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -678,7 +679,7 @@ TEST(ChainTest, FindTransactionsByWalletId_ClampsBlockIdToNextBlockId) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-findtx");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-findtx");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -713,7 +714,7 @@ TEST(ChainTest, FindTransactionByIndex_ReturnsErrorWhenNoBlocks) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-gettx");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-gettx");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -748,7 +749,7 @@ TEST(ChainTest, FindTransactionByIndex_ReturnsErrorWhenIndexOutOfRange) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-gettx");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-gettx");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -788,7 +789,7 @@ TEST(ChainTest, FindTransactionByIndex_ReturnsCorrectTransactionInGenesisBlock) 
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-gettx");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-gettx");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -897,7 +898,7 @@ TEST(ChainTest, AddBlock_RejectsDefaultTransferWithZeroIdempotentId) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-zero-idempotent-id");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-zero-idempotent-id");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -957,7 +958,7 @@ TEST(ChainTest, Seal_RejectsNonIncreasingSlot) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-nonincreasing-slot");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-nonincreasing-slot");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -1046,7 +1047,7 @@ TEST(ChainTest, Seal_RejectsFarFutureSlot) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-far-future-slot");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-far-future-slot");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -1092,7 +1093,7 @@ TEST(ChainTest, FutureSlotTolerance_IsMaxOfTwoSlotsAndFifteenSeconds) {
 // Slot monotonicity is an arrival rule only: the structural layer used by
 // ledger replay accepts a same-slot successor, checkBlockArrival rejects it.
 TEST(ChainTest, SlotMonotonicity_ArrivalOnlyNotStructural) {
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-arrival");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-arrival");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
 
@@ -1152,7 +1153,7 @@ TEST(ChainTest, LoadFromLedger_IgnoresFutureSlotBound) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-reload-future");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-reload-future");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
 
@@ -1216,7 +1217,7 @@ TEST(ChainTest, Renewal_ZeroIdempotentIdAccepted) {
   consensusConfig.slotsPerEpoch = 10;
   producer.initConsensus(consensusConfig);
 
-  const auto tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-renewal");
+  const auto tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-renewal");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
 
@@ -1306,7 +1307,7 @@ TEST(ChainTest, ALeaderWithAProducerKeySignsItsRenewalsWithIt) {
   consensusConfig.slotsPerEpoch = 10;
   producer.initConsensus(consensusConfig);
 
-  const auto tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-producer-renewal");
+  const auto tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-producer-renewal");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   Ledger::InitConfig ledgerConfig;
@@ -1402,7 +1403,7 @@ TEST(ChainTest, ALeaderRenewsOnlyDueAccountsForTheirRenewalFee) {
     consensusConfig.slotDuration = 5;
     consensusConfig.slotsPerEpoch = 10;
     net.chain.initConsensus(consensusConfig);
-    net.dir = pp::test::uniqueTempPath("pp-ledger-chain-test-renewal-fee-" + std::to_string(minBlocks));
+    net.dir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-renewal-fee-" + std::to_string(minBlocks));
     std::filesystem::remove_all(net.dir); // a run before this one's
     dirs.paths.push_back(net.dir);
     Ledger::InitConfig ledgerConfig;
@@ -1538,7 +1539,7 @@ TEST(ChainTest, SystemAccounts_RenewFeeFreeAndAreNeverTerminated) {
   consensusConfig.slotsPerEpoch = 10;
   producer.initConsensus(consensusConfig);
 
-  const auto tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-system-accounts");
+  const auto tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-system-accounts");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   Ledger::InitConfig ledgerConfig;
@@ -1679,7 +1680,7 @@ TEST(ChainTest, AddBlock_RejectsReplayOfAlreadyCommittedIndex) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-replay-old-index");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-replay-old-index");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -1762,7 +1763,7 @@ TEST(ChainTest, ValidateIdempotencyRules_OnlyScansPreviousBlocksOnReplay) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-idempotency-replay");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-idempotency-replay");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -1829,7 +1830,7 @@ TEST(ChainTest, LateJoiner_CollectRenewals_WhenConfigNotSet_ReturnsEmpty) {
   consensusConfig.slotsPerEpoch = 10;
   validator.initConsensus(consensusConfig);
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-late-joiner");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-late-joiner");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   ASSERT_FALSE(ec);
@@ -3225,8 +3226,7 @@ TEST_F(ChainComposeTest, BeaconCert_RankingFollowsCertifiedGenerationsAndHints) 
   gen3.generation = 3;
   gen3.cutoverHeight = 4;
   gen3.cutoverHash = std::string(32, 'c');
-  gen3.dialHints = {"/ip4/127.0.0.1/udp/9001/adp/1.0.0/p2p/gateway-a",
-                    "/ip4/127.0.0.1/udp/9002/adp/1.0.0/p2p/gateway-b"};
+  gen3.dialHints = {"/ip4/127.0.0.1/udp/9001/adp/2/p2p/gateway-a", "/ip4/127.0.0.1/udp/9002/adp/2/p2p/gateway-b"};
   ASSERT_EQ(
       producer
           .offerCertificate(makeBeaconCertRecord(gen3, harness_.genesisKey, net, 1, harness_.chainConfig.genesisTime))
@@ -4845,7 +4845,7 @@ protected:
         c.maxValidationTimespanSeconds = maxValidationTimespanSeconds_;
       }
     });
-    joinerDir_ = pp::test::uniqueTempPath("pp-ledger-checkpoint-joiner");
+    joinerDir_ = pp::ledger::test::uniqueTempPath("pp-ledger-checkpoint-joiner");
     std::error_code ec;
     std::filesystem::remove_all(joinerDir_, ec);
   }
@@ -5326,7 +5326,7 @@ TEST_F(CheckpointJoinTest, AStateExportIsTheStateAtItsHeightCheckedAgainstItsRoo
     ASSERT_FALSE(HasFailure());
   }
   const uint64_t nextBefore = producer.getNextBlockId();
-  const auto scratch = pp::test::uniqueTempPath("pp-ledger-state-export-scratch");
+  const auto scratch = pp::ledger::test::uniqueTempPath("pp-ledger-state-export-scratch");
 
   auto exported = state_export::exportState(harness_.producerDir.string(), height, scratch.string());
   ASSERT_TRUE(exported.isOk()) << exported.error().message;

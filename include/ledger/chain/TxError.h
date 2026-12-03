@@ -3,7 +3,7 @@
 
 #include "common/ResultOrError.hpp"
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 struct TxError : RoeErrorBase {
   using RoeErrorBase::RoeErrorBase;
@@ -12,6 +12,6 @@ struct TxError : RoeErrorBase {
 template <typename T>
 using Roe = ResultOrError<T, TxError>;
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

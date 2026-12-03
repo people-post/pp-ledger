@@ -14,7 +14,7 @@
 #include <string>
 #include <utility>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 /**
@@ -102,4 +102,4 @@ std::shared_ptr<InFlightLimit> makeInFlightLimit();
 std::shared_ptr<InFlightLimit> makeBulkInFlightLimit();
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

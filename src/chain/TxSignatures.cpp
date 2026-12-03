@@ -1,10 +1,10 @@
 #include "ledger/chain/TxSignatures.h"
 #include "ledger/chain/ErrorCodes.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <algorithm>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 Roe<void> verifySignaturesAgainstAccount(const std::string& message, const std::vector<std::string>& signatures,
                                          const AccountBuffer::Account& account, const Crypto& crypto,
@@ -66,4 +66,4 @@ AccountBuffer::Account producerSigner(const AccountBuffer::Account& account) {
   return signer;
 }
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx

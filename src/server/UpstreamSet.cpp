@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace pp {
+namespace pp::ledger {
 
 UpstreamSet::UpstreamSet(std::vector<std::string> configured, Hooks hooks)
     : upstreams_(std::move(configured)), hooks_(std::move(hooks)) {
@@ -196,4 +196,4 @@ void UpstreamSet::maintain() {
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

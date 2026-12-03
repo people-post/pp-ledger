@@ -1,9 +1,9 @@
 #include "ledger/consensus/EpochSeed.h"
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 std::string deriveGenesisEpochSeed(const std::string& networkId, const std::string& genesisConfigDigest) {
@@ -59,4 +59,4 @@ std::string deriveEpochSeedV2(uint64_t epoch, const std::string& networkId, cons
 }
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

@@ -1,11 +1,12 @@
 #include "ledger/chain/AccountBuffer.h"
 #include "ledger/chain/AccountStateTree.h"
-#include "ledger/lib/common/Crypto.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Crypto.h"
+#include "ledger/common/Utilities.h"
 
 #include <gtest/gtest.h>
 
 using namespace pp;
+using namespace pp::ledger;
 
 TEST(AccountStateTreeTest, EmptyRootStable) {
   AccountStateTree a;

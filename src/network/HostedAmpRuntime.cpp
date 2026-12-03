@@ -1,6 +1,6 @@
 #include "ledger/network/HostedAmpRuntime.h"
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 HostedAmpRuntime::HostedAmpRuntime(Host host) : host_(std::move(host)), io_(host_.runtime->IoExecutor()) {
@@ -34,4 +34,4 @@ std::string HostedAmpRuntime::listenMultiaddr() const {
 }
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

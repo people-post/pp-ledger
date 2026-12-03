@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Shared implementation for user-account upsert semantics (T_USER_UPDATE and
@@ -44,6 +44,6 @@ private:
   chain_tx::Roe<void> checkRenewalKeepsAccount(const Client::UserAccount& carried,
                                                const AccountBuffer::Account& held) const;
 };
-} // namespace pp
+} // namespace pp::ledger
 
 #endif
