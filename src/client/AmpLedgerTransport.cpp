@@ -12,7 +12,7 @@
 #include <mutex>
 #include <optional>
 
-namespace pp {
+namespace pp::ledger {
 namespace {
 
 using pp::ledger::rpc::LedgerRpcChannelPolicy;
@@ -240,7 +240,7 @@ private:
       finish(TransportError(body.error().message));
       return false;
     }
-    if (body->size() > pp::ledger::rpc::kMaxMessageBytes) {
+    if (body->size() > rpc::kMaxMessageBytes) {
       finish(TransportError("AmpLedgerTransport: response too large"));
       return false;
     }
@@ -347,7 +347,7 @@ AmpLedgerTransport::AmpLedgerTransport(pp::amp::MeshRuntime& mesh, std::string p
       own_bulk_limit_(network::makeBulkInFlightLimit()) {}
 
 std::shared_ptr<network::InFlightLimit> AmpLedgerTransport::inFlightLimit(const size_t requestBytes) const {
-  const bool bulk = requestBytes > pp::ledger::rpc::kMaxSmallRequestBytes;
+  const bool bulk = requestBytes > rpc::kMaxSmallRequestBytes;
   if (runtime_) {
     if (auto limit = bulk ? runtime_->bulkInFlightLimit() : runtime_->inFlightLimit()) {
       return limit;
@@ -394,7 +394,7 @@ AmpLedgerTransport::Roe<std::string> AmpLedgerTransport::roundTrip(const std::st
   if (peer_key_.empty()) {
     return TransportError("AmpLedgerTransport: peer_key not set");
   }
-  if (requestBody.size() > pp::ledger::rpc::kMaxMessageBytes) {
+  if (requestBody.size() > rpc::kMaxMessageBytes) {
     return TransportError("AmpLedgerTransport: request too large");
   }
   if (runtime_ && !runtime_->isRunning()) {
@@ -433,7 +433,7 @@ void AmpLedgerTransport::roundTripAsync(const std::string& requestBody, const st
     done(TransportError("AmpLedgerTransport: peer_key not set"));
     return;
   }
-  if (requestBody.size() > pp::ledger::rpc::kMaxMessageBytes) {
+  if (requestBody.size() > rpc::kMaxMessageBytes) {
     done(TransportError("AmpLedgerTransport: request too large"));
     return;
   }
@@ -451,4 +451,4 @@ void AmpLedgerTransport::roundTripAsync(const std::string& requestBody, const st
   post([call]() { call->enqueue(); });
 }
 
-} // namespace pp
+} // namespace pp::ledger

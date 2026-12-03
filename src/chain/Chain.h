@@ -13,10 +13,10 @@
 #include "ledger/chain/Types.h"
 #include "chain/StateSnapshot.h"
 #include "ledger/chain/AuthorityTrail.h"
-#include "ledger/lib/common/Crypto.h"
+#include "ledger/common/Crypto.h"
 #include "common/Module.h"
 #include "common/ResultOrError.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <array>
 #include <cstdint>
@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Chain - Core block validation and chain management
@@ -40,12 +40,12 @@ namespace pp {
  */
 class Chain : public Module {
 public:
-  using Checkpoint = ::pp::Checkpoint;
-  using CheckpointConfig = ::pp::CheckpointConfig;
-  using BlockChainConfig = ::pp::BlockChainConfig;
-  using GenesisAccountMeta = ::pp::GenesisAccountMeta;
-  using ChainAuthority = ::pp::ChainAuthority;
-  using BeaconCertificate = ::pp::BeaconCertificate;
+  using Checkpoint = ::pp::ledger::Checkpoint;
+  using CheckpointConfig = ::pp::ledger::CheckpointConfig;
+  using BlockChainConfig = ::pp::ledger::BlockChainConfig;
+  using GenesisAccountMeta = ::pp::ledger::GenesisAccountMeta;
+  using ChainAuthority = ::pp::ledger::ChainAuthority;
+  using BeaconCertificate = ::pp::ledger::BeaconCertificate;
 
   struct Error : RoeErrorBase {
     using RoeErrorBase::RoeErrorBase;
@@ -618,6 +618,6 @@ private:
 std::ostream& operator<<(std::ostream& os, const CheckpointConfig& config);
 std::ostream& operator<<(std::ostream& os, const BlockChainConfig& config);
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_CHAIN_H

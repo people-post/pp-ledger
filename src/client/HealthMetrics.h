@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Prometheus text for nodes' HEALTH (Client::NodeHealth), as pp-http serves it on `/metrics`
@@ -21,6 +21,6 @@ struct HealthMetricsTarget {
 
 std::string renderHealthMetrics(const std::vector<HealthMetricsTarget>& targets);
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_HEALTH_METRICS_H

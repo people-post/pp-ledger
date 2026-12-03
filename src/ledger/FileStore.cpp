@@ -1,9 +1,9 @@
 #include "ledger/ledger/FileStore.h"
 #include "common/Logger.h"
-#include "lib/common/FileSync.h"
+#include "common/FileSync.h"
 #include <filesystem>
 
-namespace pp {
+namespace pp::ledger {
 
 FileStore::FileStore() {}
 
@@ -599,4 +599,4 @@ FileStore::Roe<void> FileStore::rewindTo(uint64_t index) {
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

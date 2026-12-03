@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * A network's account state at one height, for a re-genesis to import (beacon-authority B030,
@@ -76,6 +76,6 @@ Roe<StateSnapshot> exportState(const std::string& ledgerDir, uint64_t height, co
 
 } // namespace state_export
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_STATE_SNAPSHOT_H

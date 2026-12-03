@@ -13,7 +13,7 @@
 #include <string>
 #include <utility>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Per-transaction-type handler (validation + application).
@@ -181,6 +181,6 @@ protected:
                                               ctx.idempotencyScanCache.get());
   }
 };
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

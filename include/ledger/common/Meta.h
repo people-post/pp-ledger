@@ -6,9 +6,9 @@
  */
 #include "common/Value.h"
 
-namespace pp::common {
+namespace pp::ledger {
 
-using Meta = Object;
-using MetaPtr = ObjectPtr;
+using Meta = pp::common::Object;
+using MetaPtr = pp::common::ObjectPtr;
 
-} // namespace pp::common
+} // namespace pp::ledger

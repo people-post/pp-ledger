@@ -3,7 +3,7 @@
 
 #include "ledger/ledger/Ledger.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /** How a BLOCK_ADD relates to what this node already holds. */
 enum class BlockAddCheck {
@@ -30,6 +30,6 @@ BlockAddCheck checkBlockAdd(const ChainLike& chain, const Ledger::ChainNode& blo
                                                                  : BlockAddCheck::Conflicts;
 }
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_BLOCK_ADD_POLICY_H

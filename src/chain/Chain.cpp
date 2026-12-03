@@ -11,9 +11,9 @@
 #include "ledger/chain/TxLedgerMeta.h"
 #include "ledger/chain/TxSignatures.h"
 #include "common/Logger.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include <limits>
 #include "ledger/consensus/EpochSeed.h"
 #include <algorithm>
@@ -23,7 +23,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {
 
@@ -2374,4 +2374,4 @@ Chain::Roe<uint64_t> Chain::calculateMinimumFeeForAccountMeta(const AccountBuffe
                                                            accountId, fns->fnUser, fns->fnGenesis));
 }
 
-} // namespace pp
+} // namespace pp::ledger

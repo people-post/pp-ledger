@@ -8,7 +8,7 @@
 #include <map>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Versioned multi-profile account attachment stored in UserAccount.meta and on
@@ -79,6 +79,6 @@ struct AccountAttachment {
                                                  const std::function<bool(uint64_t publisherId)>& publisherExists);
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

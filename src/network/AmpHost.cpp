@@ -1,18 +1,16 @@
 #include "ledger/network/AmpHost.h"
 #include "ledger/network/LedgerRpcProtocol.h"
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 std::shared_ptr<InFlightLimit> makeInFlightLimit() {
-  return std::make_shared<InFlightLimit>(pp::ledger::rpc::kMaxReceivingPerPeer, pp::ledger::rpc::kReservedForDuties,
-                                         pp::ledger::rpc::kMaxWaitingPerPeer);
+  return std::make_shared<InFlightLimit>(rpc::kMaxReceivingPerPeer, rpc::kReservedForDuties, rpc::kMaxWaitingPerPeer);
 }
 
 std::shared_ptr<InFlightLimit> makeBulkInFlightLimit() {
-  return std::make_shared<InFlightLimit>(pp::ledger::rpc::kMaxBulkReceivingPerPeer,
-                                         pp::ledger::rpc::kBulkReservedForDuties,
-                                         pp::ledger::rpc::kMaxBulkWaitingPerPeer);
+  return std::make_shared<InFlightLimit>(rpc::kMaxBulkReceivingPerPeer, rpc::kBulkReservedForDuties,
+                                         rpc::kMaxBulkWaitingPerPeer);
 }
 
 AmpHost::AmpHost() = default;
@@ -33,4 +31,4 @@ void AmpHost::close() {
 }
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

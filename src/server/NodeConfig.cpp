@@ -3,7 +3,7 @@
 
 #include <algorithm>
 
-namespace pp {
+namespace pp::ledger {
 
 using pp::common::Array;
 using pp::common::asString;
@@ -157,4 +157,4 @@ std::vector<env_config::Field> FollowerConfig::envFields() {
   return fields;
 }
 
-} // namespace pp
+} // namespace pp::ledger

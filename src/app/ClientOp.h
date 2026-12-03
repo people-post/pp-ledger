@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 class Client;
 }
 
@@ -22,7 +22,7 @@ public:
   bool needsNode() const;
   bool isSubmit() const;
   /** Run the parsed command; `client` is null when it needs no node. */
-  int run(pp::Client* client);
+  int run(pp::ledger::Client* client);
 
 private:
   struct Create {
@@ -39,7 +39,7 @@ private:
 
   void addCreateOptions(Create& create, bool withFee);
   const Create* parsedCreate() const;
-  int runCreate(const Create& create, pp::Client* client);
+  int runCreate(const Create& create, pp::ledger::Client* client);
 
   CLI::App* op_{nullptr};
   CLI::App* show_{nullptr};

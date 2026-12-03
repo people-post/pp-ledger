@@ -6,8 +6,7 @@
 #include <chrono>
 #include <cstddef>
 
-namespace pp {
-namespace ledger {
+namespace pp::ledger {
 namespace rpc {
 
 /** L4 protocol id for blockchain RPC over AMP (see docs/contracts/AMP_TRANSPORT.md). */
@@ -71,5 +70,4 @@ inline pp::amp::ChannelPolicy LedgerRpcChannelPolicy(std::chrono::milliseconds r
 }
 
 } // namespace rpc
-} // namespace ledger
-} // namespace pp
+} // namespace pp::ledger

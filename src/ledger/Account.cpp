@@ -1,11 +1,11 @@
 #include "ledger/ledger/Account.h"
 
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 std::ostream& operator<<(std::ostream& os, const Wallet& wallet) {
   os << "Wallet{balances: {";
@@ -33,12 +33,12 @@ std::ostream& operator<<(std::ostream& os, const UserAccount& account) {
   return os;
 }
 
-pp::common::Meta Wallet::ltsToMeta() const {
-  pp::common::Meta balances;
+Meta Wallet::ltsToMeta() const {
+  Meta balances;
   for (const auto& [tokenId, balance] : mBalances) {
     balances.set(std::to_string(tokenId), static_cast<int64_t>(balance));
   }
-  std::vector<pp::common::Meta::Value> keys;
+  std::vector<Meta::Value> keys;
   keys.reserve(publicKeys.size());
   for (const auto& pk : publicKeys) {
     // Named local avoids GCC -Wmaybe-uninitialized false positive on
@@ -46,13 +46,13 @@ pp::common::Meta Wallet::ltsToMeta() const {
     std::string safe = utl::toJsonSafeString(pk);
     keys.emplace_back(std::move(safe));
   }
-  pp::common::Meta j;
+  Meta j;
   j.set("mBalances", balances);
-  j.set("publicKeys", pp::common::Meta::array(std::move(keys)));
+  j.set("publicKeys", Meta::array(std::move(keys)));
   j.setJsonUInt("minSignatures", minSignatures);
   j.setJsonUInt("keyType", keyType);
   if (miner != MinerState{}) {
-    pp::common::Meta m;
+    Meta m;
     m.set("registered", miner.registered);
     m.setJsonUInt("lastProducedSlot", miner.lastProducedSlot);
     m.setJsonUInt("missedDue", miner.missedDue);
@@ -66,20 +66,20 @@ pp::common::Meta Wallet::ltsToMeta() const {
   }
   if (recovery != AccountRecovery{}) {
     auto keysOf = [](const std::vector<std::string>& list) {
-      std::vector<pp::common::Meta::Value> out;
+      std::vector<Meta::Value> out;
       for (const auto& pk : list) {
         std::string safe = utl::toJsonSafeString(pk);
         out.emplace_back(std::move(safe));
       }
       return out;
     };
-    pp::common::Meta r;
-    r.set("publicKeys", pp::common::Meta::array(keysOf(recovery.publicKeys)));
+    Meta r;
+    r.set("publicKeys", Meta::array(keysOf(recovery.publicKeys)));
     r.setJsonUInt("minSignatures", recovery.minSignatures);
     r.setJsonUInt("delaySeconds", recovery.delaySeconds);
     if (recovery.pending) {
-      pp::common::Meta p;
-      p.set("publicKeys", pp::common::Meta::array(keysOf(recovery.nextPublicKeys)));
+      Meta p;
+      p.set("publicKeys", Meta::array(keysOf(recovery.nextPublicKeys)));
       p.setJsonUInt("minSignatures", recovery.nextMinSignatures);
       p.setJsonUInt("applyEpoch", recovery.applyEpoch);
       p.setJsonUInt("announcedAt", recovery.announcedAt);
@@ -134,11 +134,11 @@ bool UserAccount::ltsFromString(const std::string& str) {
   return true;
 }
 
-pp::common::Meta UserAccount::ltsToMeta() const {
-  pp::common::Meta j;
+Meta UserAccount::ltsToMeta() const {
+  Meta j;
   j.set("wallet", wallet.ltsToMeta());
   j.set("meta", utl::toJsonSafeString(meta));
   return j;
 }
 
-} // namespace pp
+} // namespace pp::ledger

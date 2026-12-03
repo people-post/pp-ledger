@@ -4,12 +4,12 @@
 #include "ledger/client/AccountAttachment.h"
 #include "ledger/client/AccountIds.h"
 #include "ledger/consensus/EpochSeed.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <algorithm>
 #include <set>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 Roe<void> validateRecoveryKeys(const std::vector<std::string>& keys, uint8_t minSignatures, std::string_view what) {
   auto invalid = [what](const std::string& why) {
@@ -535,4 +535,4 @@ Roe<size_t> billableUserCustomMetaSize(const BlockChainConfig& config, const std
   return userAccount.meta.size();
 }
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx

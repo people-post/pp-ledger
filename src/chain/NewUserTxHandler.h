@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 class NewUserTxHandler final : public ITxHandler {
 public:
@@ -30,6 +30,6 @@ private:
                                    uint64_t blockId, bool isBufferMode,
                                    chain_block::BlockAdmissionMode admissionMode) const;
 };
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

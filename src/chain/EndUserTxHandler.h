@@ -5,7 +5,7 @@
 
 #include <map>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * T_END_USER: an account that cannot pay its renewal is closed; its balances go to the recycle
@@ -41,6 +41,6 @@ private:
   static chain_tx::Roe<void> creditRecycle(AccountBuffer& bank, const std::map<uint64_t, int64_t>& balances);
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

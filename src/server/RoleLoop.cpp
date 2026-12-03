@@ -1,6 +1,6 @@
 #include "server/RoleLoop.h"
 
-namespace pp {
+namespace pp::ledger {
 
 Service::Roe<void> runRoleLoop(const RoleRunner::Options& options, const std::string& role,
                                const RoleServerFactory& make, const std::atomic<bool>& stop, logging::Logger& log) {
@@ -29,4 +29,4 @@ Service::Roe<void> runRoleLoop(const RoleRunner::Options& options, const std::st
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

@@ -11,7 +11,7 @@
 #include <memory>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /** A fresh server for the role; `firstStart` is false after a restart (a rewind). */
 using RoleServerFactory = std::function<std::unique_ptr<Server>(bool firstStart)>;
@@ -25,6 +25,6 @@ using RoleServerFactory = std::function<std::unique_ptr<Server>(bool firstStart)
 Service::Roe<void> runRoleLoop(const RoleRunner::Options& options, const std::string& role,
                                const RoleServerFactory& make, const std::atomic<bool>& stop, logging::Logger& log);
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_ROLE_LOOP_H

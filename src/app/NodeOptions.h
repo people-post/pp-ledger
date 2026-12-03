@@ -7,7 +7,7 @@
 
 #include <string>
 
-namespace pp::app {
+namespace pp::ledger::app {
 
 /**
  * Options every node binary shares, each also read from the environment (CONFIGURATION.md
@@ -55,6 +55,6 @@ struct NodeOptions {
   }
 };
 
-} // namespace pp::app
+} // namespace pp::ledger::app
 
 #endif // PP_LEDGER_APP_NODE_OPTIONS_H

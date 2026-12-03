@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace pp::chain_genesis {
+namespace pp::ledger::chain_genesis {
 
 /** An account's keys: raw ML-DSA-65 public keys; minSignatures 0 means all of them. */
 struct AccountKeys {
@@ -114,4 +114,4 @@ pp::Roe<std::vector<Ledger::Record>> records(const Plan& plan);
 /** The genesis meta of a genesis record (T_GENESIS). */
 pp::Roe<GenesisAccountMeta> metaOf(const Ledger::Record& genesisRecord);
 
-} // namespace pp::chain_genesis
+} // namespace pp::ledger::chain_genesis

@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace pp::operation {
+namespace pp::ledger::operation {
 
 inline constexpr const char* kFormat = "pp-ledger-operation";
 inline constexpr uint32_t kVersion = 1;
@@ -239,4 +239,4 @@ pp::Roe<Operation> wrap(const Common& common, const Ledger::Record& record);
  */
 pp::Roe<Operation> genesis(const std::vector<Ledger::Record>& records, const std::string& notes, int64_t createdAt);
 
-} // namespace pp::operation
+} // namespace pp::ledger::operation

@@ -6,7 +6,7 @@
 
 #include <string>
 
-namespace pp::predecessor_check {
+namespace pp::ledger::predecessor_check {
 
 /**
  * A node that ran the old network vouches for a re-genesis itself (beacon-authority B037): `genesis`
@@ -17,6 +17,6 @@ namespace pp::predecessor_check {
  */
 pp::Roe<void> check(const Ledger::ChainNode& genesis, const std::string& oldWorkDir);
 
-} // namespace pp::predecessor_check
+} // namespace pp::ledger::predecessor_check
 
 #endif

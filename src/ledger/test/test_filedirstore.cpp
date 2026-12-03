@@ -13,19 +13,19 @@
 class FileDirStoreTest : public ::testing::Test {
 protected:
   std::string testDir;
-  pp::FileDirStore fileDirStore;
-  pp::FileDirStore::InitConfig config;
+  pp::ledger::FileDirStore fileDirStore;
+  pp::ledger::FileDirStore::InitConfig config;
 
   void SetUp() override {
     fileDirStore.redirectLogger("filedirstore");
-    testDir = pp::test::uniqueTempPath("pp-ledger-filedirstore-test").string();
+    testDir = pp::ledger::test::uniqueTempPath("pp-ledger-filedirstore-test").string();
 
     // Clean up test directory
     std::error_code ec;
     std::filesystem::remove_all(testDir, ec);
     // Don't create the directory here - let init() do it
 
-    config = pp::FileDirStore::InitConfig();
+    config = pp::ledger::FileDirStore::InitConfig();
     config.dirPath = testDir;
     config.maxFileCount = 5;
     config.maxFileSize = 1024 * 1024; // 1MB per file
@@ -58,13 +58,13 @@ TEST_F(FileDirStoreTest, InitializesSuccessfully) {
   EXPECT_EQ(fileDirStore.getBlockCount(), 0);
 
   // Should fail to init again on existing directory
-  pp::FileDirStore fileDirStore2;
+  pp::ledger::FileDirStore fileDirStore2;
   auto result2 = fileDirStore2.init(config);
   EXPECT_TRUE(result2.isError());
 }
 
 TEST_F(FileDirStoreTest, FailsWithInvalidConfig) {
-  pp::FileDirStore::InitConfig invalidConfig;
+  pp::ledger::FileDirStore::InitConfig invalidConfig;
   invalidConfig.dirPath = testDir;
   invalidConfig.maxFileCount = 0; // Invalid
   invalidConfig.maxFileSize = 1024 * 1024;
@@ -74,7 +74,7 @@ TEST_F(FileDirStoreTest, FailsWithInvalidConfig) {
 }
 
 TEST_F(FileDirStoreTest, FailsWithSmallFileSize) {
-  pp::FileDirStore::InitConfig smallConfig;
+  pp::ledger::FileDirStore::InitConfig smallConfig;
   smallConfig.dirPath = testDir;
   smallConfig.maxFileCount = 5;
   smallConfig.maxFileSize = 100; // Too small (must be at least 1MB)
@@ -92,7 +92,7 @@ TEST_F(FileDirStoreTest, LoadsExistingIndex) {
 
   // Mount existing directory - should load existing index
   ASSERT_TRUE(fileDirStore.commit().isOk()); // a restart sees committed blocks only
-  pp::FileDirStore fileDirStore2;
+  pp::ledger::FileDirStore fileDirStore2;
   fileDirStore2.redirectLogger("filedirstore2");
   auto result = fileDirStore2.mount(config.dirPath);
   EXPECT_TRUE(result.isOk());
@@ -420,7 +420,7 @@ TEST_F(FileDirStoreTest, CountSizeFromBlockIdAfterMount) {
     fileDirStore.appendBlock(data);
   }
   ASSERT_TRUE(fileDirStore.commit().isOk()); // a restart sees committed blocks only
-  pp::FileDirStore fileDirStore2;
+  pp::ledger::FileDirStore fileDirStore2;
   fileDirStore2.redirectLogger("filedirstore2");
   auto mountResult = fileDirStore2.mount(config.dirPath);
   ASSERT_TRUE(mountResult.isOk());
@@ -447,7 +447,7 @@ TEST_F(FileDirStoreTest, PersistsAcrossRestarts) {
 
   // Second session - mount existing directory
   ASSERT_TRUE(fileDirStore.commit().isOk()); // a restart sees committed blocks only
-  pp::FileDirStore fileDirStore2;
+  pp::ledger::FileDirStore fileDirStore2;
   fileDirStore2.redirectLogger("filedirstore2");
   fileDirStore2.mount(config.dirPath);
 
@@ -478,7 +478,7 @@ TEST_F(FileDirStoreTest, PersistsMultipleFiles) {
 
   // Mount existing directory
   ASSERT_TRUE(fileDirStore.commit().isOk()); // a restart sees committed blocks only
-  pp::FileDirStore fileDirStore2;
+  pp::ledger::FileDirStore fileDirStore2;
   fileDirStore2.redirectLogger("filedirstore2");
   fileDirStore2.mount(config.dirPath);
 
@@ -527,7 +527,7 @@ TEST_F(FileDirStoreTest, AMissingListedBlockFileIsRefused) {
   std::sort(blockFiles.begin(), blockFiles.end());
   std::filesystem::remove(blockFiles.front());
 
-  pp::FileDirStore restarted;
+  pp::ledger::FileDirStore restarted;
   restarted.redirectLogger("filedirstore2");
   auto mounted = restarted.mount(testDir);
   ASSERT_TRUE(mounted.isError());
@@ -562,7 +562,7 @@ TEST_F(FileDirStoreTest, RewindAcrossFilesDeletesTheLaterOnes) {
   EXPECT_EQ(fileDirStore.readBlock(2).value(), large + "2");
 
   fileDirStore.close();
-  pp::FileDirStore restarted;
+  pp::ledger::FileDirStore restarted;
   restarted.redirectLogger("filedirstore2");
   ASSERT_TRUE(restarted.mount(testDir).isOk());
   EXPECT_EQ(restarted.getBlockCount(), 4u);

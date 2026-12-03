@@ -5,7 +5,7 @@
 #include <chrono>
 #include <cstddef>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 /**
@@ -52,4 +52,4 @@ struct NetworkTuning {
 };
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

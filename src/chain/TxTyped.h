@@ -8,7 +8,7 @@
 #include <string>
 #include <variant>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 /**
  * Safe TypedTx downcast used by handlers. Returns a pointer into `tx` on
@@ -23,6 +23,6 @@ Roe<const T*> expectTx(const Ledger::TypedTx& tx, const char* where, const char*
   return p;
 }
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

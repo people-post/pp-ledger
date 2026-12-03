@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * T_BEACON_SEED (beacon epoch seed): during epoch E-1 the beacon reveals the step of its seed hash
@@ -35,6 +35,6 @@ private:
   chain_tx::Roe<void> check(const Ledger::TxBeaconSeed& tx, const TxContext& ctx, uint64_t slot) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

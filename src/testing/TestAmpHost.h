@@ -7,7 +7,7 @@
 #include "amp/L1/MemoryDatagramIo.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/AmpStack.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <atomic>
 #include <chrono>
@@ -16,7 +16,7 @@
 #include <thread>
 #include <vector>
 
-namespace pp::test {
+namespace pp::ledger::test {
 
 /** A fresh ML-DSA identity (and its peer id) for an Amp runtime. */
 inline network::LedgerAmpConfig freshAmpIdentity() {
@@ -71,4 +71,4 @@ struct TestAmpHost {
   }
 };
 
-} // namespace pp::test
+} // namespace pp::ledger::test

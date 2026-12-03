@@ -1,7 +1,7 @@
 #include "server/BlockSync.h"
 #include "server/UpstreamTipWatch.h"
 #include "chain/BlockValidation.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 
 #include <gtest/gtest.h>
 
@@ -14,6 +14,7 @@
 #include <vector>
 
 using namespace pp;
+using namespace pp::ledger;
 
 namespace {
 

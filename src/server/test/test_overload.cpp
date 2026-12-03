@@ -2,7 +2,7 @@
 #include "server/FollowerServer.h"
 #include "ledger/client/InProcessLedgerTransport.h"
 #include "server/Server.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 
 #include <gtest/gtest.h>
 
@@ -10,6 +10,7 @@
 #include <memory>
 
 using namespace pp;
+using namespace pp::ledger;
 using namespace std::chrono_literals;
 
 namespace {

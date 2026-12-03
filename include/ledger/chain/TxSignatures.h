@@ -3,14 +3,14 @@
 
 #include "ledger/chain/TxError.h"
 #include "ledger/chain/AccountBuffer.h"
-#include "ledger/lib/common/Crypto.h"
+#include "ledger/common/Crypto.h"
 #include "common/Logger.h"
 #include "ledger/ledger/Ledger.h"
 
 #include <string>
 #include <vector>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 /**
  * Hard cap on wallet.publicKeys / signatures counts. Signature verification
@@ -32,6 +32,6 @@ Roe<void> verifySignaturesAgainstAccount(const std::string& message, const std::
  */
 AccountBuffer::Account producerSigner(const AccountBuffer::Account& account);
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

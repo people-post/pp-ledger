@@ -1,13 +1,14 @@
 #include "client/LoadGenerator.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
 
 using namespace pp;
-using namespace pp::load;
+using namespace pp::ledger;
+using namespace pp::ledger::load;
 
 namespace {
 

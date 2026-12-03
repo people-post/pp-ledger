@@ -8,6 +8,7 @@
 #include <fstream>
 
 using namespace pp;
+using namespace pp::ledger;
 
 // beacon-authority bp1 (B022): a rewind is an order written before a restart and applied at the
 // next start, before the ledger mounts.
@@ -17,7 +18,7 @@ namespace {
 class RewindTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    dataDir_ = pp::test::uniqueTempPath("pp-ledger-rewind-test");
+    dataDir_ = pp::ledger::test::uniqueTempPath("pp-ledger-rewind-test");
     std::error_code ec;
     std::filesystem::remove_all(dataDir_, ec);
     std::filesystem::create_directories(dataDir_);

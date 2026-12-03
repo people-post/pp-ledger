@@ -1,6 +1,6 @@
 #include "server/BlockWaitList.h"
 
-namespace pp {
+namespace pp::ledger {
 
 std::vector<BlockWaitList::Reply> BlockWaitList::park(const std::string& peerId, uint64_t knownNext,
                                                       Clock::time_point deadline, Reply reply, uint64_t tip) {
@@ -39,4 +39,4 @@ std::vector<BlockWaitList::Reply> BlockWaitList::takeAll() {
   return all;
 }
 
-} // namespace pp
+} // namespace pp::ledger

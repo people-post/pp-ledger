@@ -1,8 +1,8 @@
 #include "http_chain.h"
 
 #include "ledger/chain/Types.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 #include "common/io/Json.h"
 
 #include <algorithm>
@@ -52,11 +52,11 @@ std::optional<uint64_t> parseU64(const std::string& s) {
 }
 
 std::string hex(const std::string& raw) {
-  return pp::utl::hexEncode(raw);
+  return pp::ledger::utl::hexEncode(raw);
 }
 
 /** The node's state as a service follows it. */
-Object statusJson(const pp::Client::BeaconState& state) {
+Object statusJson(const pp::ledger::Client::BeaconState& state) {
   Object o;
   o.set("networkId", state.networkId);
   o.set("nextBlockId", dec(state.nextBlockId));
@@ -68,8 +68,8 @@ Object statusJson(const pp::Client::BeaconState& state) {
   }
   // A later generation certified (a takeover under way: blocks above its cutover go) — or not.
   if (state.certificate) {
-    if (auto tx = pp::utl::binaryUnpack<pp::Ledger::TxBeaconCert>(state.certificate->data)) {
-      pp::BeaconCertificate cert;
+    if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxBeaconCert>(state.certificate->data)) {
+      pp::ledger::BeaconCertificate cert;
       if (cert.ltsFromString(tx.value().meta)) {
         Object c;
         c.set("generation", dec(cert.generation));
@@ -93,7 +93,7 @@ Object statusJson(const pp::Client::BeaconState& state) {
  * T_NEW_USER) and accounts ended (T_END_USER: their balances go to the recycle account). Renewals
  * and fees move only the native token's balance by fees; other records move no balance.
  */
-Object blockJson(const pp::Ledger::ChainNode& node) {
+Object blockJson(const pp::ledger::Ledger::ChainNode& node) {
   const auto& b = node.block;
   Object o;
   o.set("height", dec(b.index));
@@ -117,18 +117,18 @@ Object blockJson(const pp::Ledger::ChainNode& node) {
       t.set("fee", dec(fee));
       transfers.emplace_back(std::make_shared<Object>(t));
     };
-    if (record.type == pp::Ledger::T_DEFAULT) {
-      if (auto tx = pp::utl::binaryUnpack<pp::Ledger::TxDefault>(record.data)) {
+    if (record.type == pp::ledger::Ledger::T_DEFAULT) {
+      if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxDefault>(record.data)) {
         const auto& d = tx.value();
         transfer("transfer", d.tokenId, d.fromWalletId, d.toWalletId, d.amount, d.fee);
       }
-    } else if (record.type == pp::Ledger::T_NEW_USER) {
-      if (auto tx = pp::utl::binaryUnpack<pp::Ledger::TxNewUser>(record.data)) {
+    } else if (record.type == pp::ledger::Ledger::T_NEW_USER) {
+      if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxNewUser>(record.data)) {
         const auto& d = tx.value();
         transfer("new-account", 0, d.fromWalletId, d.toWalletId, d.amount, d.fee);
       }
-    } else if (record.type == pp::Ledger::T_END_USER) {
-      if (auto tx = pp::utl::binaryUnpack<pp::Ledger::TxEndUser>(record.data)) {
+    } else if (record.type == pp::ledger::Ledger::T_END_USER) {
+      if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxEndUser>(record.data)) {
         Object e;
         e.set("index", dec(static_cast<uint64_t>(i)));
         e.set("account", dec(tx.value().walletId));
@@ -143,7 +143,7 @@ Object blockJson(const pp::Ledger::ChainNode& node) {
 
 } // namespace
 
-void registerChainRoutes(httplib::Server& svr, pp::Client& node) {
+void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
   // The routes run on the server's worker threads; the client takes one call at a time.
   static std::mutex calls;
   svr.Get("/api/chain/status", [&node](const httplib::Request&, httplib::Response& res) {

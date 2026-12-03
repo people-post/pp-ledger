@@ -1,7 +1,7 @@
 #include "ledger/chain/TxIdempotency.h"
 #include "ledger/chain/ErrorCodes.h"
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 namespace {
 
@@ -184,4 +184,4 @@ Roe<void> validateIdempotencyRules(const Ledger& ledger, const consensus::SlotCo
                           fnIdempotencyKeyForRecord, cache);
 }
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx

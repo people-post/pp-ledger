@@ -8,8 +8,8 @@
 #include "ledger/client/AccountAttachment.h"
 #include <map>
 #include "ledger/ledger/Ledger.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 #include "testing/TestTempPath.h"
 
 #include <gtest/gtest.h>
@@ -29,6 +29,7 @@
 #include <thread>
 
 using namespace pp;
+using namespace pp::ledger;
 
 namespace {
 
@@ -44,7 +45,7 @@ protected:
   static constexpr uint64_t kMinerId = AccountBuffer::ID_FIRST_ISSUED;
 
   void SetUp() override {
-    root_ = pp::test::uniqueTempPath("pp-ledger-miner-pool-test");
+    root_ = pp::ledger::test::uniqueTempPath("pp-ledger-miner-pool-test");
     std::error_code ec;
     fs::remove_all(root_, ec);
     fs::create_directories(root_ / "beacon");

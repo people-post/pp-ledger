@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * T_ACCOUNT_RECOVERY (projects/account-recovery): an account's recovery set acts on it — announces its
@@ -36,6 +36,6 @@ private:
                             uint64_t blockId, uint64_t slot, chain_block::BlockAdmissionMode admissionMode) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

@@ -8,7 +8,7 @@
 #include <functional>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace network {
 class AmpHost;
@@ -62,4 +62,4 @@ private:
   std::shared_ptr<network::InFlightLimit> own_bulk_limit_;
 };
 
-} // namespace pp
+} // namespace pp::ledger

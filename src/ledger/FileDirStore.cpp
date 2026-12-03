@@ -1,16 +1,16 @@
 #include "ledger/ledger/FileDirStore.h"
 #include "ledger/ledger/FileStore.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include "common/Serialize.hpp"
 #include "common/Logger.h"
-#include "lib/common/FileSync.h"
+#include "common/FileSync.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 FileDirStore::FileDirStore() {}
 
@@ -594,4 +594,4 @@ void FileDirStore::updateCurrentFileId() {
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

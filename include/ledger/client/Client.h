@@ -6,7 +6,7 @@
 #include "ledger/network/LedgerAmpRuntime.h"
 #include "ledger/network/NetworkTuning.h"
 #include "amp/link/PeerLinkManager.h"
-#include "ledger/lib/common/Meta.h"
+#include "ledger/common/Meta.h"
 #include "common/Module.h"
 #include "common/ResultOrError.hpp"
 #include "ledger/chain/Types.h"
@@ -22,15 +22,15 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 class Client : public Module {
 public:
   /** Account state types (src/ledger/Account.h): no network code needed to read or build them. */
-  using MinerState = pp::MinerState;
-  using AccountRecovery = pp::AccountRecovery;
-  using Wallet = pp::Wallet;
-  using UserAccount = pp::UserAccount;
+  using MinerState = pp::ledger::MinerState;
+  using AccountRecovery = pp::ledger::AccountRecovery;
+  using Wallet = pp::ledger::Wallet;
+  using UserAccount = pp::ledger::UserAccount;
 
   struct Error : RoeErrorBase {
     using RoeErrorBase::RoeErrorBase;
@@ -262,8 +262,8 @@ public:
     /** Domain-separated bytes the miner signs: network, id, issuedAt, peerId. */
     std::string signingMessage(const std::string& networkId) const;
 
-    pp::common::Meta ltsToMeta() const;
-    Roe<bool> ltsFromMeta(const pp::common::Meta& meta);
+    Meta ltsToMeta() const;
+    Roe<bool> ltsFromMeta(const Meta& meta);
   };
 
   struct MinerStatus {
@@ -278,8 +278,8 @@ public:
     /** The chain's network id (what transactions are signed for); the field BeaconState has too. */
     std::string networkId;
 
-    pp::common::Meta ltsToMeta() const;
-    Roe<bool> ltsFromMeta(const pp::common::Meta& meta);
+    Meta ltsToMeta() const;
+    Roe<bool> ltsFromMeta(const Meta& meta);
   };
 
   /**
@@ -487,8 +487,8 @@ public:
     /** The finality bound in force, in seconds (FN001); 0 before a config is loaded. */
     uint64_t finalitySeconds{0};
 
-    pp::common::Meta ltsToMeta() const;
-    Roe<bool> ltsFromMeta(const pp::common::Meta& meta);
+    Meta ltsToMeta() const;
+    Roe<bool> ltsFromMeta(const Meta& meta);
   };
 
   /**
@@ -561,8 +561,8 @@ public:
     /** Ready to serve, as reported by a live server thread. */
     bool readyNow() const { return live() && ready; }
 
-    pp::common::Meta ltsToMeta() const;
-    Roe<bool> ltsFromMeta(const pp::common::Meta& meta);
+    Meta ltsToMeta() const;
+    Roe<bool> ltsFromMeta(const Meta& meta);
   };
 
   struct TxGetByWalletRequest {
@@ -584,7 +584,7 @@ public:
       ar & transactions & nextBlockId;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    Meta ltsToMeta() const;
   };
 
   /**
@@ -690,7 +690,7 @@ public:
       ar & msTimestamp & nextBlockId;
     }
 
-    pp::common::Meta ltsToMeta() const;
+    Meta ltsToMeta() const;
   };
 
   Client();
@@ -822,6 +822,6 @@ private:
 
 std::ostream& operator<<(std::ostream& os, const Client::Request& req);
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_CLIENT_H

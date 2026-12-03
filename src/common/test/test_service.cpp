@@ -1,10 +1,11 @@
-#include "ledger/lib/common/Service.h"
+#include "ledger/common/Service.h"
 
 #include <gtest/gtest.h>
 
 #include <atomic>
 
 using namespace pp;
+using namespace pp::ledger;
 
 namespace {
 

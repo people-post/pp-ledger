@@ -3,7 +3,7 @@
 #include "ledger/chain/AccountPolicy.h"
 #include "ledger/chain/ErrorCodes.h"
 #include "ledger/chain/TxFees.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <algorithm>
 
@@ -11,7 +11,7 @@
 #include <string>
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<const Ledger::TxMiner*> MinerTxHandler::expect(const Ledger::TypedTx& tx) const {
   switch (kind_) {
@@ -235,4 +235,4 @@ chain_tx::Roe<void> MinerTxHandler::applyMiner(const Ledger::TypedTx& typed, con
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

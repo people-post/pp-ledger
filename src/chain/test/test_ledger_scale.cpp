@@ -20,7 +20,8 @@
 #include <thread>
 
 using namespace pp;
-using namespace pp::chain_test;
+using namespace pp::ledger;
+using namespace pp::ledger::chain_test;
 
 namespace {
 

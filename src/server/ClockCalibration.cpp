@@ -2,7 +2,7 @@
 
 #include <memory>
 
-namespace pp::clock_calibration {
+namespace pp::ledger::clock_calibration {
 
 namespace {
 
@@ -82,4 +82,4 @@ void ClockFollower::maintain() {
   });
 }
 
-} // namespace pp::clock_calibration
+} // namespace pp::ledger::clock_calibration

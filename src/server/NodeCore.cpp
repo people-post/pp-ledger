@@ -1,7 +1,7 @@
 #include "server/NodeCore.h"
 #include "common/Logger.h"
 
-namespace pp {
+namespace pp::ledger {
 
 NodeCore::NodeCore(const std::string& name) {
   redirectLogger(name);
@@ -218,4 +218,4 @@ void NodeCore::refreshStores() {
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

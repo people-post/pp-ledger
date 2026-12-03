@@ -1,9 +1,9 @@
 #include "server/Server.h"
 #include "ledger/network/amp/AmpIdentity.h"
 #include "ledger/client/Client.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 #include "common/Logger.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "ledger/network/LedgerRpcProtocol.h"
 #include "ledger/chain/ConfigPolicy.h"
@@ -20,7 +20,7 @@
 #include <unistd.h>
 #endif
 
-namespace pp {
+namespace pp::ledger {
 
 // The transport carries the largest block any chain config may allow, with its envelope (B034).
 static_assert(ledger::rpc::kMaxMessageBytes >= chain_tx::kMaxBlockBytesCeiling + ledger::rpc::kEnvelopeBytes);
@@ -1083,4 +1083,4 @@ void Server::stopAmpServer() {
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

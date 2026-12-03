@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * AccountBuffer - committed account state for the chain tip.
@@ -235,6 +235,6 @@ private:
   std::set<std::string> draftTags_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_ACCOUNT_BUFFER_H

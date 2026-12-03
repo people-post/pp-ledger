@@ -1,13 +1,13 @@
 #include "server/TxPool.h"
 
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 
 #include <algorithm>
 #include <type_traits>
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 namespace {
 
 /** The transaction's own validity end, if it has one (TxIdempotencyWindow). */
@@ -144,4 +144,4 @@ std::optional<int64_t> TxPool::oldestAgeSeconds(int64_t nowSec) const {
   return std::max<int64_t>(0, nowSec - byOrder_.begin()->second.addedAt);
 }
 
-} // namespace pp
+} // namespace pp::ledger

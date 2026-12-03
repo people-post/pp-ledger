@@ -2,13 +2,13 @@
 #include "ledger/chain/Domains.h"
 
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <limits>
 #include <sstream>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {
 
@@ -693,4 +693,4 @@ std::string AccountBuffer::calculateStateRoot() const {
   return stateTree_.root();
 }
 
-} // namespace pp
+} // namespace pp::ledger

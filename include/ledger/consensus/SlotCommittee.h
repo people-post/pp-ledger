@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 /**
@@ -171,4 +171,4 @@ private:
 };
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

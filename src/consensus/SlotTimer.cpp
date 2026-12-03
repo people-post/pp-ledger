@@ -1,7 +1,7 @@
 #include "consensus/SlotTimer.h"
 #include <chrono>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 SlotTimer::SlotTimer(uint64_t slotDuration) : slotDuration_(slotDuration) {}
@@ -59,4 +59,4 @@ void SlotTimer::setSlotDuration(uint64_t duration) {
 }
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

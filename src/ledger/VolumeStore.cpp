@@ -1,15 +1,15 @@
 #include "ledger/ledger/VolumeStore.h"
 #include "common/Logger.h"
-#include "lib/common/FileSync.h"
+#include "common/FileSync.h"
 #include "common/Serialize.hpp"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 VolumeStore::VolumeStore() {}
 
@@ -495,4 +495,4 @@ void VolumeStore::updateCurrentVolumeId() {
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

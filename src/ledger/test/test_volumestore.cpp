@@ -7,17 +7,17 @@
 
 class VolumeStoreTest : public ::testing::Test {
 protected:
-  pp::VolumeStore store;
-  pp::VolumeStore::InitConfig config;
+  pp::ledger::VolumeStore store;
+  pp::ledger::VolumeStore::InitConfig config;
   std::string testDir;
 
   void SetUp() override {
     store.redirectLogger("volumestore");
-    testDir = pp::test::uniqueTempPath("pp-ledger-volumestore-test").string();
+    testDir = pp::ledger::test::uniqueTempPath("pp-ledger-volumestore-test").string();
     std::error_code ec;
     std::filesystem::remove_all(testDir, ec);
 
-    config = pp::VolumeStore::InitConfig();
+    config = pp::ledger::VolumeStore::InitConfig();
     config.volumesDir = testDir;
     config.maxFileCount = 2;
     config.maxFileSize = 1024 * 1024; // 1MB
@@ -75,9 +75,9 @@ TEST_F(VolumeStoreTest, PersistsAcrossRemount) {
   }
   store.close();
 
-  pp::VolumeStore store2;
+  pp::ledger::VolumeStore store2;
   store2.redirectLogger("volumestore2");
-  pp::VolumeStore::MountConfig mountConfig;
+  pp::ledger::VolumeStore::MountConfig mountConfig;
   mountConfig.volumesDir = testDir;
   ASSERT_TRUE(store2.mount(mountConfig).isOk());
   EXPECT_EQ(store2.getBlockCount(), blocks.size());

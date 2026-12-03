@@ -5,7 +5,7 @@
 
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 AccountAttachment AccountAttachment::empty() {
   return AccountAttachment{};
@@ -86,4 +86,4 @@ AccountAttachment::Roe<AccountAttachment> AccountAttachment::parseAndValidate(
   return att;
 }
 
-} // namespace pp
+} // namespace pp::ledger

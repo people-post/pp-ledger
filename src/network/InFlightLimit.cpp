@@ -1,6 +1,6 @@
 #include "ledger/network/InFlightLimit.h"
 
-namespace pp::network {
+namespace pp::ledger::network {
 
 bool InFlightLimit::run(const std::string& peer, Waiter waiter, const Class cls) {
   Slot& slot = slots_[peer];
@@ -73,4 +73,4 @@ size_t InFlightLimit::waiting(const std::string& peer) const {
   return it == slots_.end() ? 0 : it->second.duties.size() + it->second.normal.size();
 }
 
-} // namespace pp::network
+} // namespace pp::ledger::network

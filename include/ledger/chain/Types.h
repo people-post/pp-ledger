@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 struct Checkpoint {
   uint64_t lastId{0};
@@ -350,6 +350,6 @@ std::ostream& operator<<(std::ostream& os, const CheckpointConfig& config);
 std::ostream& operator<<(std::ostream& os, const BlockChainConfig& config);
 std::ostream& operator<<(std::ostream& os, const ChainAuthority& authority);
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

@@ -6,7 +6,7 @@
 #include <optional>
 #include <string>
 
-namespace pp::node_file {
+namespace pp::ledger::node_file {
 
 /**
  * Small node-local state files beside the ledger (signed tip, beacon certificate, equivocation
@@ -28,6 +28,6 @@ Roe<void> replace(const std::string& path, const std::string& bytes);
 /** Remove `path` if present. */
 Roe<void> remove(const std::string& path);
 
-} // namespace pp::node_file
+} // namespace pp::ledger::node_file
 
 #endif // PP_LEDGER_NODE_FILE_H

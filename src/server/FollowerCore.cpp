@@ -3,7 +3,7 @@
 
 #include <filesystem>
 
-namespace pp {
+namespace pp::ledger {
 
 FollowerCore::Roe<void> FollowerCore::addBlock(const Ledger::ChainNode& block) {
   auto result = chain_.addBlock(block);
@@ -96,4 +96,4 @@ FollowerCore::Roe<void> FollowerCore::openLedger(const std::string& workDir, int
   return openStores();
 }
 
-} // namespace pp
+} // namespace pp::ledger

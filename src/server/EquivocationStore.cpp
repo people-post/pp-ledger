@@ -1,7 +1,7 @@
 #include "server/EquivocationStore.h"
 #include "server/NodeFile.h"
 
-namespace pp {
+namespace pp::ledger {
 
 EquivocationStore::EquivocationStore(Chain& chain, std::string path) : chain_(chain), path_(std::move(path)) {
   redirectLogger("EquivocationStore");
@@ -94,4 +94,4 @@ void EquivocationStore::remove() {
   stored_ = false;
 }
 
-} // namespace pp
+} // namespace pp::ledger

@@ -8,7 +8,7 @@
 
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<uint64_t> ConfigTxHandler::getSignerAccountId(const Ledger::TypedTx& tx, uint64_t slotLeaderId) const {
   (void)slotLeaderId;
@@ -204,4 +204,4 @@ std::optional<std::string> ConfigTxHandler::getGenesisAccountMetaForTx(const Led
   return p->meta;
 }
 
-} // namespace pp
+} // namespace pp::ledger

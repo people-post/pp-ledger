@@ -1,6 +1,6 @@
 #include "ledger/client/InProcessLedgerTransport.h"
 
-namespace pp {
+namespace pp::ledger {
 
 InProcessLedgerTransport::InProcessLedgerTransport(UnframedRequestHandler handler) : handler_(std::move(handler)) {}
 
@@ -12,4 +12,4 @@ InProcessLedgerTransport::Roe<std::string> InProcessLedgerTransport::roundTrip(c
   return handler_(requestBody);
 }
 
-} // namespace pp
+} // namespace pp::ledger

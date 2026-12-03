@@ -9,7 +9,7 @@
 
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<void> UserAccountUpsertBase::applyUserUpdateBlockCommon(const Ledger::TxUserUpdate& tx,
                                                                       AccountBuffer& bank, const BlockApplyContext& c,
@@ -185,4 +185,4 @@ chain_tx::Roe<void> UserAccountUpsertBase::checkRenewalKeepsAccount(const Client
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

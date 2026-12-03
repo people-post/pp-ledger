@@ -9,7 +9,7 @@
 #include <memory>
 #include <mutex>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 namespace {
 
@@ -259,4 +259,4 @@ void AmpLedgerServer::Unbind(pp::amp::PeerLinkManager& links) {
 }
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

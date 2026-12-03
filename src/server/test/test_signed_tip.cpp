@@ -1,7 +1,7 @@
 #include "server/TipSigner.h"
 #include "server/UpstreamSignedTip.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 #include "testing/TestTempPath.h"
 
 #include <gtest/gtest.h>
@@ -10,6 +10,7 @@
 #include <fstream>
 
 using namespace pp;
+using namespace pp::ledger;
 
 // beacon-authority ba3: the beacon signs each committed block and keeps only the latest signed
 // tip; relays hold the newest one they hear and pass it on unchanged.
@@ -19,8 +20,8 @@ namespace {
 class TipSignerTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    dir_ = pp::test::uniqueTempPath("pp-ledger-tip-signer-" +
-                                    std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+    dir_ = pp::ledger::test::uniqueTempPath(
+        "pp-ledger-tip-signer-" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
     std::error_code ec;
     std::filesystem::remove_all(dir_, ec);
     std::filesystem::create_directories(dir_);

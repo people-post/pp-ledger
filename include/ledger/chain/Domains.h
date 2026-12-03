@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace pp::chain_domain {
+namespace pp::ledger::chain_domain {
 
 inline constexpr size_t kMaxLetters = 7;
 inline constexpr size_t kMaxSystemLetters = 3;
@@ -33,4 +33,4 @@ uint64_t treeKey(std::string_view domain);
 /** The domain's leaf: it is bound to `accountId`. */
 std::string leafHash(std::string_view domain, uint64_t accountId);
 
-} // namespace pp::chain_domain
+} // namespace pp::ledger::chain_domain

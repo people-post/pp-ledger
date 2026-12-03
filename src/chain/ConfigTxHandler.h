@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 class ConfigTxHandler final : public ITxHandler {
 public:
@@ -33,6 +33,6 @@ private:
                                                     AccountBuffer& bank, uint64_t blockId, uint64_t epoch,
                                                     chain_block::BlockAdmissionMode admissionMode) const;
 };
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

@@ -6,8 +6,8 @@
 #include "server/NodeConfig.h"
 #include "server/Server.h"
 #include "ledger/network/LedgerRpcProtocol.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 #include "common/io/Json.h"
 
 #include <gtest/gtest.h>
@@ -24,6 +24,7 @@
 #include <vector>
 
 using namespace pp;
+using namespace pp::ledger;
 
 namespace {
 
@@ -376,7 +377,7 @@ TEST(ServerThreadTest, RequestsGoThroughTheHandlerTable) {
 
 TEST(ServerThreadTest, NetworkTuningSizesTheRequestQueue) {
   EchoServer server;
-  pp::network::NetworkTuning tuning;
+  pp::ledger::network::NetworkTuning tuning;
   tuning.requestQueueCapacity = 1;
   server.setNetworkTuning(tuning);
   Replies replies;
@@ -391,7 +392,7 @@ TEST(ServerThreadTest, NetworkTuningSizesTheRequestQueue) {
 
 TEST(ServerThreadTest, UpwardWritesAreRefusedFromOwnUpstream) {
   EchoServer server;
-  ASSERT_TRUE(server.setUpstreams({"/ip4/127.0.0.1/udp/8517/adp/1.0.0/p2p/upstream-peer"}));
+  ASSERT_TRUE(server.setUpstreams({"/ip4/127.0.0.1/udp/8517/adp/2/p2p/upstream-peer"}));
   Replies replies;
   server.enqueueRequest(packRequest("from-up", Client::T_REQ_BLOCK_ADD), replies.sink(), "upstream-peer");
   server.enqueueRequest(packRequest("reg-up", Client::T_REQ_REGISTER), replies.sink(), "upstream-peer");
@@ -421,8 +422,8 @@ TEST(ServerThreadTest, UpwardWritesAreRefusedFromOwnUpstream) {
 // that was below this one may be its candidate upstream and still send it writes.
 TEST(ServerThreadTest, OnlyTheUpstreamFollowedIsRefusedUpwardWrites) {
   EchoServer server;
-  ASSERT_TRUE(server.setUpstreams(
-      {"/ip4/127.0.0.1/udp/8517/adp/1.0.0/p2p/peer-a", "/ip4/127.0.0.1/udp/8518/adp/1.0.0/p2p/peer-b"}));
+  ASSERT_TRUE(
+      server.setUpstreams({"/ip4/127.0.0.1/udp/8517/adp/2/p2p/peer-a", "/ip4/127.0.0.1/udp/8518/adp/2/p2p/peer-b"}));
   server.setAllowedPeers(std::set<std::string>{});
   Replies replies;
   server.enqueueRequest(packRequest("a", Client::T_REQ_TX_ADD), replies.sink(), "peer-a");
@@ -432,8 +433,8 @@ TEST(ServerThreadTest, OnlyTheUpstreamFollowedIsRefusedUpwardWrites) {
   EXPECT_NE(replies.items[0].errorCode, 0) << "the first is followed at start";
   EXPECT_EQ(replies.items[1].errorCode, 0) << "a candidate, not followed: allowed, and may write";
 
-  ASSERT_TRUE(server.followUpstream("/ip4/127.0.0.1/udp/8518/adp/1.0.0/p2p/peer-b"));
-  ASSERT_TRUE(server.addUpstream("/ip4/127.0.0.1/udp/9001/adp/1.0.0/p2p/gateway"));
+  ASSERT_TRUE(server.followUpstream("/ip4/127.0.0.1/udp/8518/adp/2/p2p/peer-b"));
+  ASSERT_TRUE(server.addUpstream("/ip4/127.0.0.1/udp/9001/adp/2/p2p/gateway"));
   server.enqueueRequest(packRequest("a", Client::T_REQ_TX_ADD), replies.sink(), "peer-a");
   server.enqueueRequest(packRequest("b", Client::T_REQ_TX_ADD), replies.sink(), "peer-b");
   server.enqueueRequest(packRequest("g", Client::T_REQ_STATUS), replies.sink(), "gateway");
@@ -448,7 +449,7 @@ TEST(ServerThreadTest, OnlyTheUpstreamFollowedIsRefusedUpwardWrites) {
 
 TEST(ServerThreadTest, AllowedPeersAreServedOthersRefusedBeforeQueueing) {
   EchoServer server;
-  ASSERT_TRUE(server.setUpstreams({"/ip4/127.0.0.1/udp/8517/adp/1.0.0/p2p/upstream-peer"}));
+  ASSERT_TRUE(server.setUpstreams({"/ip4/127.0.0.1/udp/8517/adp/2/p2p/upstream-peer"}));
   server.setAllowedPeers(std::set<std::string>{"relay-a"});
   Replies replies;
   server.enqueueRequest(packRequest("stranger"), replies.sink(), "stranger");
@@ -467,7 +468,7 @@ TEST(ServerThreadTest, AllowedPeersAreServedOthersRefusedBeforeQueueing) {
 }
 
 Client::NodeHealth unpackHealth(const Client::Response& response) {
-  auto meta = utl::binaryUnpack<pp::common::Meta>(response.payload);
+  auto meta = utl::binaryUnpack<pp::ledger::Meta>(response.payload);
   Client::NodeHealth health;
   EXPECT_TRUE(meta && health.ltsFromMeta(meta.value()));
   return health;
@@ -519,8 +520,8 @@ TEST(ServerThreadTest, ParseAllowedPeers) {
 // One parser for every follower (relay, miner): `beacon` and/or `beacons`, in order and without
 // repeats; the whole network anchor; the common fields.
 TEST(ServerThreadTest, FollowerConfigReadsTheSameFieldsForEveryFollower) {
-  const std::string a = "/ip4/127.0.0.1/udp/8517/adp/1.0.0/p2p/QmQxy7idP1HWWrhX6rzSxBp4Q94mKBzGGFjW3oCFgi69LZ";
-  const std::string b = "/dns4/relay/udp/8519/adp/1.0.0/p2p/QmQxy7idP1HWWrhX6rzSxBp4Q94mKBzGGFjW3oCFgi69LZ";
+  const std::string a = "/ip4/127.0.0.1/udp/8517/adp/2/p2p/QmQxy7idP1HWWrhX6rzSxBp4Q94mKBzGGFjW3oCFgi69LZ";
+  const std::string b = "/dns4/relay/udp/8519/adp/2/p2p/QmQxy7idP1HWWrhX6rzSxBp4Q94mKBzGGFjW3oCFgi69LZ";
   auto parse = [](const std::string& json) {
     FollowerConfig config(8519);
     auto value = pp::common::io::valueFromJsonString(json);
@@ -914,7 +915,11 @@ TEST(ServerThreadTest, ThrowingHandlerStillReplies) {
   Replies replies;
   server.enqueueRequest(packRequest("throw"), replies.sink());
   server.enqueueRequest(packRequest("after"), replies.sink());
-  server.serveRequestsFor(50ms);
+  // Until both replied: a first throw can take tens of ms (Windows loads its unwind data then; 63 ms in CI).
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (replies.size() < 2 && std::chrono::steady_clock::now() < until) {
+    server.serveRequestsFor(20ms);
+  }
 
   ASSERT_EQ(replies.size(), 2u);
   EXPECT_NE(replies.items[0].errorCode, 0);

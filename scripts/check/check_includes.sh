@@ -5,7 +5,7 @@
 # A quoted include is one of those, a dependency's ("common/…" "crypto/…" "amp/…": pp-cpp-common /
 # pp-cpp-crypto / pp-cpp-amp), or a file beside its includer (an app's or a test's own header). A
 # public header includes public headers and dependencies only. The vendored CLI11 and cpp-httplib
-# (src/lib/cli, src/lib/http) are not checked.
+# (src/cli, src/http) are not checked.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -23,7 +23,7 @@ for base in (root / "include", root / "src"):
         if path.suffix not in (".h", ".hpp", ".cpp", ".cc"):
             continue
         rel = path.relative_to(root).as_posix()
-        if rel.startswith(("src/lib/cli/", "src/lib/http/")):
+        if rel.startswith(("src/cli/", "src/http/")):
             continue
         public = rel.startswith("include/")
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):

@@ -10,7 +10,7 @@
 #include <optional>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * The highest beacon certificate a node has seen out of band (beacon-authority ba5c): on STATUS,
@@ -73,6 +73,6 @@ private:
   std::string lastRefused_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_CERTIFICATE_STORE_H

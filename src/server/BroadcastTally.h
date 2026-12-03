@@ -3,7 +3,7 @@
 
 #include <cstddef>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * Outcome bookkeeping for one block sent to several upstreams in parallel:
@@ -38,6 +38,6 @@ private:
   bool committed_{false};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_BROADCAST_TALLY_H

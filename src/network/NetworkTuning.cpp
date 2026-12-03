@@ -1,6 +1,6 @@
 #include "ledger/network/NetworkTuning.h"
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 void NetworkTuning::applyTo(pp::amp::PeerLinkConfig& config) const {
@@ -9,4 +9,4 @@ void NetworkTuning::applyTo(pp::amp::PeerLinkConfig& config) const {
 }
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

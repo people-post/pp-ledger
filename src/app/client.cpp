@@ -16,10 +16,10 @@
 #include "ledger/consensus/Types.hpp"
 #include "ledger/network/LedgerAmpRuntime.h"
 #include "ledger/network/amp/AmpIdentity.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Crypto.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Crypto.h"
 #include "common/Logger.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 #include "common/io/Json.h"
 
 #include <cli11.hpp>
@@ -38,26 +38,26 @@
 #include <string>
 #include <vector>
 
-static constexpr uint64_t ID_GENESIS = pp::AccountIds::ID_GENESIS;
-static constexpr uint64_t ID_FIRST_USER = pp::AccountIds::ID_FIRST_USER;
+static constexpr uint64_t ID_GENESIS = pp::ledger::AccountIds::ID_GENESIS;
+static constexpr uint64_t ID_FIRST_USER = pp::ledger::AccountIds::ID_FIRST_USER;
 
-static pp::Client::UserAccount makeNewUserAccountMeta(const std::string& pubkeyHex, uint64_t amount,
-                                                      const std::string& metaDesc, uint8_t minSignatures) {
-  pp::Client::UserAccount account;
+static pp::ledger::Client::UserAccount makeNewUserAccountMeta(const std::string& pubkeyHex, uint64_t amount,
+                                                              const std::string& metaDesc, uint8_t minSignatures) {
+  pp::ledger::Client::UserAccount account;
   std::string pk = pubkeyHex;
   if (pk.size() >= 2 && (pk[0] == '0' && (pk[1] == 'x' || pk[1] == 'X')))
     pk = pk.substr(2);
-  std::string decoded = pp::utl::hexDecode(pk);
-  if (decoded.size() != pp::utl::kMlDsaPublicKeyBytes) {
+  std::string decoded = pp::ledger::utl::hexDecode(pk);
+  if (decoded.size() != pp::ledger::utl::kMlDsaPublicKeyBytes) {
     return account; // Caller should validate
   }
   account.wallet.publicKeys.push_back(decoded);
   account.wallet.minSignatures = minSignatures;
-  account.wallet.keyType = pp::Crypto::TK_ML_DSA_65;
+  account.wallet.keyType = pp::ledger::Crypto::TK_ML_DSA_65;
   account.wallet.mBalances[ID_GENESIS] = static_cast<int64_t>(amount);
   // Hard-cut: UserAccount.meta is AccountAttachment envelope (ignore free-text).
   (void)metaDesc;
-  account.meta = pp::AccountAttachment::emptySerialized();
+  account.meta = pp::ledger::AccountAttachment::emptySerialized();
   return account;
 }
 
@@ -79,8 +79,8 @@ static void setValidationWindow(uint64_t& idempotentId, int64_t& validationTsMin
   validationTsMax = now + 3600;
 }
 
-void printBeaconStatus(const pp::Client::BeaconState& status) {
-  std::cout << "Current Timestamp: " << pp::utl::formatTimestampLocal(status.currentTimestamp) << "\n";
+void printBeaconStatus(const pp::ledger::Client::BeaconState& status) {
+  std::cout << "Current Timestamp: " << pp::ledger::utl::formatTimestampLocal(status.currentTimestamp) << "\n";
   if (status.signedTip) {
     std::cout << "Signed tip: block " << status.signedTip->height << ", generation " << status.signedTip->generation
               << "\n";
@@ -88,8 +88,8 @@ void printBeaconStatus(const pp::Client::BeaconState& status) {
     std::cout << "Signed tip: none\n";
   }
   if (status.certificate) {
-    auto tx = pp::utl::binaryUnpack<pp::Ledger::TxBeaconCert>(status.certificate->data);
-    pp::BeaconCertificate cert;
+    auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxBeaconCert>(status.certificate->data);
+    pp::ledger::BeaconCertificate cert;
     if (tx && cert.ltsFromString(tx.value().meta)) {
       std::cout << "Certificate: generation " << cert.generation << ", cutover "
                 << (cert.cutoverHeight == UINT64_MAX ? std::string("none") : std::to_string(cert.cutoverHeight))
@@ -125,14 +125,14 @@ void printBeaconStatus(const pp::Client::BeaconState& status) {
 }
 
 /** Sign `payload` as a record of `type` with `key` (hex or file) and submit it. */
-static int signAndSubmit(pp::Client& client, uint16_t type, std::string payload, const std::string& key) {
-  auto keyResult = pp::utl::readPrivateKey(key, "");
+static int signAndSubmit(pp::ledger::Client& client, uint16_t type, std::string payload, const std::string& key) {
+  auto keyResult = pp::ledger::utl::readPrivateKey(key, "");
   if (!keyResult) {
     std::cerr << "Error: --key: " << keyResult.error().message << "\n";
     return 1;
   }
   const std::string privateKey = keyResult.value();
-  pp::Ledger::Record rec;
+  pp::ledger::Ledger::Record rec;
   rec.type = type;
   rec.data = std::move(payload);
   auto networkId = client.fetchNetworkId();
@@ -140,7 +140,7 @@ static int signAndSubmit(pp::Client& client, uint16_t type, std::string payload,
     std::cerr << "Error: " << networkId.error().message << "\n";
     return 1;
   }
-  auto sigResult = pp::utl::mlDsaSign(privateKey, rec.signingMessage(networkId.value()));
+  auto sigResult = pp::ledger::utl::mlDsaSign(privateKey, rec.signingMessage(networkId.value()));
   if (!sigResult) {
     std::cerr << "Error: " << sigResult.error().message << "\n";
     return 1;
@@ -155,9 +155,9 @@ static int signAndSubmit(pp::Client& client, uint16_t type, std::string payload,
   return 0;
 }
 
-static int runAddTx(pp::Client& client, uint64_t fromWalletId, uint64_t toWalletId, uint64_t amount, uint64_t fee,
-                    const std::string& key, uint64_t idempotentId) {
-  pp::Ledger::TxDefault tx;
+static int runAddTx(pp::ledger::Client& client, uint64_t fromWalletId, uint64_t toWalletId, uint64_t amount,
+                    uint64_t fee, const std::string& key, uint64_t idempotentId) {
+  pp::ledger::Ledger::TxDefault tx;
   tx.fromWalletId = fromWalletId;
   tx.toWalletId = toWalletId;
   tx.amount = amount;
@@ -168,19 +168,20 @@ static int runAddTx(pp::Client& client, uint64_t fromWalletId, uint64_t toWallet
   }
   std::cout << "Idempotent id: " << tx.idempotentId << " (to run this again safely, pass --idempotent-id "
             << tx.idempotentId << ")\n";
-  return signAndSubmit(client, pp::Ledger::T_DEFAULT, pp::utl::binaryPack(tx), key);
+  return signAndSubmit(client, pp::ledger::Ledger::T_DEFAULT, pp::ledger::utl::binaryPack(tx), key);
 }
 
 /** T_MINER_REGISTER / T_MINER_REVOKE, signed by the account itself. */
-static int runMinerTx(pp::Client& client, uint16_t type, uint64_t walletId, uint64_t fee, const std::string& key) {
-  pp::Ledger::TxMiner tx;
+static int runMinerTx(pp::ledger::Client& client, uint16_t type, uint64_t walletId, uint64_t fee,
+                      const std::string& key) {
+  pp::ledger::Ledger::TxMiner tx;
   tx.walletId = walletId;
   tx.fee = fee;
   setValidationWindow(tx.idempotentId, tx.validationTsMin, tx.validationTsMax);
-  return signAndSubmit(client, type, pp::utl::binaryPack(tx), key);
+  return signAndSubmit(client, type, pp::ledger::utl::binaryPack(tx), key);
 }
 
-using TxRecord = pp::Ledger::Record;
+using TxRecord = pp::ledger::Ledger::Record;
 
 static pp::Roe<std::string> readFileContent(const std::string& path) {
   std::ifstream f(path, std::ios::binary);
@@ -194,17 +195,17 @@ static pp::Roe<std::string> readFileContent(const std::string& path) {
 }
 
 static int runMkTx(uint64_t fromWalletId, uint64_t toWalletId, uint64_t amount, const std::string& outputPath) {
-  pp::Ledger::TxDefault tx;
+  pp::ledger::Ledger::TxDefault tx;
   tx.fromWalletId = fromWalletId;
   tx.toWalletId = toWalletId;
   tx.amount = amount;
   setValidationWindow(tx.idempotentId, tx.validationTsMin, tx.validationTsMax);
   TxRecord rec;
-  rec.type = pp::Ledger::T_DEFAULT;
-  rec.data = pp::utl::binaryPack(tx);
+  rec.type = pp::ledger::Ledger::T_DEFAULT;
+  rec.data = pp::ledger::utl::binaryPack(tx);
   rec.signatures = {};
-  std::string packed = pp::utl::binaryPack(rec);
-  auto result = pp::utl::writeToNewFile(outputPath, packed);
+  std::string packed = pp::ledger::utl::binaryPack(rec);
+  auto result = pp::ledger::utl::writeToNewFile(outputPath, packed);
   if (!result) {
     std::cerr << "Error: " << result.error().message << "\n";
     return 1;
@@ -220,18 +221,19 @@ static int runMkTx(uint64_t fromWalletId, uint64_t toWalletId, uint64_t amount, 
  */
 static int runMkEquivocation(const std::string& networkId, uint64_t generation, uint64_t height, const std::string& key,
                              const std::string& outputPath) {
-  auto keyResult = pp::utl::readPrivateKey(key, "");
+  auto keyResult = pp::ledger::utl::readPrivateKey(key, "");
   if (!keyResult) {
     std::cerr << "Error: --key: " << keyResult.error().message << "\n";
     return 1;
   }
-  auto tipFor = [&](const std::string& label) -> std::optional<pp::Client::SignedTip> {
-    pp::Client::SignedTip tip;
+  auto tipFor = [&](const std::string& label) -> std::optional<pp::ledger::Client::SignedTip> {
+    pp::ledger::Client::SignedTip tip;
     tip.networkId = networkId;
     tip.generation = generation;
     tip.height = height;
-    tip.blockHash = pp::utl::sha256Raw("pp-ledger/equivocation-drill/" + label + std::to_string(randomAccountId()));
-    auto signature = pp::utl::mlDsaSign(keyResult.value(), tip.signingMessage());
+    tip.blockHash =
+        pp::ledger::utl::sha256Raw("pp-ledger/equivocation-drill/" + label + std::to_string(randomAccountId()));
+    auto signature = pp::ledger::utl::mlDsaSign(keyResult.value(), tip.signingMessage());
     if (!signature) {
       std::cerr << "Error: " << signature.error().message << "\n";
       return std::nullopt;
@@ -244,7 +246,8 @@ static int runMkEquivocation(const std::string& networkId, uint64_t generation, 
   if (!a || !b) {
     return 1;
   }
-  auto result = pp::utl::writeToNewFile(outputPath, pp::Client::Equivocation::of(*a, *b)->ltsToString());
+  auto result =
+      pp::ledger::utl::writeToNewFile(outputPath, pp::ledger::Client::Equivocation::of(*a, *b)->ltsToString());
   if (!result) {
     std::cerr << "Error: " << result.error().message << "\n";
     return 1;
@@ -255,13 +258,13 @@ static int runMkEquivocation(const std::string& networkId, uint64_t generation, 
 }
 
 /** add-equivocation (ba6): push evidence from a file to a node, which keeps it and passes it up. */
-static int runAddEquivocation(pp::Client& client, const std::string& filePath) {
+static int runAddEquivocation(pp::ledger::Client& client, const std::string& filePath) {
   auto content = readFileContent(filePath);
   if (!content) {
     std::cerr << "Error: " << content.error().message << "\n";
     return 1;
   }
-  pp::Client::Equivocation evidence;
+  pp::ledger::Client::Equivocation evidence;
   if (!evidence.ltsFromString(content.value())) {
     std::cerr << "Error: " << filePath << " is not equivocation evidence\n";
     return 1;
@@ -287,14 +290,14 @@ static std::string readPublicKeyArg(const std::string& arg) {
   if (hex.rfind("0x", 0) == 0) {
     hex = hex.substr(2);
   }
-  std::string key = pp::utl::hexDecode(hex);
-  return key.size() == pp::utl::kMlDsaPublicKeyBytes ? key : std::string{};
+  std::string key = pp::ledger::utl::hexDecode(hex);
+  return key.size() == pp::ledger::utl::kMlDsaPublicKeyBytes ? key : std::string{};
 }
 
 /** T_MINER_PRODUCER_KEY, signed by the account itself (one key; a multi-signature account: op miner-producer-key). */
-static int runMinerProducerKey(pp::Client& client, uint64_t walletId, const std::string& producerKeyArg, bool clear,
-                               uint64_t fee, const std::string& key) {
-  pp::Ledger::TxMinerProducerKey tx;
+static int runMinerProducerKey(pp::ledger::Client& client, uint64_t walletId, const std::string& producerKeyArg,
+                               bool clear, uint64_t fee, const std::string& key) {
+  pp::ledger::Ledger::TxMinerProducerKey tx;
   tx.walletId = walletId;
   tx.fee = fee;
   if (!clear) {
@@ -305,7 +308,7 @@ static int runMinerProducerKey(pp::Client& client, uint64_t walletId, const std:
     }
   }
   setValidationWindow(tx.idempotentId, tx.validationTsMin, tx.validationTsMax);
-  return signAndSubmit(client, pp::Ledger::T_MINER_PRODUCER_KEY, pp::utl::binaryPack(tx), key);
+  return signAndSubmit(client, pp::ledger::Ledger::T_MINER_PRODUCER_KEY, pp::ledger::utl::binaryPack(tx), key);
 }
 
 /**
@@ -315,7 +318,7 @@ static int runMinerProducerKey(pp::Client& client, uint64_t walletId, const std:
  */
 static int runMkRecovery(const std::string& networkId, const std::vector<std::string>& adminKeyArgs,
                          unsigned minSignatures, const std::string& outputPath) {
-  pp::RecoveryAnnouncement announcement;
+  pp::ledger::RecoveryAnnouncement announcement;
   announcement.networkId = networkId;
   for (const auto& arg : adminKeyArgs) {
     std::string key = readPublicKeyArg(arg);
@@ -330,14 +333,14 @@ static int runMkRecovery(const std::string& networkId, const std::vector<std::st
     return 1;
   }
   announcement.adminMinSignatures = static_cast<uint8_t>(minSignatures);
-  pp::Ledger::TxRecovery tx;
+  pp::ledger::Ledger::TxRecovery tx;
   tx.fee = 0;
   tx.meta = announcement.ltsToString();
   setValidationWindow(tx.idempotentId, tx.validationTsMin, tx.validationTsMax);
   TxRecord rec;
-  rec.type = pp::Ledger::T_RECOVERY;
-  rec.data = pp::utl::binaryPack(tx);
-  auto result = pp::utl::writeToNewFile(outputPath, pp::utl::binaryPack(rec));
+  rec.type = pp::ledger::Ledger::T_RECOVERY;
+  rec.data = pp::ledger::utl::binaryPack(tx);
+  auto result = pp::ledger::utl::writeToNewFile(outputPath, pp::ledger::utl::binaryPack(rec));
   if (!result) {
     std::cerr << "Error: " << result.error().message << "\n";
     return 1;
@@ -352,7 +355,7 @@ static int runMkRecovery(const std::string& networkId, const std::vector<std::st
  * to, return its hash — computed from the block, not taken from the node — and print how much the
  * cut drops, so the admins see it before they sign.
  */
-static pp::Roe<std::string> describeCutover(pp::Client& client, uint64_t cutover) {
+static pp::Roe<std::string> describeCutover(pp::ledger::Client& client, uint64_t cutover) {
   auto status = client.fetchBeaconState();
   if (!status) {
     return pp::Error(1, "Failed to read the node's status: " + status.error().message);
@@ -369,9 +372,9 @@ static pp::Roe<std::string> describeCutover(pp::Client& client, uint64_t cutover
   if (!block || !last) {
     return pp::Error(1, "Failed to read blocks " + std::to_string(cutover) + " and " + std::to_string(next - 1));
   }
-  const std::string hash = pp::chain_block::calculateBlockHash(block.value().block);
+  const std::string hash = pp::ledger::chain_block::calculateBlockHash(block.value().block);
   const int64_t seconds = last.value().block.timestamp - block.value().block.timestamp;
-  std::cout << "Cutover at block " << cutover << " (hash 0x" << pp::utl::hexEncode(hash) << ").\n"
+  std::cout << "Cutover at block " << cutover << " (hash 0x" << pp::ledger::utl::hexEncode(hash) << ").\n"
             << "Every node holding them drops blocks " << cutover + 1 << " to " << next - 1 << ": "
             << next - 1 - cutover << " blocks, about " << seconds / 3600 << " h of chain time on this node.\n"
             << "Nodes rewind on their own up to 7 days of slots back; deeper, each operator must approve "
@@ -387,7 +390,7 @@ static int runMkBeaconCert(const std::string& networkId, uint64_t generation, co
                            uint64_t cutoverHeight, const std::string& cutoverHash,
                            const std::vector<std::string>& dialHints, const std::string& seedAnchorArg,
                            uint64_t seedAnchorEpoch, uint64_t seedChainLength, const std::string& outputPath) {
-  pp::BeaconCertificate cert;
+  pp::ledger::BeaconCertificate cert;
   cert.networkId = networkId;
   cert.generation = generation;
   cert.publicKey = readPublicKeyArg(pubkeyArg);
@@ -400,26 +403,27 @@ static int runMkBeaconCert(const std::string& networkId, uint64_t generation, co
   }
   if (!seedAnchorArg.empty()) {
     std::string hex = seedAnchorArg.rfind("0x", 0) == 0 ? seedAnchorArg.substr(2) : seedAnchorArg;
-    cert.seedAnchor = pp::utl::hexDecode(hex);
+    cert.seedAnchor = pp::ledger::utl::hexDecode(hex);
     if (cert.seedAnchor.size() != 32) {
       std::cerr << "Error: --seed-anchor must be 32 bytes (64 hex chars), as beacon-seed-keygen prints it\n";
       return 1;
     }
-    if (seedChainLength < 1 || seedChainLength > pp::consensus::kMaxBeaconSeedChainLength) {
-      std::cerr << "Error: --seed-chain-length must be 1 to " << pp::consensus::kMaxBeaconSeedChainLength << "\n";
+    if (seedChainLength < 1 || seedChainLength > pp::ledger::consensus::kMaxBeaconSeedChainLength) {
+      std::cerr << "Error: --seed-chain-length must be 1 to " << pp::ledger::consensus::kMaxBeaconSeedChainLength
+                << "\n";
       return 1;
     }
     cert.seedAnchorEpoch = seedAnchorEpoch;
     cert.seedChainLength = seedChainLength;
   }
-  pp::Ledger::TxBeaconCert tx;
+  pp::ledger::Ledger::TxBeaconCert tx;
   tx.fee = 0;
   tx.meta = cert.ltsToString();
   setValidationWindow(tx.idempotentId, tx.validationTsMin, tx.validationTsMax);
   TxRecord rec;
-  rec.type = pp::Ledger::T_BEACON_CERT;
-  rec.data = pp::utl::binaryPack(tx);
-  auto result = pp::utl::writeToNewFile(outputPath, pp::utl::binaryPack(rec));
+  rec.type = pp::ledger::Ledger::T_BEACON_CERT;
+  rec.data = pp::ledger::utl::binaryPack(tx);
+  auto result = pp::ledger::utl::writeToNewFile(outputPath, pp::ledger::utl::binaryPack(rec));
   if (!result) {
     std::cerr << "Error: " << result.error().message << "\n";
     return 1;
@@ -434,13 +438,13 @@ static int runMkBeaconCert(const std::string& networkId, uint64_t generation, co
 
 /** beacon-seed-keygen: a seed chain secret, written like the beacon's own (hex, 0600, never overwritten). */
 static int runBeaconSeedKeygen(const std::string& outputPath, uint64_t length) {
-  if (length < 1 || length > pp::consensus::kMaxBeaconSeedChainLength) {
-    std::cerr << "Error: --length must be 1 to " << pp::consensus::kMaxBeaconSeedChainLength << "\n";
+  if (length < 1 || length > pp::ledger::consensus::kMaxBeaconSeedChainLength) {
+    std::cerr << "Error: --length must be 1 to " << pp::ledger::consensus::kMaxBeaconSeedChainLength << "\n";
     return 1;
   }
   std::string secret(32, '\0');
   randombytes_buf(secret.data(), secret.size());
-  auto written = pp::utl::writeToNewFile(outputPath, pp::utl::hexEncode(secret) + "\n");
+  auto written = pp::ledger::utl::writeToNewFile(outputPath, pp::ledger::utl::hexEncode(secret) + "\n");
   if (!written) {
     std::cerr << "Error: " << outputPath << ": " << written.error().message << "\n";
     return 1;
@@ -448,7 +452,8 @@ static int runBeaconSeedKeygen(const std::string& outputPath, uint64_t length) {
   std::cout << "Seed secret written to " << outputPath
             << " (keep secret; the beacon reads it as keys/beacon-seed.next.secret "
             << "until promoted)\n"
-            << "Seed anchor (hex):  " << pp::utl::hexEncode(pp::consensus::beaconSeedValue(secret, length)) << "\n"
+            << "Seed anchor (hex):  "
+            << pp::ledger::utl::hexEncode(pp::ledger::consensus::beaconSeedValue(secret, length)) << "\n"
             << "Chain length:       " << length << " epochs\n"
             << "Certify with: mk-beacon-cert --seed-anchor <anchor> --seed-anchor-epoch <an epoch at or before the one "
                "the certificate commits in> "
@@ -469,22 +474,22 @@ static int runMkAccount(uint64_t fromWalletId, uint64_t toWalletId, uint64_t amo
     }
     pubkeyToUse = userAccount.wallet.publicKeys[0];
   } else {
-    auto pair = pp::utl::mlDsaGenerate();
+    auto pair = pp::ledger::utl::mlDsaGenerate();
     if (!pair.isOk()) {
       std::cerr << "Error: " << pair.error().message << "\n";
       return 1;
     }
     pubkeyToUse = pair->publicKey;
-    privateKeyToPrint = pp::utl::hexEncode(pair->privateKey);
+    privateKeyToPrint = pp::ledger::utl::hexEncode(pair->privateKey);
   }
-  pp::Client::UserAccount userAccount;
+  pp::ledger::Client::UserAccount userAccount;
   userAccount.wallet.publicKeys.push_back(pubkeyToUse);
   userAccount.wallet.minSignatures = minSignatures;
-  userAccount.wallet.keyType = pp::Crypto::TK_ML_DSA_65;
+  userAccount.wallet.keyType = pp::ledger::Crypto::TK_ML_DSA_65;
   userAccount.wallet.mBalances[ID_GENESIS] = static_cast<int64_t>(amount);
   (void)metaDesc;
-  userAccount.meta = pp::AccountAttachment::emptySerialized();
-  pp::Ledger::TxNewUser tx;
+  userAccount.meta = pp::ledger::AccountAttachment::emptySerialized();
+  pp::ledger::Ledger::TxNewUser tx;
   tx.fromWalletId = fromWalletId;
   tx.toWalletId = toWalletId;
   tx.amount = amount;
@@ -492,11 +497,11 @@ static int runMkAccount(uint64_t fromWalletId, uint64_t toWalletId, uint64_t amo
   tx.meta = userAccount.ltsToString();
   setValidationWindow(tx.idempotentId, tx.validationTsMin, tx.validationTsMax);
   TxRecord rec;
-  rec.type = pp::Ledger::T_NEW_USER;
-  rec.data = pp::utl::binaryPack(tx);
+  rec.type = pp::ledger::Ledger::T_NEW_USER;
+  rec.data = pp::ledger::utl::binaryPack(tx);
   rec.signatures = {};
-  std::string packed = pp::utl::binaryPack(rec);
-  auto result = pp::utl::writeToNewFile(outputPath, packed);
+  std::string packed = pp::ledger::utl::binaryPack(rec);
+  auto result = pp::ledger::utl::writeToNewFile(outputPath, packed);
   if (!result) {
     std::cerr << "Error: " << result.error().message << "\n";
     return 1;
@@ -509,14 +514,14 @@ static int runMkAccount(uint64_t fromWalletId, uint64_t toWalletId, uint64_t amo
   if (!privateKeyToPrint.empty()) {
     std::cout << "\nGenerated new key pair. Save the private key securely:\n";
     std::cout << "  Private key (hex): " << privateKeyToPrint << "\n";
-    std::cout << "  Public key (hex):  " << pp::utl::hexEncode(pubkeyToUse) << "\n";
+    std::cout << "  Public key (hex):  " << pp::ledger::utl::hexEncode(pubkeyToUse) << "\n";
   }
   return 0;
 }
 
-static int runAddAccount(pp::Client& client, uint64_t fromWalletId, uint64_t toWalletId, uint64_t amount, uint64_t fee,
-                         const std::string& newPubkeyHex, const std::string& metaDesc, uint8_t minSignatures,
-                         const std::string& key, bool toWasGenerated) {
+static int runAddAccount(pp::ledger::Client& client, uint64_t fromWalletId, uint64_t toWalletId, uint64_t amount,
+                         uint64_t fee, const std::string& newPubkeyHex, const std::string& metaDesc,
+                         uint8_t minSignatures, const std::string& key, bool toWasGenerated) {
   std::string pubkeyToUse;
   std::string privateKeyToPrint; // Non-empty when key was auto-generated
   if (!newPubkeyHex.empty()) {
@@ -527,44 +532,44 @@ static int runAddAccount(pp::Client& client, uint64_t fromWalletId, uint64_t toW
     }
     pubkeyToUse = userAccount.wallet.publicKeys[0];
   } else {
-    auto pair = pp::utl::mlDsaGenerate();
+    auto pair = pp::ledger::utl::mlDsaGenerate();
     if (!pair.isOk()) {
       std::cerr << "Error: " << pair.error().message << "\n";
       return 1;
     }
     pubkeyToUse = pair->publicKey;
-    privateKeyToPrint = pp::utl::hexEncode(pair->privateKey);
+    privateKeyToPrint = pp::ledger::utl::hexEncode(pair->privateKey);
   }
-  pp::Client::UserAccount userAccount;
+  pp::ledger::Client::UserAccount userAccount;
   userAccount.wallet.publicKeys.push_back(pubkeyToUse);
   userAccount.wallet.minSignatures = minSignatures;
-  userAccount.wallet.keyType = pp::Crypto::TK_ML_DSA_65;
+  userAccount.wallet.keyType = pp::ledger::Crypto::TK_ML_DSA_65;
   userAccount.wallet.mBalances[ID_GENESIS] = static_cast<int64_t>(amount);
   (void)metaDesc;
-  userAccount.meta = pp::AccountAttachment::emptySerialized();
-  auto keyResult = pp::utl::readPrivateKey(key, "");
+  userAccount.meta = pp::ledger::AccountAttachment::emptySerialized();
+  auto keyResult = pp::ledger::utl::readPrivateKey(key, "");
   if (!keyResult) {
     std::cerr << "Error: --key: " << keyResult.error().message << "\n";
     return 1;
   }
   const std::string privateKey = keyResult.value();
-  pp::Ledger::TxNewUser tx;
+  pp::ledger::Ledger::TxNewUser tx;
   tx.fromWalletId = fromWalletId;
   tx.toWalletId = toWalletId;
   tx.amount = amount;
   tx.fee = fee;
   tx.meta = userAccount.ltsToString();
   setValidationWindow(tx.idempotentId, tx.validationTsMin, tx.validationTsMax);
-  std::string payload = pp::utl::binaryPack(tx);
+  std::string payload = pp::ledger::utl::binaryPack(tx);
   TxRecord rec;
-  rec.type = pp::Ledger::T_NEW_USER;
+  rec.type = pp::ledger::Ledger::T_NEW_USER;
   rec.data = std::move(payload);
   auto networkId = client.fetchNetworkId();
   if (!networkId) {
     std::cerr << "Error: " << networkId.error().message << "\n";
     return 1;
   }
-  auto sigResult = pp::utl::mlDsaSign(privateKey, rec.signingMessage(networkId.value()));
+  auto sigResult = pp::ledger::utl::mlDsaSign(privateKey, rec.signingMessage(networkId.value()));
   if (!sigResult) {
     std::cerr << "Error: " << sigResult.error().message << "\n";
     return 1;
@@ -583,7 +588,7 @@ static int runAddAccount(pp::Client& client, uint64_t fromWalletId, uint64_t toW
   if (!privateKeyToPrint.empty()) {
     std::cout << "\nGenerated new key pair. Save the private key securely:\n";
     std::cout << "  Private key (hex): " << privateKeyToPrint << "\n";
-    std::cout << "  Public key (hex):  " << pp::utl::hexEncode(pubkeyToUse) << "\n";
+    std::cout << "  Public key (hex):  " << pp::ledger::utl::hexEncode(pubkeyToUse) << "\n";
   }
   return 0;
 }
@@ -594,26 +599,26 @@ static int runSignTx(const std::string& filePath, const std::string& key, const 
     std::cerr << "Error: " << content.error().message << "\n";
     return 1;
   }
-  auto recResult = pp::utl::binaryUnpack<TxRecord>(*content);
+  auto recResult = pp::ledger::utl::binaryUnpack<TxRecord>(*content);
   if (!recResult) {
     std::cerr << "Error: Invalid tx record file: " << recResult.error().message << "\n";
     return 1;
   }
   TxRecord rec = *recResult;
-  auto keyResult = pp::utl::readPrivateKey(key, "");
+  auto keyResult = pp::ledger::utl::readPrivateKey(key, "");
   if (!keyResult) {
     std::cerr << "Error: --key: " << keyResult.error().message << "\n";
     return 1;
   }
   const std::string privateKey = keyResult.value();
   std::string message = rec.signingMessage(networkId);
-  auto sigResult = pp::utl::mlDsaSign(privateKey, message);
+  auto sigResult = pp::ledger::utl::mlDsaSign(privateKey, message);
   if (!sigResult) {
     std::cerr << "Error: " << sigResult.error().message << "\n";
     return 1;
   }
   rec.signatures.push_back(*sigResult);
-  std::string packed = pp::utl::binaryPack(rec);
+  std::string packed = pp::ledger::utl::binaryPack(rec);
   std::ofstream f(filePath, std::ios::binary | std::ios::trunc);
   if (!f) {
     std::cerr << "Error: Cannot write file: " << filePath << "\n";
@@ -634,35 +639,35 @@ static int runSignTx(const std::string& filePath, const std::string& key, const 
  * the old ledger in `oldDir` (beacon-authority B037) — the check relays and miners run with
  * networkAnchor.predecessorDir, by hand.
  */
-static int runCheckPredecessor(pp::Client& client, const std::string& oldDir) {
+static int runCheckPredecessor(pp::ledger::Client& client, const std::string& oldDir) {
   auto genesis = client.fetchBlock(0);
   if (!genesis) {
     std::cerr << "Error: cannot fetch block 0 of the new network: " << genesis.error().message << "\n";
     return 1;
   }
   // The block as served, its hash computed here: not the node's word for it.
-  const std::string genesisHash = pp::chain_block::calculateBlockHash(genesis.value().block);
-  if (auto checked = pp::predecessor_check::check(genesis.value(), oldDir); !checked) {
+  const std::string genesisHash = pp::ledger::chain_block::calculateBlockHash(genesis.value().block);
+  if (auto checked = pp::ledger::predecessor_check::check(genesis.value(), oldDir); !checked) {
     std::cerr << "Refused: " << checked.error().message << "\n";
     return 1;
   }
-  auto tx = pp::utl::binaryUnpack<pp::Ledger::TxGenesis>(genesis.value().block.records.front().data);
-  pp::GenesisAccountMeta gm;
+  auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxGenesis>(genesis.value().block.records.front().data);
+  pp::ledger::GenesisAccountMeta gm;
   if (!tx || !gm.ltsFromString(tx.value().meta)) {
     std::cerr << "Error: cannot read the genesis meta\n";
     return 1;
   }
   const auto& p = gm.import.predecessor;
-  std::cout << "Network '" << gm.config.networkId << "', genesis " << pp::utl::hexEncode(genesisHash) << "\n"
+  std::cout << "Network '" << gm.config.networkId << "', genesis " << pp::ledger::utl::hexEncode(genesisHash) << "\n"
             << "  imports " << gm.import.accountCount << " accounts of network '" << p.networkId << "' at block "
             << p.height << "\n"
-            << "  block hash " << pp::utl::hexEncode(p.blockHash) << "\n"
+            << "  block hash " << pp::ledger::utl::hexEncode(p.blockHash) << "\n"
             << "Matches block " << p.height << " of the old ledger in " << oldDir << ".\n"
             << "Compare the genesis hash with the announcement, then pin it (networkAnchor.genesisHash).\n";
   return 0;
 }
 
-static int runHealth(pp::Client& client, bool requireReady) {
+static int runHealth(pp::ledger::Client& client, bool requireReady) {
   auto result = client.fetchHealth();
   if (!result) {
     std::cerr << "Error: " << result.error().message << "\n";
@@ -688,32 +693,33 @@ static int runExportState(const std::string& dir, uint64_t height, const std::st
     return 1;
   }
   const std::string ledgerDir = (std::filesystem::path(dir) / "data" / "ledger").string();
-  auto snapshot = pp::state_export::exportState(ledgerDir, height, scratch.empty() ? out + ".scratch" : scratch);
+  auto snapshot =
+      pp::ledger::state_export::exportState(ledgerDir, height, scratch.empty() ? out + ".scratch" : scratch);
   if (!snapshot) {
     std::cerr << "Error: " << snapshot.error().message << "\n";
     return 1;
   }
   const auto& s = snapshot.value();
-  if (auto written = pp::utl::writeToNewFile(out, s.ltsToString()); !written) {
+  if (auto written = pp::ledger::utl::writeToNewFile(out, s.ltsToString()); !written) {
     std::cerr << "Error: " << out << ": " << written.error().message << "\n";
     return 1;
   }
   std::cout << "Wrote " << out << ": " << s.accounts.size() << " accounts of network '" << s.predecessor.networkId
             << "' at block " << s.predecessor.height << "\n"
-            << "  block hash: " << pp::utl::hexEncode(s.predecessor.blockHash) << "\n"
-            << "  state root: " << pp::utl::hexEncode(s.predecessor.stateRoot) << " (checked)\n"
+            << "  block hash: " << pp::ledger::utl::hexEncode(s.predecessor.blockHash) << "\n"
+            << "  state root: " << pp::ledger::utl::hexEncode(s.predecessor.stateRoot) << " (checked)\n"
             << "Announce the network id, height and block hash with the new genesis: anyone holding the old\n"
             << "chain checks them against their own block " << s.predecessor.height << ".\n";
   return 0;
 }
 
-static int runSubmitTx(pp::Client& client, const std::string& filePath) {
+static int runSubmitTx(pp::ledger::Client& client, const std::string& filePath) {
   auto content = readFileContent(filePath);
   if (!content) {
     std::cerr << "Error: " << content.error().message << "\n";
     return 1;
   }
-  auto recResult = pp::utl::binaryUnpack<TxRecord>(*content);
+  auto recResult = pp::ledger::utl::binaryUnpack<TxRecord>(*content);
   if (!recResult) {
     std::cerr << "Error: Invalid tx record file: " << recResult.error().message << "\n";
     return 1;
@@ -727,7 +733,7 @@ static int runSubmitTx(pp::Client& client, const std::string& filePath) {
   return 0;
 }
 
-static int runLoadSetup(const std::string& host, pp::load::SetupConfig cfg, uint64_t timeoutSeconds,
+static int runLoadSetup(const std::string& host, pp::ledger::load::SetupConfig cfg, uint64_t timeoutSeconds,
                         const std::string& out) {
   if (std::filesystem::exists(out)) {
     std::cerr << "Error: " << out << " exists\n";
@@ -736,7 +742,7 @@ static int runLoadSetup(const std::string& host, pp::load::SetupConfig cfg, uint
   cfg.host = host;
   cfg.timeout = std::chrono::seconds(timeoutSeconds);
   for (auto& key : cfg.fromKeys) {
-    auto raw = pp::utl::readPrivateKey(key, "");
+    auto raw = pp::ledger::utl::readPrivateKey(key, "");
     if (!raw) {
       std::cerr << "Error: --key: " << raw.error().message << "\n";
       return 1;
@@ -744,12 +750,12 @@ static int runLoadSetup(const std::string& host, pp::load::SetupConfig cfg, uint
     key = raw.value();
   }
   std::string networkId;
-  auto accounts = pp::load::setup(cfg, networkId);
+  auto accounts = pp::ledger::load::setup(cfg, networkId);
   if (!accounts) {
     std::cerr << "Error: " << accounts.error().message << "\n";
     return 1;
   }
-  if (auto written = pp::load::writeAccounts(out, networkId, accounts.value()); !written) {
+  if (auto written = pp::ledger::load::writeAccounts(out, networkId, accounts.value()); !written) {
     std::cerr << "Error: " << written.error().message << "\n";
     return 1;
   }
@@ -758,10 +764,10 @@ static int runLoadSetup(const std::string& host, pp::load::SetupConfig cfg, uint
   return accounts.value().size() == cfg.accounts ? 0 : 1;
 }
 
-static int runLoad(const std::string& host, pp::load::RunConfig cfg, const std::string& accountsFile,
+static int runLoad(const std::string& host, pp::ledger::load::RunConfig cfg, const std::string& accountsFile,
                    const std::string& mix, uint64_t durationSeconds, uint64_t burstAtSeconds, uint64_t drainSeconds,
                    const std::string& jsonOut) {
-  auto parsed = pp::load::parseMix(mix);
+  auto parsed = pp::ledger::load::parseMix(mix);
   if (!parsed) {
     std::cerr << "Error: --mix: " << parsed.error().message << "\n";
     return 1;
@@ -771,17 +777,17 @@ static int runLoad(const std::string& host, pp::load::RunConfig cfg, const std::
   cfg.duration = std::chrono::seconds(durationSeconds);
   cfg.burstAt = std::chrono::seconds(burstAtSeconds);
   cfg.drain = std::chrono::seconds(drainSeconds);
-  std::vector<pp::load::Account> accounts;
+  std::vector<pp::ledger::load::Account> accounts;
   if (!accountsFile.empty()) {
     std::string networkId;
-    auto read = pp::load::readAccounts(accountsFile, networkId);
+    auto read = pp::ledger::load::readAccounts(accountsFile, networkId);
     if (!read) {
       std::cerr << "Error: " << read.error().message << "\n";
       return 1;
     }
     accounts = std::move(read.value());
   }
-  auto report = pp::load::run(cfg, accounts);
+  auto report = pp::ledger::load::run(cfg, accounts);
   if (!report) {
     std::cerr << "Error: " << report.error().message << "\n";
     return 1;
@@ -804,7 +810,7 @@ int main(int argc, char* argv[]) {
   bool debug = false;
   app.add_flag("--debug", debug, "Enable debug logging");
 
-  std::string host = pp::Client::DEFAULT_HOST;
+  std::string host = pp::ledger::Client::DEFAULT_HOST;
   app.add_option("--host", host, "Server host (or host:port)")->capture_default_str();
 
   std::string hostFile;
@@ -990,7 +996,7 @@ int main(int argc, char* argv[]) {
   auto* mk_cert_cmd = app.add_subcommand(
       "mk-beacon-cert", "Create an unsigned beacon certificate (next generation) for the admin keys to sign");
   std::string mk_cert_network, mk_cert_pubkey, mk_cert_output;
-  uint64_t mk_cert_generation = 0, mk_cert_cutover = pp::BeaconCertificate::kNoCutover;
+  uint64_t mk_cert_generation = 0, mk_cert_cutover = pp::ledger::BeaconCertificate::kNoCutover;
   std::vector<std::string> mk_cert_hints;
   mk_cert_cmd->add_option("--network-id", mk_cert_network, "The chain's networkId")->required();
   mk_cert_cmd->add_option("--generation", mk_cert_generation, "The new generation (current + 1)")->required();
@@ -1003,7 +1009,8 @@ int main(int argc, char* argv[]) {
                           "A relay in front of the new beacon (ADP multiaddr), where nodes may look for it; "
                           "repeat for more (at most 8)");
   std::string mk_cert_seed_anchor;
-  uint64_t mk_cert_seed_anchor_epoch = 0, mk_cert_seed_chain_length = pp::consensus::kDefaultBeaconSeedChainLength;
+  uint64_t mk_cert_seed_anchor_epoch = 0,
+           mk_cert_seed_chain_length = pp::ledger::consensus::kDefaultBeaconSeedChainLength;
   auto* mk_cert_seed_anchor_opt =
       mk_cert_cmd->add_option("--seed-anchor", mk_cert_seed_anchor,
                               "Anchor (hex) of the new beacon's seed chain, as beacon-seed-keygen prints it. "
@@ -1023,7 +1030,7 @@ int main(int argc, char* argv[]) {
   auto* seed_keygen_cmd =
       app.add_subcommand("beacon-seed-keygen", "Generate a beacon seed chain secret and print its anchor");
   std::string seedKeygenOut;
-  uint64_t seedKeygenLength = pp::consensus::kDefaultBeaconSeedChainLength;
+  uint64_t seedKeygenLength = pp::ledger::consensus::kDefaultBeaconSeedChainLength;
   seed_keygen_cmd->add_option("-o,--out", seedKeygenOut, "Secret file (hex, 0600; never overwrites)")->required();
   seed_keygen_cmd->add_option("--length", seedKeygenLength, "Epochs the chain covers, 1 to 100000 (default 10000)");
 
@@ -1102,7 +1109,7 @@ int main(int argc, char* argv[]) {
   // load-setup / load: the load generator (projects/load-resilience)
   auto* load_setup_cmd = app.add_subcommand(
       "load-setup", "Create funded accounts for `load` (T_NEW_USER from a funding account); writes their keys");
-  pp::load::SetupConfig loadSetup;
+  pp::ledger::load::SetupConfig loadSetup;
   uint64_t loadSetupTimeout = 300;
   std::string loadSetupOut;
   load_setup_cmd->add_option("--from", loadSetup.from, "Funding account id")->required();
@@ -1119,7 +1126,7 @@ int main(int argc, char* argv[]) {
 
   auto* load_cmd = app.add_subcommand(
       "load", "Send requests at a fixed rate whatever the replies, classify every reply, follow transfers into blocks");
-  pp::load::RunConfig loadRun;
+  pp::ledger::load::RunConfig loadRun;
   std::string loadAccounts, loadMix = "tx_add", loadJson;
   uint64_t loadDuration = 10, loadBurstAt = 0, loadDrain = 60;
   load_cmd->add_option("--accounts", loadAccounts, "Accounts file from load-setup (needed for transfers)");
@@ -1171,19 +1178,19 @@ int main(int argc, char* argv[]) {
   }
 
   if (peer_id_cmd->parsed()) {
-    auto privateKey = pp::utl::readPrivateKey(peerIdKey, "");
+    auto privateKey = pp::ledger::utl::readPrivateKey(peerIdKey, "");
     if (!privateKey) {
       std::cerr << "Error: " << privateKey.error().message << "\n";
       return 1;
     }
-    auto amp = pp::network::LedgerAmpConfigFromPrivateKey(privateKey.value(), 0);
-    auto publicKey = pp::network::PublicKeyFromPrivateKey(privateKey.value());
+    auto amp = pp::ledger::network::LedgerAmpConfigFromPrivateKey(privateKey.value(), 0);
+    auto publicKey = pp::ledger::network::PublicKeyFromPrivateKey(privateKey.value());
     if (!amp || !publicKey) {
       std::cerr << "Error: not an ML-DSA-65 private key\n";
       return 1;
     }
     std::cout << "Peer id:          " << amp.value().local_peer_id << "\n";
-    std::cout << "Public key (hex): " << pp::utl::hexEncode(publicKey.value()) << "\n";
+    std::cout << "Public key (hex): " << pp::ledger::utl::hexEncode(publicKey.value()) << "\n";
     return 0;
   }
 
@@ -1197,65 +1204,68 @@ int main(int argc, char* argv[]) {
       std::getline(std::cin, passphrase);
     }
     if (key_export_cmd->parsed()) {
-      auto privateKey = pp::utl::readPrivateKey(keyExportKey, "");
-      auto publicKey = privateKey ? pp::network::PublicKeyFromPrivateKey(privateKey.value())
+      auto privateKey = pp::ledger::utl::readPrivateKey(keyExportKey, "");
+      auto publicKey = privateKey ? pp::ledger::network::PublicKeyFromPrivateKey(privateKey.value())
                                   : pp::Roe<std::string>(pp::Error("not read"));
       if (!privateKey || !publicKey) {
         std::cerr << "Error: " << keyExportKey << ": not an ML-DSA-65 private key file\n";
         return 1;
       }
-      auto json = pp::operation::keyBackupToJson({keyExportLabel, publicKey.value(), privateKey.value()}, passphrase);
+      auto json =
+          pp::ledger::operation::keyBackupToJson({keyExportLabel, publicKey.value(), privateKey.value()}, passphrase);
       if (!json) {
         std::cerr << "Error: " << json.error().message << "\n";
         return 1;
       }
-      if (auto written = pp::utl::writeToNewFile(keyBackupOut, json.value()); !written) {
+      if (auto written = pp::ledger::utl::writeToNewFile(keyBackupOut, json.value()); !written) {
         std::cerr << "Error: " << keyBackupOut << ": " << written.error().message << "\n";
         return 1;
       }
       std::cout << "Key backup written: " << keyBackupOut << " (public key "
-                << pp::operation::fingerprint(publicKey.value()) << ")\n";
+                << pp::ledger::operation::fingerprint(publicKey.value()) << ")\n";
       return 0;
     }
     std::ifstream in(keyImportIn, std::ios::binary);
     std::ostringstream text;
     text << in.rdbuf();
-    auto restored = pp::operation::keyBackupFromJson(text.str(), passphrase);
+    auto restored = pp::ledger::operation::keyBackupFromJson(text.str(), passphrase);
     if (!restored) {
       std::cerr << "Error: " << keyImportIn << ": " << restored.error().message << "\n";
       return 1;
     }
-    if (auto written =
-            pp::utl::writeToNewFile(keyImportOut + ".key", pp::utl::hexEncode(restored.value().privateKey) + "\n");
+    if (auto written = pp::ledger::utl::writeToNewFile(keyImportOut + ".key",
+                                                       pp::ledger::utl::hexEncode(restored.value().privateKey) + "\n");
         !written) {
       std::cerr << "Error: " << keyImportOut << ".key: " << written.error().message << "\n";
       return 1;
     }
-    if (auto written =
-            pp::utl::writeToNewFile(keyImportOut + ".pub", pp::utl::hexEncode(restored.value().publicKey) + "\n");
+    if (auto written = pp::ledger::utl::writeToNewFile(keyImportOut + ".pub",
+                                                       pp::ledger::utl::hexEncode(restored.value().publicKey) + "\n");
         !written) {
       std::cerr << "Error: " << keyImportOut << ".pub: " << written.error().message << "\n";
       return 1;
     }
     std::cout << "Key " << (restored.value().label.empty() ? "" : "\"" + restored.value().label + "\" ")
-              << pp::operation::fingerprint(restored.value().publicKey) << " written to " << keyImportOut
+              << pp::ledger::operation::fingerprint(restored.value().publicKey) << " written to " << keyImportOut
               << ".key/.pub\n";
     return 0;
   }
 
   if (keygen->parsed()) {
-    auto pair = pp::utl::mlDsaGenerate();
+    auto pair = pp::ledger::utl::mlDsaGenerate();
     if (!pair.isOk()) {
       std::cerr << "Error: " << pair.error().message << "\n";
       return 1;
     }
     if (!keygenOut.empty()) {
-      auto keyWritten = pp::utl::writeToNewFile(keygenOut + ".key", pp::utl::hexEncode(pair->privateKey) + "\n");
+      auto keyWritten =
+          pp::ledger::utl::writeToNewFile(keygenOut + ".key", pp::ledger::utl::hexEncode(pair->privateKey) + "\n");
       if (!keyWritten) {
         std::cerr << "Error: " << keygenOut << ".key: " << keyWritten.error().message << "\n";
         return 1;
       }
-      auto pubWritten = pp::utl::writeToNewFile(keygenOut + ".pub", pp::utl::hexEncode(pair->publicKey) + "\n");
+      auto pubWritten =
+          pp::ledger::utl::writeToNewFile(keygenOut + ".pub", pp::ledger::utl::hexEncode(pair->publicKey) + "\n");
       if (!pubWritten) {
         std::cerr << "Error: " << keygenOut << ".pub: " << pubWritten.error().message << "\n";
         return 1;
@@ -1264,8 +1274,8 @@ int main(int argc, char* argv[]) {
       return 0;
     }
     std::cout << "ML-DSA-65 key pair generated.\n";
-    std::cout << "Public key (hex):   " << pp::utl::hexEncode(pair->publicKey) << "\n";
-    std::cout << "Private key (hex):  " << pp::utl::hexEncode(pair->privateKey) << "\n";
+    std::cout << "Public key (hex):   " << pp::ledger::utl::hexEncode(pair->publicKey) << "\n";
+    std::cout << "Private key (hex):  " << pp::ledger::utl::hexEncode(pair->privateKey) << "\n";
     std::cout
         << "\nKeep the private key secret. Use the public key in init-config.json (or -o <name> to write files).\n";
     return 0;
@@ -1280,7 +1290,7 @@ int main(int argc, char* argv[]) {
     return runMkTx(mk_from, mk_to, mk_amount, mk_output);
   }
 
-  const bool mkCertNeedsNode = mk_cert_cmd->parsed() && mk_cert_cutover != pp::BeaconCertificate::kNoCutover;
+  const bool mkCertNeedsNode = mk_cert_cmd->parsed() && mk_cert_cutover != pp::ledger::BeaconCertificate::kNoCutover;
   if (mk_cert_cmd->parsed() && !mkCertNeedsNode) {
     return runMkBeaconCert(mk_cert_network, mk_cert_generation, mk_cert_pubkey, mk_cert_cutover, "", mk_cert_hints,
                            mk_cert_seed_anchor, mk_cert_seed_anchor_epoch, mk_cert_seed_chain_length, mk_cert_output);
@@ -1349,7 +1359,7 @@ int main(int argc, char* argv[]) {
   std::string parsedHost = host;
   uint16_t parsedPort = port;
   uint16_t extractedPort = 0;
-  if (pp::utl::parseHostPort(host, parsedHost, extractedPort)) {
+  if (pp::ledger::utl::parseHostPort(host, parsedHost, extractedPort)) {
     if (port == 0) {
       parsedPort = extractedPort;
     }
@@ -1357,7 +1367,7 @@ int main(int argc, char* argv[]) {
 
   // Set default port if not specified
   if (parsedPort == 0) {
-    parsedPort = connectToBeacon ? pp::Client::DEFAULT_BEACON_PORT : pp::Client::DEFAULT_MINER_PORT;
+    parsedPort = connectToBeacon ? pp::ledger::Client::DEFAULT_BEACON_PORT : pp::ledger::Client::DEFAULT_MINER_PORT;
   }
 
   pp::logging::getRootLogger().setLevel(debug ? pp::logging::Level::DEBUG : pp::logging::Level::WARNING);
@@ -1377,23 +1387,23 @@ int main(int argc, char* argv[]) {
     return runLoad(multiaddr, loadRun, loadAccounts, loadMix, loadDuration, loadBurstAt, loadDrain, loadJson);
   }
 
-  auto ephemeralKeys = pp::utl::mlDsaGenerate();
+  auto ephemeralKeys = pp::ledger::utl::mlDsaGenerate();
   if (!ephemeralKeys) {
     std::cerr << "Error: failed to generate ephemeral AMP identity: " << ephemeralKeys.error().message << "\n";
     return 1;
   }
-  auto ampCfg = pp::network::LedgerAmpConfigFromPrivateKey(ephemeralKeys->privateKey, 0);
+  auto ampCfg = pp::ledger::network::LedgerAmpConfigFromPrivateKey(ephemeralKeys->privateKey, 0);
   if (!ampCfg) {
     std::cerr << "Error: failed to configure AMP client: " << ampCfg.error().message << "\n";
     return 1;
   }
-  pp::network::LedgerAmpRuntime ampRuntime;
+  pp::ledger::network::LedgerAmpRuntime ampRuntime;
   if (auto started = ampRuntime.Start(*ampCfg); !started) {
     std::cerr << "Error: failed to start AMP runtime: " << started.error().message << "\n";
     return 1;
   }
 
-  pp::Client client;
+  pp::ledger::Client client;
   client.attachAmpTransport(ampRuntime, "remote");
   if (auto dial = client.setAmpPeer("remote", multiaddr); !dial) {
     std::cerr << "Error: failed to dial server: " << dial.error().message << "\n";
@@ -1469,7 +1479,7 @@ int main(int argc, char* argv[]) {
     std::cout << "Admin keys: " << static_cast<int>(gm.genesis.wallet.minSignatures) << " of "
               << gm.genesis.wallet.publicKeys.size() << ":";
     for (const auto& adminKey : gm.genesis.wallet.publicKeys) {
-      std::cout << " " << pp::operation::fingerprint(adminKey);
+      std::cout << " " << pp::ledger::operation::fingerprint(adminKey);
     }
     std::cout << "\nAuthority: " << gm.authority << "\n";
   } else if (verified_cmd->parsed() || verified_domain_cmd->parsed()) {
@@ -1482,13 +1492,13 @@ int main(int argc, char* argv[]) {
       if (pinned.rfind("0x", 0) == 0) {
         pinned = pinned.substr(2);
       }
-      pinned = pp::utl::hexDecode(pinned);
+      pinned = pp::ledger::utl::hexDecode(pinned);
       auto genesis = client.fetchBlock(0);
       if (!genesis) {
         return fail("block 0: " + genesis.error().message);
       }
       // Block `blockId`, checked: the signed tip by the authority trail from block 0, the blocks under it.
-      auto checkedBlock = [&](uint64_t blockId) -> pp::Roe<pp::Ledger::Block> {
+      auto checkedBlock = [&](uint64_t blockId) -> pp::Roe<pp::ledger::Ledger::Block> {
         auto state = client.fetchBeaconState();
         if (!state || !state.value().signedTip) {
           return pp::Error("the node shows no signed tip");
@@ -1497,7 +1507,7 @@ int main(int argc, char* argv[]) {
         if (blockId > tip.height) {
           return pp::Error("the proof is above the signed tip: ask again");
         }
-        std::vector<pp::Ledger::ChainNode> blocks;
+        std::vector<pp::ledger::Ledger::ChainNode> blocks;
         for (uint64_t id = tip.height + 1; id-- > blockId;) {
           auto block = client.fetchBlock(id);
           if (!block) {
@@ -1509,15 +1519,15 @@ int main(int argc, char* argv[]) {
         if (!authority) {
           return pp::Error("authority proof: " + authority.error().message);
         }
-        auto trail =
-            pp::verify::authorityAt(genesis.value(), pinned, authority.value(), tip.height, blocks.front().block.epoch);
+        auto trail = pp::ledger::verify::authorityAt(genesis.value(), pinned, authority.value(), tip.height,
+                                                     blocks.front().block.epoch);
         if (!trail) {
           return pp::Error(trail.error().message);
         }
         if (auto ok = trail.value().verifyTip(tip); !ok) {
           return pp::Error("signed tip: " + ok.error().message);
         }
-        if (auto ok = pp::verify::checkBlocksUnderTip(tip, blocks); !ok) {
+        if (auto ok = pp::ledger::verify::checkBlocksUnderTip(tip, blocks); !ok) {
           return pp::Error(ok.error().message);
         }
         return blocks.back().block;
@@ -1532,7 +1542,7 @@ int main(int argc, char* argv[]) {
         if (!block) {
           return block.error();
         }
-        auto proven = pp::verify::checkAccountProof(block.value(), proof.value(), id);
+        auto proven = pp::ledger::verify::checkAccountProof(block.value(), proof.value(), id);
         if (!proven) {
           return pp::Error(proven.error().message);
         }
@@ -1552,7 +1562,7 @@ int main(int argc, char* argv[]) {
         std::cout << "{\n  \"verified\": true,\n" << account.value() << "\n}\n";
         return 0;
       }
-      auto name = pp::chain_domain::normalize(verifiedDomain);
+      auto name = pp::ledger::chain_domain::normalize(verifiedDomain);
       if (!name) {
         return fail("not a domain: 1 to 7 letters A-Z");
       }
@@ -1564,7 +1574,7 @@ int main(int argc, char* argv[]) {
       if (!block) {
         return fail(block.error().message);
       }
-      auto proven = pp::verify::checkDomainProof(block.value(), proof.value(), *name);
+      auto proven = pp::ledger::verify::checkDomainProof(block.value(), proof.value(), *name);
       if (!proven) {
         return fail(proven.error().message);
       }
@@ -1583,7 +1593,7 @@ int main(int argc, char* argv[]) {
       return 0;
     }();
   } else if (domain_cmd->parsed()) {
-    auto name = pp::chain_domain::normalize(domainName);
+    auto name = pp::ledger::chain_domain::normalize(domainName);
     if (!name) {
       std::cerr << "Error: not a domain: 1 to 7 letters A-Z\n";
       return 1;
@@ -1611,7 +1621,7 @@ int main(int argc, char* argv[]) {
   }
   // Handle transactions-by-wallet command (beacon/relay/miner)
   else if (txs_cmd->parsed()) {
-    pp::Client::TxGetByWalletRequest req;
+    pp::ledger::Client::TxGetByWalletRequest req;
     req.walletId = txs_walletId;
     req.beforeBlockId = txs_beforeBlockId;
     auto result = client.fetchTransactionsByWallet(req);
@@ -1634,8 +1644,8 @@ int main(int argc, char* argv[]) {
         }
         to = state.value().nextBlockId;
       }
-      std::map<uint64_t, pp::Client::ProducerStats> byAccount;
-      pp::Client::ProducerStatsResponse total;
+      std::map<uint64_t, pp::ledger::Client::ProducerStats> byAccount;
+      pp::ledger::Client::ProducerStatsResponse total;
       uint64_t next = producersFrom;
       while (next < to) {
         auto page = client.fetchProducerStats({next, to});
@@ -1680,7 +1690,7 @@ int main(int argc, char* argv[]) {
   }
   // Handle transaction-by-index command (beacon/relay/miner)
   else if (tx_cmd->parsed()) {
-    pp::Client::TxGetByIndexRequest req;
+    pp::ledger::Client::TxGetByIndexRequest req;
     req.txIndex = tx_index;
     auto result = client.fetchTransactionByIndex(req);
     if (result) {
@@ -1705,9 +1715,10 @@ int main(int argc, char* argv[]) {
       std::cerr << "Error: miner-register / miner-revoke submit to a relay or the beacon: use -b/--beacon.\n";
       exitCode = 1;
     } else {
-      exitCode =
-          runMinerTx(client, miner_register_cmd->parsed() ? pp::Ledger::T_MINER_REGISTER : pp::Ledger::T_MINER_REVOKE,
-                     minerWalletId, minerFee, minerKey);
+      exitCode = runMinerTx(
+          client,
+          miner_register_cmd->parsed() ? pp::ledger::Ledger::T_MINER_REGISTER : pp::ledger::Ledger::T_MINER_REVOKE,
+          minerWalletId, minerFee, minerKey);
     }
   }
   // Handle miner-producer-key (relay / beacon)

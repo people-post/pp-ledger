@@ -6,7 +6,7 @@
 
 #include <cstdint>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 /** Shortest miner due period (`minerDueAfterSlots × slotDuration`), in seconds: 12 hours. */
 inline constexpr uint64_t kMinMinerDueSeconds = 12 * 3600;
@@ -46,6 +46,6 @@ inline constexpr uint64_t kMaxFinalitySeconds = 30ULL * 24 * 3600;
  */
 Roe<void> validateFinality(const BlockChainConfig& config);
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

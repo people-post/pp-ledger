@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 class MinerServer : public FollowerServer {
 public:
@@ -140,6 +140,6 @@ private:
   std::optional<AnchoredStart> anchoredStart_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_MINER_SERVER_H

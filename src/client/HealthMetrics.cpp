@@ -5,7 +5,7 @@
 #include <iomanip>
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {
 
@@ -234,4 +234,4 @@ std::string renderHealthMetrics(const std::vector<HealthMetricsTarget>& targets)
   return out.str();
 }
 
-} // namespace pp
+} // namespace pp::ledger

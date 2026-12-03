@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 using namespace pp;
+using namespace pp::ledger;
 
 namespace {
 

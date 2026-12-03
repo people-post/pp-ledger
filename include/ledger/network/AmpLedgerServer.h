@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 namespace network {
 
 /**
@@ -56,8 +56,8 @@ public:
     /** The reply to a refused request, sent at once; empty: the channel is reset. */
     std::function<std::string(Refusal)> refusal;
     /** Large requests in progress at once (arriving, or waiting for their answer), from one peer and from all. */
-    size_t bulkPerPeer{pp::ledger::rpc::kMaxBulkReceivingPerPeer};
-    size_t bulkTotal{pp::ledger::rpc::kMaxBulkReceivingTotal};
+    size_t bulkPerPeer{rpc::kMaxBulkReceivingPerPeer};
+    size_t bulkTotal{rpc::kMaxBulkReceivingTotal};
     /** Add protocolIds() to the runtime's advertised ones: a runtime of its own; a host advertises them itself. */
     bool advertise{true};
   };
@@ -77,4 +77,4 @@ public:
 };
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

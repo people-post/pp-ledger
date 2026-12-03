@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * The upstreams a relay or miner may follow, and the one it follows (beacon-authority bp2b): the
@@ -127,6 +127,6 @@ private:
   Clock::time_point lastRanked_{};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_UPSTREAM_SET_H

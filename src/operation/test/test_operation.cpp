@@ -4,14 +4,15 @@
 
 #include "ledger/chain/Types.h"
 #include "ledger/client/AccountIds.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/Utilities.h"
 
 #include <gtest/gtest.h>
 
 #include <set>
 
 using namespace pp;
-using namespace pp::operation;
+using namespace pp::ledger;
+using namespace pp::ledger::operation;
 
 namespace {
 
@@ -316,10 +317,10 @@ TEST(OperationTest, MoreRecordsAreAGenesissAccountsOrABatchsTransfers) {
   Operation twice = op.value();
   twice.moreRecords.push_back(op.value().record);
   EXPECT_FALSE(fromJson(toJson(twice)));
-  auto mint = pp::operation::mint(common(keys, 1, AccountIds::ID_GENESIS), 5, 0);
+  auto mint = pp::ledger::operation::mint(common(keys, 1, AccountIds::ID_GENESIS), 5, 0);
   ASSERT_TRUE(mint);
   Operation mints = mint.value();
-  auto again = pp::operation::mint(common(keys, 1, AccountIds::ID_GENESIS), 5, 0);
+  auto again = pp::ledger::operation::mint(common(keys, 1, AccountIds::ID_GENESIS), 5, 0);
   mints.moreRecords.push_back(again.value().record);
   EXPECT_FALSE(fromJson(toJson(mints))); // a mint is not batched
   // Nor does a genesis carry anything but accounts the genesis account creates.

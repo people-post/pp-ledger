@@ -14,7 +14,7 @@ Optional Docker packaging uses `ubuntu:24.04` (same OS as CI) — see `Dockerfil
 (design, decisions, phases; status only in each project's `CURRENT_STATE.md`).
 
 **Nodes never serve or link HTTP.** `pp-beacon` / `pp-relay` / `pp-miner` speak only the ledger
-RPC (`include/ledger/client/Client.h` request types); cpp-httplib (`src/lib/http`) is built only for `pp-http`
+RPC (`include/ledger/client/Client.h` request types); cpp-httplib (`src/http`) is built only for `pp-http`
 and must never be linked into `pp_server`. Anything wanted over HTTP (REST, health, Prometheus
 `/metrics`) is a pp-http route that calls the node through `pp::Client`; host or container probes
 use `pp-client` (e.g. `pp-client --host-file <work dir>/listen.multiaddr health`). A new node
@@ -53,17 +53,17 @@ make -j$(nproc)
 
 ### Lint
 
-**Formatting:** the whole tree is clang-formatted with the root `.clang-format` (the style pp-browser and the pp-cpp-* libraries share) by exactly **clang-format 23.1.5** (`pip install clang-format==23.1.5`; other versions format differently). Run `./scripts/check/check_format.sh --fix` before committing C/C++ (`CLANG_FORMAT=<binary>` picks the binary); CI's `format` job fails on any unformatted first-party file. Vendored code (`third_party/`, `src/lib/{cli,http}`) is left as it came.
+**Formatting:** the whole tree is clang-formatted with the root `.clang-format` (the style pp-browser and the pp-cpp-* libraries share) by exactly **clang-format 23.1.5** (`pip install clang-format==23.1.5`; other versions format differently). Run `./scripts/check/check_format.sh --fix` before committing C/C++ (`CLANG_FORMAT=<binary>` picks the binary); CI's `format` job fails on any unformatted first-party file. Vendored code (`third_party/`, `src/{cli,http}`) is left as it came.
 
 Run clang-tidy against project source files (requires `compile_commands.json` from the build):
 
 ```bash
 cd /workspace
-clang-tidy -p build src/lib/**/*.cpp src/consensus/*.cpp src/ledger/*.cpp \
+clang-tidy -p build src/common/**/*.cpp src/consensus/*.cpp src/ledger/*.cpp \
  src/network/*.cpp src/chain/*.cpp src/server/*.cpp src/client/*.cpp src/app/*.cpp
 ```
 
-The `.clang-tidy` config at the repo root enables bugprone, clang-analyzer, performance, and select modernize checks. Vendored code under `src/lib/{http,json,cli,sodium}` is excluded via the header filter.
+The `.clang-tidy` config at the repo root enables bugprone, clang-analyzer, performance, and select modernize checks. Vendored code under `src/{http,cli}` is excluded via the header filter.
 
 ### Tests
 

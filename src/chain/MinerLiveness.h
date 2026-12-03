@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 /**
  * Miner liveness (docs/contracts/WIRE_SCHEMA.md § Miner registration and liveness). A registered miner whose
@@ -37,6 +37,6 @@ Roe<void> applyMinerLiveness(AccountBuffer& bank, const consensus::SlotCommittee
                              const BlockChainConfig& config, uint64_t prevSlot, const Ledger::Block& block, bool strict,
                              bool chargeSkipped = true, std::vector<uint64_t>* charged = nullptr);
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

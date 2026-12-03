@@ -15,6 +15,7 @@
 #include <vector>
 
 using namespace pp;
+using namespace pp::ledger;
 using namespace std::chrono_literals;
 
 // platform-integration pi2: one ledger role run on its work directory until asked to stop — a
@@ -60,7 +61,7 @@ private:
 
 class RoleRunnerTest : public ::testing::Test {
 protected:
-  void SetUp() override { dir_ = pp::test::uniqueTempPath("pp-ledger-role-runner-test"); }
+  void SetUp() override { dir_ = pp::ledger::test::uniqueTempPath("pp-ledger-role-runner-test"); }
   void TearDown() override {
     std::error_code ec;
     std::filesystem::remove_all(dir_, ec);
@@ -145,10 +146,10 @@ TEST(RoleRunnerNamesTest, RolesByName) {
 // when to advertise the ledger's protocols (bound) and when to withdraw them (before they go).
 TEST_F(RoleRunnerTest, ARelayRoleOnAHostTakesItsAddressAndStopsPromptly) {
   auto hub = pp::adp::MemoryDatagramIo::MakeHub();
-  pp::test::TestAmpHost host;
+  pp::ledger::test::TestAmpHost host;
   host.start(hub, pp::adp::IpEndpoint::V4(10, 5, 0, 1, 1000));
   std::filesystem::create_directories(dir_);
-  const std::string nobody = "/ip4/10.5.0.9/udp/9/adp/1.0.0/p2p/" + pp::test::freshAmpIdentity().local_peer_id;
+  const std::string nobody = "/ip4/10.5.0.9/udp/9/adp/2/p2p/" + pp::ledger::test::freshAmpIdentity().local_peer_id;
   std::ofstream(dir_ / "config.json") << R"({"port": 18519, "beacon": ")" << nobody << R"("})";
 
   RoleRunner::Options options;

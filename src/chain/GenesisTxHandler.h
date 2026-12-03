@@ -3,7 +3,7 @@
 
 #include "ledger/chain/ITxHandler.h"
 
-namespace pp {
+namespace pp::ledger {
 
 class GenesisTxHandler final : public ITxHandler {
 public:
@@ -26,6 +26,6 @@ private:
   chain_tx::Roe<void> applyGenesisInit(const Ledger::TxGenesis& tx, TxContext& ctx) const;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

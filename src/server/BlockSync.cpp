@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace pp {
+namespace pp::ledger {
 
 BlockSync::BlockSync(Client& client, Hooks hooks) : BlockSync(client, std::move(hooks), Options{}) {}
 
@@ -414,4 +414,4 @@ void BlockSync::finish(bool ok, std::string error) {
   }
 }
 
-} // namespace pp
+} // namespace pp::ledger

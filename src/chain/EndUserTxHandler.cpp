@@ -7,7 +7,7 @@
 
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 
 chain_tx::Roe<uint64_t> EndUserTxHandler::getSignerAccountId(const Ledger::TypedTx& tx, uint64_t slotLeaderId) const {
   auto pRoe = chain_tx::expectTx<Ledger::TxEndUser>(tx, "getSignerAccountId", "TxEndUser");
@@ -155,4 +155,4 @@ chain_tx::Roe<void> EndUserTxHandler::creditRecycle(AccountBuffer& bank, const s
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

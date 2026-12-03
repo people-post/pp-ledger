@@ -1,14 +1,14 @@
 #include "server/Miner.h"
 #include "common/Logger.h"
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 #include "ledger/network/amp/AmpIdentity.h"
 #include <algorithm>
 #include <limits>
 #include <chrono>
 #include <sstream>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {
 bool isSeedReveal(const Ledger::Record& record) {
@@ -450,4 +450,4 @@ Miner::Roe<Ledger::ChainNode> Miner::createBlock(uint64_t slot, const std::vecto
   return block;
 }
 
-} // namespace pp
+} // namespace pp::ledger

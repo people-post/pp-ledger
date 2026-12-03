@@ -3,7 +3,7 @@
 
 #include <algorithm>
 
-namespace pp {
+namespace pp::ledger {
 
 TipSigner::TipSigner(std::string path, std::vector<utl::MlDsaKeyPair> keys)
     : path_(std::move(path)), keys_(std::move(keys)) {
@@ -92,4 +92,4 @@ TipSigner::Roe<void> TipSigner::persist(const Client::SignedTip& tip) const {
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

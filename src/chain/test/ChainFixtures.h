@@ -3,9 +3,9 @@
 // blocks sealed by the elected leader at a slot — shared by test_chain and the ledger-scale benchmark
 // (projects/load-resilience lr9).
 
-#include "ledger/lib/common/BinaryPack.hpp"
-#include "ledger/lib/common/Crypto.h"
-#include "ledger/lib/common/Utilities.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Crypto.h"
+#include "ledger/common/Utilities.h"
 #include "ledger/chain/AccountBuffer.h"
 #include "chain/Chain.h"
 #include "ledger/client/AccountAttachment.h"
@@ -20,7 +20,7 @@
 #include <map>
 #include <vector>
 
-namespace pp::chain_test {
+namespace pp::ledger::chain_test {
 
 constexpr uint64_t BYTES_PER_KIB = 1024ULL;
 
@@ -327,8 +327,8 @@ struct ComposeHarness {
     reserveKey = makeKeyPair();
     recycleKey = makeKeyPair();
 
-    producerDir = pp::test::uniqueTempPath("pp-ledger-compose-producer");
-    peerDir = pp::test::uniqueTempPath("pp-ledger-compose-peer");
+    producerDir = test::uniqueTempPath("pp-ledger-compose-producer");
+    peerDir = test::uniqueTempPath("pp-ledger-compose-peer");
     std::error_code ec;
     std::filesystem::remove_all(producerDir, ec);
     std::filesystem::remove_all(peerDir, ec);
@@ -368,4 +368,4 @@ struct ComposeHarness {
   }
 };
 
-} // namespace pp::chain_test
+} // namespace pp::ledger::chain_test

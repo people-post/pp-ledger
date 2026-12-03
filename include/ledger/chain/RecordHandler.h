@@ -13,7 +13,7 @@
 #include <string>
 #include <utility>
 
-namespace pp {
+namespace pp::ledger {
 
 /** RecordHandler owns the per-record-type tx handlers. */
 class RecordHandler final {
@@ -115,4 +115,4 @@ private:
 chain_tx::Roe<uint64_t> minimumFeeFor(const BlockChainConfig& config, const Ledger::TypedTx& tx,
                                       bool afterGenesis = true);
 
-} // namespace pp
+} // namespace pp::ledger

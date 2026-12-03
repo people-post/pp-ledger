@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-namespace pp::chain_block {
+namespace pp::ledger::chain_block {
 
 /**
  * How thoroughly to admit a block before apply / persist.
@@ -27,6 +27,6 @@ constexpr bool admissionTxStrict(BlockAdmissionMode mode) {
   return mode == BlockAdmissionMode::Full;
 }
 
-} // namespace pp::chain_block
+} // namespace pp::ledger::chain_block
 
 #endif

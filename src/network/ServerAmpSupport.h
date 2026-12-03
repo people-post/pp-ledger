@@ -3,13 +3,13 @@
 #include "ledger/network/AmpLedgerServer.h"
 #include "ledger/network/HostedAmpRuntime.h"
 #include "ledger/network/LedgerAmpRuntime.h"
-#include "ledger/lib/common/Service.h"
+#include "ledger/common/Service.h"
 
 #include <functional>
 #include <memory>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 class Server;
 
@@ -29,10 +29,10 @@ public:
 
   /** Standalone: a runtime of its own on `config`'s socket and identity. `ingress`: who may send large
    *  requests, and the replies to refused ones (its io lane and read timeout are this runtime's). */
-  pp::Service::Roe<void> Start(LedgerAmpConfig config, DispatchFn dispatch, AmpLedgerServer::Options ingress = {});
+  Service::Roe<void> Start(LedgerAmpConfig config, DispatchFn dispatch, AmpLedgerServer::Options ingress = {});
   /** Hosted: the protocol handlers on the host's runtime; the host keeps its runtime-wide settings. */
-  pp::Service::Roe<void> StartHosted(HostedAmpRuntime::Host host, std::chrono::milliseconds readTimeout,
-                                     DispatchFn dispatch, AmpLedgerServer::Options ingress = {});
+  Service::Roe<void> StartHosted(HostedAmpRuntime::Host host, std::chrono::milliseconds readTimeout,
+                                 DispatchFn dispatch, AmpLedgerServer::Options ingress = {});
   /** Unbind, then no call into the server from the io lane runs any more (and a standalone runtime stops). */
   void Stop();
 
@@ -53,4 +53,4 @@ private:
 };
 
 } // namespace network
-} // namespace pp
+} // namespace pp::ledger

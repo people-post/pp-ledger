@@ -3,7 +3,7 @@
 
 #include "chain/UserAccountUpsertBase.h"
 
-namespace pp {
+namespace pp::ledger {
 
 class UserUpdateTxHandler final : public UserAccountUpsertBase {
 public:
@@ -26,6 +26,6 @@ public:
                                                         const Ledger::TypedTx& tx) const override;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif

@@ -7,7 +7,7 @@
 
 #include <variant>
 
-namespace pp {
+namespace pp::ledger {
 
 namespace {
 
@@ -156,4 +156,4 @@ chain_tx::Roe<void> DefaultTxHandler::applyDefaultTransferLoose(const Ledger::Tx
   return chain_tx::applyTransferToHeldAccounts(bank, tx.fromWalletId, tx.toWalletId, tx.tokenId, tx.amount, tx.fee);
 }
 
-} // namespace pp
+} // namespace pp::ledger

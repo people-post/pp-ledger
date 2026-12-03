@@ -13,7 +13,7 @@
 #include <optional>
 #include <string_view>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 Roe<uint64_t> calculateMinimumFeeFromNonFreeMetaSize(const BlockChainConfig& config,
                                                      uint64_t nonFreeCustomMetaSizeBytes);
@@ -48,6 +48,6 @@ Roe<uint64_t> calculateMinimumFeeForAccountMeta(const Ledger& ledger, const Bloc
                                                 const FnUserAccountMetaForRecord& fnUserMetaForRecord,
                                                 const FnGenesisAccountMetaForRecord& fnGenesisMetaForRecord);
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx
 
 #endif

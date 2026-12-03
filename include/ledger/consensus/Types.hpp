@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace pp {
+namespace pp::ledger {
 namespace consensus {
 
 struct Stakeholder {
@@ -11,4 +11,4 @@ struct Stakeholder {
 };
 
 } // namespace consensus
-} // namespace pp
+} // namespace pp::ledger

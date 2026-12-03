@@ -5,7 +5,7 @@
 
 #include <optional>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * The newest beacon signed tip a node has heard from upstream (beacon-authority ba3), served on
@@ -42,6 +42,6 @@ private:
   std::optional<Client::SignedTip> latest_;
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_UPSTREAM_SIGNED_TIP_H

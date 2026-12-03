@@ -5,7 +5,7 @@
 #include <functional>
 #include <string>
 
-namespace pp {
+namespace pp::ledger {
 
 using UnframedRequestHandler = std::function<std::string(const std::string& requestBody)>;
 
@@ -22,4 +22,4 @@ private:
   UnframedRequestHandler handler_;
 };
 
-} // namespace pp
+} // namespace pp::ledger

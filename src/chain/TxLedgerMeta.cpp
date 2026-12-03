@@ -4,7 +4,7 @@
 
 #include <limits>
 
-namespace pp::chain_tx {
+namespace pp::ledger::chain_tx {
 
 Roe<Client::UserAccount> getUserAccountMetaFromBlock(const Ledger::Block& block, uint64_t accountId,
                                                      const FnUserAccountMetaForRecord& fnUserMetaForRecord) {
@@ -113,4 +113,4 @@ Roe<std::string> getUpdatedAccountMetadataForRenewal(const Ledger::Block& block,
   return userAccount.ltsToString();
 }
 
-} // namespace pp::chain_tx
+} // namespace pp::ledger::chain_tx

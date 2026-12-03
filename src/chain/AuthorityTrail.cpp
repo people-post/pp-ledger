@@ -5,9 +5,9 @@
 #include "chain/RecoveryTxHandler.h"
 #include "ledger/chain/ErrorCodes.h"
 #include "ledger/chain/TxSignatures.h"
-#include "ledger/lib/common/BinaryPack.hpp"
+#include "ledger/common/BinaryPack.hpp"
 
-namespace pp {
+namespace pp::ledger {
 
 AuthorityTrail::AuthorityTrail(std::string networkId, ChainAuthority authority, Client::Wallet admin)
     : networkId_(std::move(networkId)),
@@ -299,4 +299,4 @@ chain_tx::Roe<void> AuthorityTrail::observeRecovery(const Ledger::Record& record
   return {};
 }
 
-} // namespace pp
+} // namespace pp::ledger

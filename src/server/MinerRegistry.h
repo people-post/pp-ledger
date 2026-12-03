@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <map>
 
-namespace pp {
+namespace pp::ledger {
 
 /**
  * The beacon's registry of miners. Miners renew their record periodically;
@@ -50,6 +50,6 @@ private:
   uint64_t version_{0};
 };
 
-} // namespace pp
+} // namespace pp::ledger
 
 #endif // PP_LEDGER_MINER_REGISTRY_H

@@ -6,12 +6,13 @@
 #include <fstream>
 
 using namespace pp;
+using namespace pp::ledger;
 
 class LedgerTest : public ::testing::Test {
 protected:
   void SetUp() override {
     // Create a unique test directory path (but don't create the directory itself)
-    testDir_ = pp::test::uniqueTempPath("ledger_test");
+    testDir_ = pp::ledger::test::uniqueTempPath("ledger_test");
     cleanupTestDir();
   }
 
