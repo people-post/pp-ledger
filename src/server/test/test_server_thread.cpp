@@ -915,7 +915,11 @@ TEST(ServerThreadTest, ThrowingHandlerStillReplies) {
   Replies replies;
   server.enqueueRequest(packRequest("throw"), replies.sink());
   server.enqueueRequest(packRequest("after"), replies.sink());
-  server.serveRequestsFor(50ms);
+  // Until both replied: a first throw can take tens of ms (Windows loads its unwind data then; 63 ms in CI).
+  const auto until = std::chrono::steady_clock::now() + 10s;
+  while (replies.size() < 2 && std::chrono::steady_clock::now() < until) {
+    server.serveRequestsFor(20ms);
+  }
 
   ASSERT_EQ(replies.size(), 2u);
   EXPECT_NE(replies.items[0].errorCode, 0);
