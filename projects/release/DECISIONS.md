@@ -55,7 +55,8 @@ the consumers' pins would seem to go backwards. 2.0.0 is past all of them.
 ## RL005 — Consumers pin candidates on main, releases on release branches
 
 **Date:** 2026-11-24
-**Status:** Accepted (Hongwei, 2026-11-24).
+**Status:** Accepted (Hongwei, 2026-11-24). Superseded in part by [RL013](#rl013--the-library-has-its-own-tags-lib-vxyz-consumers-pin-those)
+(what consumers pin); the guarantee it keeps, that a consumer's release ships only tested ledger code, stands.
 **Decision:** pp-browser's and pp-ledger-apps' `main` may pin a pp-ledger candidate or release; their release
 branches pin releases only. A pp-node release branch that needs a ledger fix takes a pp-ledger patch release from the
 branch it pins.
@@ -170,3 +171,26 @@ small balance, topped up from the reserve now and then ([CONFIGURATION.md](../..
 custody tiers). The reserve and registrar keys stay cold on the testnet as on mainnet. A faucet service may come later.
 **Rationale:** A faucet is a service to build, run and protect from being drained; by hand is enough while users are
 few, and the custody practice is the one mainnet will use.
+
+## RL013 — The library has its own tags, lib-vX.Y.Z; consumers pin those
+
+**Date:** 2026-12-03
+**Status:** Accepted (Hongwei, 2026-12-03).
+**Decision:** pp-ledger has two version lines on one `main`:
+- **The library** (the headers under `include/ledger/`, the CMake targets and the `pp::ledger` namespace that pp-node
+  and pp-ledger-apps build against) is tagged `lib-vX.Y.Z` on `main`, at any time, once main's build passed. Its
+  version is semver on that API (a namespace or header change that breaks a consumer is a major). It publishes
+  nothing: no image, no GitHub release.
+- **The product** (the nodes' image and binaries) keeps RL001–RL003: `release/X.Y`, `vX.Y.Z-rc.N`, `vX.Y.Z`.
+
+The two numbers are independent; the library starts at `lib-v1.0.0`, the commit `v2.0.0-rc.1` was cut from.
+Consumers pin `lib-v*` tags: their `main` any, their release branches only one whose commit a released `vX.Y.Z`
+contains (`git merge-base --is-ancestor lib-vA.B.C vX.Y.Z`; their CI checks it). When a product release changes the
+library, its commit also gets a `lib-v*` tag, so a tested pin always exists. The release workflow triggers on `v*`
+only, which `lib-v*` does not match; a ruleset keeps `lib-v*` tags from being moved or deleted.
+**Rationale:** A consumer needing a library change (the `pp::ledger` namespace, 2026-12-03) had to wait for, or cut, a
+product candidate: images and a release issue for an API change. And a product release is about the network
+(protocol, activation epochs, operator notes), which a library version does not describe.
+**Alternatives:** One version line (library users wait for product releases, every library change forces one); a
+repo for the library (it shares its code and tests with the nodes, and a repo is born only for a second user, pp-dude
+capability-repos CR027).
