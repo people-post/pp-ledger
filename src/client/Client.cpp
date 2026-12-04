@@ -201,6 +201,16 @@ Meta Client::BeaconState::ltsToMeta() const {
   return m;
 }
 
+Meta Client::BeaconState::toJsonMeta() const {
+  Meta m = ltsToMeta();
+  for (const char* key : {"headHash", "signedTip", "certificate", "equivocation", "rewound", "recovery"}) {
+    if (auto raw = m.getString(key)) {
+      m.set(key, "0x" + utl::hexEncode(*raw));
+    }
+  }
+  return m;
+}
+
 Client::Roe<bool> Client::BeaconState::ltsFromMeta(const Meta& meta) {
   currentTimestamp = meta.getOrDefault("currentTimestamp", int64_t{0});
   checkpointId = meta.getNonNegInt("checkpointId").value_or(0);

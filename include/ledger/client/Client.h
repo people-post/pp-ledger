@@ -489,6 +489,12 @@ public:
 
     Meta ltsToMeta() const;
     Roe<bool> ltsFromMeta(const Meta& meta);
+    /**
+     * For people and JSON (pp-client status, pp-http /api/beacon/state): ltsToMeta() with its binary
+     * fields (headHash and the packed signedTip, certificate, equivocation, rewound, recovery) as
+     * 0x-prefixed hex. Not read back: the wire stays ltsToMeta().
+     */
+    Meta toJsonMeta() const;
   };
 
   /**
