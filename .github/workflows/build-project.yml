@@ -23,6 +23,8 @@ jobs:
         run: |
           pipx install clang-format==23.1.5
           ./scripts/check/check_format.sh
+      - name: Dashboard (the generator's output; series in NODE_METRICS.md)
+        run: ./scripts/check/check_dashboard.sh
 
   # What a change needs built (as pp-dude): docs alone build nothing (format still runs); a draft PR to main, or a PR to
   # main that changes nothing a platform could build differently (scripts, deploy files, other workflows), builds on
