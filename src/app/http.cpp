@@ -447,7 +447,7 @@ static void handleBeaconState(const httplib::Request&, httplib::Response& res, p
     setJsonError(res, 502, r.error().message);
     return;
   }
-  res.set_content(pp::common::io::metaToJsonString(r.value().ltsToMeta()), "application/json");
+  res.set_content(pp::common::io::metaToJsonString(r.value().toJsonMeta()), "application/json");
 }
 
 /** A node's HEALTH as JSON: 200 when it answered (ready or not, see `ready`), 502 when it did not. */
@@ -1248,7 +1248,7 @@ int main(int argc, char** argv) {
                      "Get the current state of the pp-ledger beacon node (slot, epoch, checkpoint, stakeholders).",
                      emptySchema(), [](const Object&, pp::ledger::Client& beacon, pp::ledger::Client&) {
                        auto r = beacon.fetchBeaconState();
-                       return r ? mcpOk(metaToJsonString(r.value().ltsToMeta(), 2)) : mcpErr(r.error().message);
+                       return r ? mcpOk(metaToJsonString(r.value().toJsonMeta(), 2)) : mcpErr(r.error().message);
                      }});
     registerMcpResource({"beacon://state", "Beacon State", "Current state of the pp-ledger beacon node.",
                          "application/json", [](pp::ledger::Client& beacon, pp::ledger::Client&) {
@@ -1261,7 +1261,7 @@ int main(int argc, char** argv) {
                            Object content;
                            content.set("uri", std::string("beacon://state"));
                            content.set("mimeType", std::string("application/json"));
-                           content.set("text", metaToJsonString(r.value().ltsToMeta(), 2));
+                           content.set("text", metaToJsonString(r.value().toJsonMeta(), 2));
                            Object out;
                            out.set("contents", Object::array({Value(std::make_shared<Object>(content))}));
                            return out;

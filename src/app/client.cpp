@@ -121,7 +121,7 @@ void printBeaconStatus(const pp::ledger::Client::BeaconState& status) {
     std::cout << "Equivocation: generation " << status.equivocation->generation() << " at block "
               << status.equivocation->height() << " (halted above it)\n";
   }
-  std::cout << pp::common::io::metaToJsonString(status.ltsToMeta(), 2) << "\n";
+  std::cout << pp::common::io::metaToJsonString(status.toJsonMeta(), 2) << "\n";
 }
 
 /** Sign `payload` as a record of `type` with `key` (hex or file) and submit it. */
