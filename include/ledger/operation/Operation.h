@@ -103,7 +103,10 @@ pp::Roe<Operation> load(const std::string& path);
 /** Write `op` to `path`; replaces an existing file atomically when `overwrite`, else refuses one. */
 pp::Roe<void> save(const Operation& op, const std::string& path, bool overwrite = false);
 
-/** A public key as people compare it: 16 hex digits of its SHA-256, in groups of four. */
+/**
+ * A public key as people compare it: the first 8 bytes of BLAKE2b-256 of the raw key, as 16 hex
+ * digits in groups of four — the same 8 bytes an Account ID starts with (pp-specs sharing/CARD.md).
+ */
 std::string fingerprint(const std::string& publicKey);
 
 struct SignatureCheck {
