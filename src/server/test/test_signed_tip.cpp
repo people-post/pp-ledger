@@ -136,6 +136,19 @@ TEST_F(TipSignerTest, AFileThatIsNotASignedTipIsRefused) {
   EXPECT_FALSE(signer.load().isOk());
 }
 
+// What people and JSON see: the binary fields as hex, never raw bytes; the wire keeps them raw.
+TEST(SignedTipWireTest, StatusJsonShowsBinaryFieldsAsHex) {
+  Client::BeaconState state;
+  state.networkId = "pp-test";
+  state.headHash = std::string("\x1d\xef\x00\x0a", 4);
+  state.signedTip = tipAt(7);
+  auto json = state.toJsonMeta();
+  EXPECT_EQ(json.getString("headHash"), "0x1def000a");
+  EXPECT_EQ(json.getString("networkId"), "pp-test");
+  EXPECT_EQ(json.getString("signedTip"), "0x" + utl::hexEncode(state.signedTip->ltsToString()));
+  EXPECT_EQ(state.ltsToMeta().getString("headHash"), state.headHash);
+}
+
 TEST(SignedTipWireTest, TravelsInStatusAndTipReplies) {
   Client::BeaconState state;
   state.nextBlockId = 8;
