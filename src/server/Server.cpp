@@ -8,6 +8,7 @@
 #include "ledger/network/LedgerRpcProtocol.h"
 #include "ledger/chain/ConfigPolicy.h"
 #include "common/io/Json.h"
+#include "generated/BuildInfo.h"
 
 #include <algorithm>
 #include <set>
@@ -18,6 +19,9 @@
 
 #if defined(__linux__)
 #include <unistd.h>
+#endif
+#if !defined(_WIN32)
+#include <sys/resource.h>
 #endif
 
 namespace pp::ledger {
@@ -38,6 +42,57 @@ bool isBootstrapWorkDirEntry(const std::filesystem::directory_entry& entry) {
     return name.ends_with(".txt") || name.ends_with(".key");
   }
   return false;
+}
+
+/** When this process started (static initialisation, before main), in Unix seconds. */
+const int64_t kProcessStartSeconds =
+    std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+
+/** User + system CPU time of this process, where the platform tells. */
+std::optional<uint64_t> cpuMilliseconds() {
+#if !defined(_WIN32)
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) == 0) {
+    const auto ms = [](const timeval& t) {
+      return static_cast<uint64_t>(t.tv_sec) * 1000 + static_cast<uint64_t>(t.tv_usec) / 1000;
+    };
+    return ms(usage.ru_utime) + ms(usage.ru_stime);
+  }
+#endif
+  return std::nullopt;
+}
+
+/** Threads of this process (Linux). */
+std::optional<uint64_t> threadCount() {
+#if defined(__linux__)
+  std::ifstream status("/proc/self/status");
+  std::string line;
+  while (std::getline(status, line)) {
+    if (line.rfind("Threads:", 0) == 0) {
+      try {
+        return std::stoull(line.substr(8));
+      } catch (...) {
+        return std::nullopt;
+      }
+    }
+  }
+#endif
+  return std::nullopt;
+}
+
+/** File descriptors this process holds open (Linux). */
+std::optional<uint64_t> openFdCount() {
+#if defined(__linux__)
+  std::error_code ec;
+  uint64_t count = 0;
+  for (std::filesystem::directory_iterator it("/proc/self/fd", ec), end; !ec && it != end; it.increment(ec)) {
+    ++count;
+  }
+  if (!ec) {
+    return count;
+  }
+#endif
+  return std::nullopt;
 }
 
 /** Resident memory of this process, where the platform tells. */
@@ -196,6 +251,13 @@ void Server::fillHealth(Client::NodeHealth& health) const {
   health.loopTurnsSlow = loopTurnsSlow_;
   health.loopTurnMaxMs = std::max(turnMaxMs_, lastWindowTurnMaxMs_);
   health.rssBytes = residentBytes();
+  health.version = build::kVersion;
+  health.commit = build::kCommit;
+  health.tag = build::kTag;
+  health.startTimeSeconds = kProcessStartSeconds;
+  health.cpuMs = cpuMilliseconds();
+  health.threads = threadCount();
+  health.openFds = openFdCount();
   {
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(minerPeersMutex_);
@@ -208,6 +270,18 @@ void Server::fillHealth(Client::NodeHealth& health) const {
   if (const auto socket = ampSupport_ && ampSupport_->isRunning() ? ampSupport_->host().socketStats() : std::nullopt) {
     health.udpReceiveBufferBytes = socket->receive_buffer_bytes;
     health.udpReceiveDrops = socket->receive_drops;
+  }
+  if (const auto amp = ampSupport_ && ampSupport_->isRunning() ? ampSupport_->host().endpointStats() : std::nullopt) {
+    health.ampTxDatagrams = amp->tx_datagrams;
+    health.ampTxBytes = amp->tx_bytes;
+    health.ampRxDatagrams = amp->rx_datagrams;
+    health.ampRxBytes = amp->rx_bytes;
+    health.ampRxRejected = amp->rx_rejected;
+    health.ampReliableSent = amp->reliable_sent;
+    health.ampRetransmits = amp->retransmits;
+    health.ampReliableLost = amp->reliable_lost;
+    health.ampRttSamples = amp->rtt_samples;
+    health.ampRttSumMs = amp->rtt_sum_ms;
   }
 }
 

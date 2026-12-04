@@ -109,6 +109,15 @@ std::optional<pp::adp::DatagramIoStats> LedgerAmpRuntime::socketStats() const {
   return io ? io->Stats() : std::nullopt;
 }
 
+std::optional<pp::adp::EndpointStats> LedgerAmpRuntime::endpointStats() const {
+  // Under post_mu_ so Stop() cannot take the stack away meanwhile; Endpoint::Stats() reads atomics only.
+  std::lock_guard<std::mutex> lock(post_mu_);
+  if (!running_ || !stack_) {
+    return std::nullopt;
+  }
+  return stack_->Runtime().GetEndpoint().Stats();
+}
+
 pp::amp::MeshRuntime& LedgerAmpRuntime::runtime() {
   return stack_->Runtime();
 }

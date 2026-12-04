@@ -377,6 +377,31 @@ Meta Client::NodeHealth::ltsToMeta() const {
   setOptional("txPoolIncluded", txPoolIncluded);
   setOptional("txPoolSenderFull", txPoolSenderFull);
   setOptional("txPoolDropped", txPoolDropped);
+  if (!version.empty()) {
+    m.set("version", version);
+  }
+  if (!commit.empty()) {
+    m.set("commit", commit);
+  }
+  if (!tag.empty()) {
+    m.set("tag", tag);
+  }
+  if (startTimeSeconds) {
+    m.set("startTimeSeconds", *startTimeSeconds);
+  }
+  setOptional("cpuMs", cpuMs);
+  setOptional("threads", threads);
+  setOptional("openFds", openFds);
+  setOptional("ampTxDatagrams", ampTxDatagrams);
+  setOptional("ampTxBytes", ampTxBytes);
+  setOptional("ampRxDatagrams", ampRxDatagrams);
+  setOptional("ampRxBytes", ampRxBytes);
+  setOptional("ampRxRejected", ampRxRejected);
+  setOptional("ampReliableSent", ampReliableSent);
+  setOptional("ampRetransmits", ampRetransmits);
+  setOptional("ampReliableLost", ampReliableLost);
+  setOptional("ampRttSamples", ampRttSamples);
+  setOptional("ampRttSumMs", ampRttSumMs);
   return m;
 }
 
@@ -444,6 +469,26 @@ Client::Roe<bool> Client::NodeHealth::ltsFromMeta(const Meta& meta) {
   txPoolIncluded = meta.getNonNegInt("txPoolIncluded");
   txPoolSenderFull = meta.getNonNegInt("txPoolSenderFull");
   txPoolDropped = meta.getNonNegInt("txPoolDropped");
+  version = meta.getOrDefault("version", std::string{});
+  commit = meta.getOrDefault("commit", std::string{});
+  tag = meta.getOrDefault("tag", std::string{});
+  startTimeSeconds.reset();
+  if (meta.contains("startTimeSeconds")) {
+    startTimeSeconds = meta.getOrDefault("startTimeSeconds", int64_t{0});
+  }
+  cpuMs = meta.getNonNegInt("cpuMs");
+  threads = meta.getNonNegInt("threads");
+  openFds = meta.getNonNegInt("openFds");
+  ampTxDatagrams = meta.getNonNegInt("ampTxDatagrams");
+  ampTxBytes = meta.getNonNegInt("ampTxBytes");
+  ampRxDatagrams = meta.getNonNegInt("ampRxDatagrams");
+  ampRxBytes = meta.getNonNegInt("ampRxBytes");
+  ampRxRejected = meta.getNonNegInt("ampRxRejected");
+  ampReliableSent = meta.getNonNegInt("ampReliableSent");
+  ampRetransmits = meta.getNonNegInt("ampRetransmits");
+  ampReliableLost = meta.getNonNegInt("ampReliableLost");
+  ampRttSamples = meta.getNonNegInt("ampRttSamples");
+  ampRttSumMs = meta.getNonNegInt("ampRttSumMs");
   if (role.empty()) {
     return Error(E_INVALID_RESPONSE, "Health without a role");
   }

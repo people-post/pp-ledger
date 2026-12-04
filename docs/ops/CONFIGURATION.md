@@ -44,6 +44,7 @@ Kubernetes secrets); setting both is an error. Lists take commas or newlines.
 | `PP_BEACON_SIGNING_NEXT_KEY` `[_FILE]` | beacon | a key staged for a rotation, instead of `keys/beacon-signing.next.*` |
 | `PP_HTTP_PORT`, `PP_HTTP_BIND`, `PP_HTTP_CORS_ORIGIN`, `PP_HTTP_BEACON`, `PP_HTTP_MINER` | pp-http | `--port`, `--bind`, `--cors-origin`, `--beacon`, `--miner` |
 | `PP_HTTP_METRICS_TARGETS` | pp-http | `--metrics-target` (list of `NAME=MULTIADDR`: more nodes on `/metrics`) |
+| `PP_HTTP_METRICS_ONLY` | pp-http | `--metrics-only`: serve only `/metrics` for the `--metrics-target` nodes, no `--beacon` or `--miner` (a per-host exporter, [NODE_METRICS.md § Per-host exporter](../contracts/NODE_METRICS.md#per-host-exporter)) |
 
 A command-line option given explicitly wins over its variable. Peer ids can be worked out before
 anything starts: `pp-client peer-id <key>` prints the peer id and public key of a private key (hex
@@ -72,6 +73,9 @@ to `allowedPeers` (it tells a caller only what `STATUS` does, plus readiness). H
 | `links`, `minerPeers` | Peer links held (at most `maxLinks`); peers that registered a miner through the node in the last 10 minutes (trusted: their requests go first) |
 | `udpReceiveBufferBytes`, `udpReceiveDrops` | The UDP socket's receive buffer as the OS granted it ([`udpBufferBytes`](#udpbufferbytes-any-role)), and the datagrams the OS dropped for want of room since the start (Linux): any growth under load means the buffer is too small |
 | `blocksSealed`, `blocksCommitted`, `blocksAbandoned`, `lastSealDelayMs` | Miner: blocks it produced, committed on the beacon's signed tip, taken by no upstream; how long after its slot ended it sealed the last |
+| `version`, `commit`, `tag` | What the node runs ([NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)) |
+| `startTimeSeconds`, `cpuMs`, `threads`, `openFds` | Its process: start (Unix seconds), CPU time, threads, open file descriptors (where the platform tells) |
+| `ampTxDatagrams`, `ampTxBytes`, `ampRxDatagrams`, `ampRxBytes`, `ampRxRejected`, `ampReliableSent`, `ampRetransmits`, `ampReliableLost`, `ampRttSamples`, `ampRttSumMs` | Its Amp transport from the start: datagrams and bytes each way, datagrams rejected, reliable packets sent, retransmitted and lost, round trips measured and their sum |
 | `txPoolRecords`, `txPoolBytes`, `txPoolOldestAgeSeconds`, `txPoolAdded`, `txPoolDuplicates`, `txPoolFull`, `txPoolSenderFull`, `txPoolExpired`, `txPoolIncluded`, `txPoolDropped` | Beacon: its transaction pool now, and what became of submitted transactions (`SenderFull`: its payer had its share pooled; `Dropped`: could no longer apply after a block) |
 
 A node answers `HEALTH` from the moment it listens, before a relay or miner's startup sync: a node
@@ -83,10 +87,11 @@ address:
 |------|-----|
 | `pp-client --host-file <work dir>/listen.multiaddr health` | Prints the JSON; exit 0 when live. `--ready`: exit 0 only when also ready. The image's `HEALTHCHECK`; a Kubernetes `exec` liveness / readiness probe |
 | pp-http `GET /api/beacon/health`, `GET /api/miner/health` | The JSON of its `--beacon` / `--miner`: `200` when the node answered (see `ready`), `502` when not |
-| pp-http `GET /metrics` | Prometheus text for its `--beacon` (`node="beacon"`), `--miner` (`node="miner"`) and each `--metrics-target NAME=MULTIADDR` (`node="NAME"`), asked in parallel: `pp_ledger_info{node,role,peer_id,network}`, `pp_ledger_up` (0 when the node did not answer or is not live), `pp_ledger_ready`, `pp_ledger_next_block_id`, `pp_ledger_upstream_next_block_id`, `pp_ledger_sync_lag_blocks`, `pp_ledger_last_sync_age_seconds`, `pp_ledger_signed_tip_height`, `pp_ledger_beacon_generation`, `pp_ledger_halted`, `pp_ledger_recovery_pending`, `pp_ledger_standing_down`, `pp_ledger_request_queue_depth`, `pp_ledger_report_age_seconds`; load counters `pp_ledger_requests_total`, `pp_ledger_request_wait_seconds_total`, `pp_ledger_request_service_seconds_total` (label `type`, e.g. `tx_add`), `pp_ledger_requests_busy_total`, `_refused_total`, `_expired_total`, `pp_ledger_loop_turns_slow_total`, `pp_ledger_loop_turn_max_seconds`, `pp_ledger_resident_memory_bytes`, `pp_ledger_udp_receive_buffer_bytes`, `pp_ledger_udp_receive_drops_total`, `pp_ledger_links`, `pp_ledger_miner_peers`; miner `pp_ledger_blocks_sealed_total`, `_committed_total`, `_abandoned_total`, `pp_ledger_last_seal_delay_seconds`; beacon `pp_ledger_tx_pool_records`, `_bytes`, `_oldest_age_seconds`, `pp_ledger_tx_pool_added_total`, `_duplicates_total`, `_full_total`, `_sender_full_total`, `_expired_total`, `_included_total`, `_dropped_total` |
+| pp-http `GET /metrics` | Prometheus text for its `--beacon` (`node="beacon"`), `--miner` (`node="miner"`) and each `--metrics-target NAME=MULTIADDR` (`node="NAME"`), asked in parallel: every series and its rules in [NODE_METRICS.md](../contracts/NODE_METRICS.md) (`pp_ledger_*`: identity and build, readiness and sync, load, transport, process, the miner's blocks, the beacon's pool) |
 
 Prometheus scrapes pp-http, not the nodes; one pp-http can watch a whole deployment with
-`--metrics-target` (it needs no `allowedPeers` entry for `HEALTH`).
+`--metrics-target` (it needs no `allowedPeers` entry for `HEALTH`), or, as deployments do, one beside each node in
+`--metrics-only` mode, scraped by that host's collector.
 
 ## `init-config.json` (beacon, genesis)
 

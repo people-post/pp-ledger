@@ -16,6 +16,12 @@ RUN apt-get update \
 WORKDIR /src
 COPY . .
 
+# Build identity (cmake/GenBuildInfo.cmake; docs/contracts/NODE_METRICS.md): the build context has no .git, so
+# release.yml passes the version, commit and tag. Without them a node reports <project>-dev and "unknown".
+ARG PP_LEDGER_RELEASE_VERSION=""
+ARG PP_BUILD_COMMIT=""
+ARG PP_BUILD_TAG=""
+
 RUN cmake -S . -B build \
       -DCMAKE_BUILD_TYPE=Release \
       -DPP_LEDGER_BUILD_HTTP=ON \

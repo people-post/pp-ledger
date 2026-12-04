@@ -68,6 +68,8 @@ public:
   std::string listenMultiaddr() const override { return listen_multiaddr_; }
   /** The socket's buffers as granted and the datagrams the OS dropped for want of room; none when stopped or in tests. */
   std::optional<pp::adp::DatagramIoStats> socketStats() const override;
+  /** The endpoint's traffic totals since start; none when stopped. */
+  std::optional<pp::adp::EndpointStats> endpointStats() const override;
   bool ownsRuntime() const override { return true; }
   /** Start: the buffers asked for were cut short by the OS's cap (e.g. `net.core.rmem_max`). */
   bool socketBuffersCapped() const { return buffers_capped_; }
@@ -85,8 +87,9 @@ private:
   std::atomic<bool> stop_{false};
   std::thread pump_thread_;
   /**
-   * Guards `lane_` and `io_` (read by post() / socketStats() on any thread). A leaf: never held while
-   * calling into the stack — the pump thread posts while holding amp's io lock.
+   * Guards `lane_`, `io_` and `stack_`'s lifetime (read by post() / socketStats() / endpointStats() on any
+   * thread). A leaf: never held while calling into the stack — the pump thread posts while holding amp's io
+   * lock — but for the endpoint's counters, which are atomics and take no lock.
    */
   mutable std::mutex post_mu_;
   /** The stack's io lane (MeshRuntime::IoExecutor): safe to post to while Stop() tears the stack down. */

@@ -29,6 +29,7 @@ list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(PpCppCommon)
 include(PpCppCrypto)
 include(PpCppAmp)
+include(PpLedgerBuildInfo)
 
 set(PP_SRC_DIR "${PROJECT_SOURCE_DIR}/src")
 
