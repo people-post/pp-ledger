@@ -48,6 +48,11 @@ docker compose up -d
 `../scripts/test/pp_ledger_local_test.sh run --suite image` runs exactly this flow (own project,
 subnet and ports) and checks readiness, chain growth, the HTTP API and a clean stop.
 
+## Monitoring
+
+A Grafana dashboard and how to feed it (pp-http `--metrics-only` beside each node, scraped by a collector):
+[monitoring/README.md](monitoring/README.md).
+
 ## Production notes
 
 - `init.sh` is a sample. Genesis, recovery and admin keys are made and kept offline by their

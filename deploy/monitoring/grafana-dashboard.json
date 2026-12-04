@@ -1,0 +1,2111 @@
+{
+  "title": "pp-ledger networks",
+  "uid": "pp-ledger-networks",
+  "description": "pp-ledger /metrics (docs/contracts/NODE_METRICS.md), pp-http --metrics-only beside each node, via the OpenTelemetry Collector; host_name / deployment_environment labels come from the collector.",
+  "tags": [
+    "pp-ledger"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "1m",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "env",
+        "label": "Network",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(pp_ledger_build_info, deployment_environment)",
+          "refId": "env"
+        },
+        "definition": "label_values(pp_ledger_build_info, deployment_environment)",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "refresh": 2,
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "host",
+        "label": "Node",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "query": {
+          "query": "label_values(pp_ledger_build_info{deployment_environment=~\"$env\"}, host_name)",
+          "refId": "host"
+        },
+        "definition": "label_values(pp_ledger_build_info{deployment_environment=~\"$env\"}, host_name)",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "refresh": 2,
+        "current": {},
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "Networks",
+      "id": 1,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Nodes up",
+      "id": 2,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Nodes that answered their exporter and whose server thread is reporting.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "/^Value$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count(max by (host_name, deployment_environment) (pp_ledger_up{deployment_environment=~\"$env\",host_name=~\"$host\"} == 1)) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Nodes down",
+      "id": 3,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Nodes seen in the last 24 h that do not answer now: stopped, stuck, or their exporter or collector is.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "/^Value$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count(max by (host_name, deployment_environment) (max_over_time(pp_ledger_info{deployment_environment=~\"$env\",host_name=~\"$host\"}[1d])) unless max by (host_name, deployment_environment) (pp_ledger_up{deployment_environment=~\"$env\",host_name=~\"$host\"} == 1)) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Not ready",
+      "id": 4,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Up but not ready: syncing, behind the upstream, halted or standing down.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "/^Value$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count(pp_ledger_ready{deployment_environment=~\"$env\",host_name=~\"$host\"} == 0) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "Halted / standing down / recovery",
+      "id": 5,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Nodes halted on equivocation evidence, a beacon that stood down, or a recovery of the admin set pending: each is an incident.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "transformations": [
+        {
+          "id": "seriesToRows",
+          "options": {}
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "/^Value$/",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count(pp_ledger_halted{deployment_environment=~\"$env\",host_name=~\"$host\"} == 1 or pp_ledger_standing_down{deployment_environment=~\"$env\",host_name=~\"$host\"} == 1 or pp_ledger_recovery_pending{deployment_environment=~\"$env\",host_name=~\"$host\"} == 1) or vector(0)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Chain tip",
+      "id": 6,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The highest next block id and signed tip any node of the network holds.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (deployment_environment) (pp_ledger_next_block_id{deployment_environment=~\"$env\",host_name=~\"$host\"})",
+          "legendFormat": "{{deployment_environment}} next block",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (deployment_environment) (pp_ledger_signed_tip_height{deployment_environment=~\"$env\",host_name=~\"$host\"})",
+          "legendFormat": "{{deployment_environment}} signed tip",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Blocks per minute",
+      "id": 7,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How fast the tip grows (10 min window). Blocks come when there is work, or a due miner's empty block.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (deployment_environment) (deriv(pp_ledger_next_block_id{deployment_environment=~\"$env\",host_name=~\"$host\"}[10m])) * 60",
+          "legendFormat": "{{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Sync lag",
+      "id": 8,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Relays and miners: blocks behind their upstream's signed tip.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_sync_lag_blocks{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "Node versions",
+      "id": 9,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How many nodes run each version, per network.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "deployment_environment": "Network",
+              "version": "Version",
+              "Value": "Nodes"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "count by (version, deployment_environment) (pp_ledger_build_info{deployment_environment=~\"$env\",host_name=~\"$host\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Beacon generation",
+      "id": 10,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The beacon generation in force: it rises with a key rotation or a promotion.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (deployment_environment) (pp_ledger_beacon_generation{deployment_environment=~\"$env\",host_name=~\"$host\"})",
+          "legendFormat": "{{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Nodes",
+      "id": 11,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "panels": []
+    },
+    {
+      "type": "table",
+      "title": "Nodes",
+      "id": 12,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "One row per node: its network, role and version, whether it is up and ready, uptime, sync lag and age, links and the halt flag. Sort or filter by any column.",
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Up"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "\u2713",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "\u2717",
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ready"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "\u2713",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "\u2717",
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uptime"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dtdurations"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last sync"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Halted"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "yes",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "0": {
+                        "text": "\u2013",
+                        "color": "text",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Node",
+            "desc": false
+          }
+        ],
+        "footer": {
+          "show": false
+        }
+      },
+      "transformations": [
+        {
+          "id": "joinByLabels",
+          "options": {
+            "value": "col",
+            "join": [
+              "host_name",
+              "deployment_environment",
+              "role",
+              "version"
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "host_name": "Node",
+              "deployment_environment": "Network",
+              "role": "Role",
+              "version": "Version",
+              "up": "Up",
+              "ready": "Ready",
+              "uptime": "Uptime",
+              "lag": "Lag (blocks)",
+              "sync": "Last sync",
+              "links": "Links",
+              "halted": "Halted"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "up",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "",
+          "expr": "label_replace((max by (host_name, deployment_environment) (pp_ledger_up{deployment_environment=~\"$env\",host_name=~\"$host\"})) * on (host_name, deployment_environment) group_left (role, version) max by (host_name, deployment_environment, version) (pp_ledger_build_info{deployment_environment=~\"$env\",host_name=~\"$host\"}) * on (host_name, deployment_environment) group_left (role) max by (host_name, deployment_environment, role) (pp_ledger_info{deployment_environment=~\"$env\",host_name=~\"$host\"}), \"col\", \"up\", \"\", \"\")"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "ready",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "",
+          "expr": "label_replace((max by (host_name, deployment_environment) (pp_ledger_ready{deployment_environment=~\"$env\",host_name=~\"$host\"})) * on (host_name, deployment_environment) group_left (role, version) max by (host_name, deployment_environment, version) (pp_ledger_build_info{deployment_environment=~\"$env\",host_name=~\"$host\"}) * on (host_name, deployment_environment) group_left (role) max by (host_name, deployment_environment, role) (pp_ledger_info{deployment_environment=~\"$env\",host_name=~\"$host\"}), \"col\", \"ready\", \"\", \"\")"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "uptime",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "",
+          "expr": "label_replace((max by (host_name, deployment_environment) (time() - pp_ledger_process_start_time_seconds{deployment_environment=~\"$env\",host_name=~\"$host\"})) * on (host_name, deployment_environment) group_left (role, version) max by (host_name, deployment_environment, version) (pp_ledger_build_info{deployment_environment=~\"$env\",host_name=~\"$host\"}) * on (host_name, deployment_environment) group_left (role) max by (host_name, deployment_environment, role) (pp_ledger_info{deployment_environment=~\"$env\",host_name=~\"$host\"}), \"col\", \"uptime\", \"\", \"\")"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "lag",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "",
+          "expr": "label_replace((max by (host_name, deployment_environment) (pp_ledger_sync_lag_blocks{deployment_environment=~\"$env\",host_name=~\"$host\"})) * on (host_name, deployment_environment) group_left (role, version) max by (host_name, deployment_environment, version) (pp_ledger_build_info{deployment_environment=~\"$env\",host_name=~\"$host\"}) * on (host_name, deployment_environment) group_left (role) max by (host_name, deployment_environment, role) (pp_ledger_info{deployment_environment=~\"$env\",host_name=~\"$host\"}), \"col\", \"lag\", \"\", \"\")"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "sync",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "",
+          "expr": "label_replace((max by (host_name, deployment_environment) (pp_ledger_last_sync_age_seconds{deployment_environment=~\"$env\",host_name=~\"$host\"})) * on (host_name, deployment_environment) group_left (role, version) max by (host_name, deployment_environment, version) (pp_ledger_build_info{deployment_environment=~\"$env\",host_name=~\"$host\"}) * on (host_name, deployment_environment) group_left (role) max by (host_name, deployment_environment, role) (pp_ledger_info{deployment_environment=~\"$env\",host_name=~\"$host\"}), \"col\", \"sync\", \"\", \"\")"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "links",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "",
+          "expr": "label_replace((max by (host_name, deployment_environment) (pp_ledger_links{deployment_environment=~\"$env\",host_name=~\"$host\"})) * on (host_name, deployment_environment) group_left (role, version) max by (host_name, deployment_environment, version) (pp_ledger_build_info{deployment_environment=~\"$env\",host_name=~\"$host\"}) * on (host_name, deployment_environment) group_left (role) max by (host_name, deployment_environment, role) (pp_ledger_info{deployment_environment=~\"$env\",host_name=~\"$host\"}), \"col\", \"links\", \"\", \"\")"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "halted",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "",
+          "expr": "label_replace((max by (host_name, deployment_environment) (pp_ledger_halted{deployment_environment=~\"$env\",host_name=~\"$host\"})) * on (host_name, deployment_environment) group_left (role, version) max by (host_name, deployment_environment, version) (pp_ledger_build_info{deployment_environment=~\"$env\",host_name=~\"$host\"}) * on (host_name, deployment_environment) group_left (role) max by (host_name, deployment_environment, role) (pp_ledger_info{deployment_environment=~\"$env\",host_name=~\"$host\"}), \"col\", \"halted\", \"\", \"\")"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Miners",
+      "id": 13,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Blocks",
+      "id": 14,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Per minute: blocks a miner produced, of those committed on the beacon's signed tip, and those no upstream took.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_blocks_sealed_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval])) * 60",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} sealed",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_blocks_committed_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval])) * 60",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} committed",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_blocks_abandoned_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval])) * 60",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} abandoned",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Seal delay",
+      "id": 15,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How long after its slot ended a miner sealed its last block.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_last_seal_delay_seconds{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Miner peers",
+      "id": 16,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Relays and the beacon: peers that registered a miner through them in the last 10 minutes.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 35
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_miner_peers{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Beacon pool",
+      "id": 17,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Pool",
+      "id": 18,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Transactions waiting in the beacon's pool, and how long the oldest has waited.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 44
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_tx_pool_records{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} transactions",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_tx_pool_oldest_age_seconds{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} oldest (s)",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Pool flow",
+      "id": 19,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 44
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_tx_pool_added_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} added",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_tx_pool_included_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} included",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Pool refusals",
+      "id": 20,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 44
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_tx_pool_full_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} pool full",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_tx_pool_sender_full_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} payer's share full",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_tx_pool_expired_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} expired",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_tx_pool_dropped_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} dropped",
+          "refId": "D"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Load",
+      "id": 21,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests by type",
+      "id": 22,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 53
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (deployment_environment, type) (rate(pp_ledger_requests_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{deployment_environment}} {{type}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Mean wait / service",
+      "id": 23,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 53
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_request_wait_seconds_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval])) / sum by (host_name, deployment_environment) (rate(pp_ledger_requests_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} wait",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_request_service_seconds_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval])) / sum by (host_name, deployment_environment) (rate(pp_ledger_requests_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} service",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Unserved",
+      "id": 24,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Busy: the queue was full. Refused: too large, peer not allowed, malformed. Expired: waited past its client.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 53
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_requests_busy_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} busy",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_requests_refused_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} refused",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_requests_expired_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} expired",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Queue depth",
+      "id": 25,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 61
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_request_queue_depth{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Run loop",
+      "id": 26,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The longest run-loop turn in the last 10\u201320 s, and turns over a second: a slow handler delays the node's own work.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 61
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_loop_turn_max_seconds{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} longest turn",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(pp_ledger_loop_turns_slow_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]) * 60",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} slow turns / min",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Report age",
+      "id": 27,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Since the node's server thread last published: over 30 s, it is stuck.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 61
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_report_age_seconds{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Transport",
+      "id": 28,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 69
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Amp bytes",
+      "id": 29,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 70
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment, direction) (rate(pp_ledger_amp_bytes_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} {{direction}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Reliable packets: retransmitted / lost",
+      "id": 30,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Any UDP drops under load: the receive buffer is too small (CONFIGURATION.md \u00a7 udpBufferBytes).",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 70
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment, event) (rate(pp_ledger_amp_reliable_packets_total{deployment_environment=~\"$env\",host_name=~\"$host\",event=~\"retransmitted|lost\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} {{event}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_amp_datagrams_rejected_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} rejected datagrams",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (host_name, deployment_environment) (rate(pp_ledger_udp_receive_drops_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} UDP drops",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Mean RTT",
+      "id": 31,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 70
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(pp_ledger_amp_rtt_seconds_sum{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval]) / rate(pp_ledger_amp_rtt_seconds_count{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Process",
+      "id": 32,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 78
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory (RSS)",
+      "id": 33,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 79
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_resident_memory_bytes{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU",
+      "id": 34,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "User + system CPU of the node, fraction of one core.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 79
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "rate(pp_ledger_process_cpu_seconds_total{deployment_environment=~\"$env\",host_name=~\"$host\"}[$__rate_interval])",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Threads / open fds",
+      "id": 35,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 79
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_process_threads{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} threads",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "pp_ledger_process_open_fds{deployment_environment=~\"$env\",host_name=~\"$host\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}} fds",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Machine CPU",
+      "id": 36,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Whole machine (the collector's hostmetrics): the share of CPU time not idle.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 87
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "1 - avg by (host_name, deployment_environment) (rate(system_cpu_time_seconds_total{deployment_environment=~\"$env\",host_name=~\"$host\",state=\"idle\"}[$__rate_interval])) / avg by (host_name, deployment_environment) (system_cpu_logical_count{deployment_environment=~\"$env\",host_name=~\"$host\"})",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Machine memory used",
+      "id": 37,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Whole machine (hostmetrics): used memory as a share of installed RAM.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 87
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "system_memory_utilization_ratio{deployment_environment=~\"$env\",host_name=~\"$host\",state=\"used\"}",
+          "legendFormat": "{{host_name}} | {{deployment_environment}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}
