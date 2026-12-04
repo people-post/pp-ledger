@@ -30,6 +30,7 @@ add_library(pp_server STATIC
 
 target_include_directories(pp_server PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
 
+target_link_libraries(pp_server PRIVATE pp_ledger_build_info)
 target_link_libraries(pp_server PUBLIC
     pp_chain
     pp_operation

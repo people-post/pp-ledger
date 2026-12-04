@@ -42,6 +42,10 @@ its release branch (same X.Y).
 
 `-rc.<n>` counts from 1 within a version. The guard refuses `vX.Y.Z-rc.<n>` once `vX.Y.Z` exists.
 
+Every node says what it runs: the candidate's `X.Y.Z`, commit and tag, on `HEALTH` (`pp-client health`) and as
+`pp_ledger_build_info` on `/metrics` ([NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)):
+release.yml passes them into the image build.
+
 **Dev images:** Actions → **release** → Run workflow with a ref on main (refused otherwise). It pushes
 `pp-ledger:0.0.0-dev.<sha>` and runs the image smoke. No tag, no GitHub release, never `latest`.
 

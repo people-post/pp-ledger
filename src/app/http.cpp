@@ -1073,18 +1073,22 @@ int main(int argc, char** argv) {
   std::string minerMultiaddr;
   std::string logLevel = "info";
   std::vector<std::string> metricsTargets;
+  bool metricsOnly = false;
   app.add_option("--port", httpPort, "HTTP server port")->default_val(8080)->envname("PP_HTTP_PORT");
   app.add_option("--bind", httpHost, "HTTP bind address (default 127.0.0.1; use 0.0.0.0 to expose)")
       ->default_val("127.0.0.1")
       ->envname("PP_HTTP_BIND");
   app.add_option("--cors-origin", corsOrigin, "Value for Access-Control-Allow-Origin (default: CORS disabled)")
       ->envname("PP_HTTP_CORS_ORIGIN");
-  app.add_option("--beacon", beaconMultiaddr, "Beacon ADP multiaddr (/ip4|dns4/.../udp/.../adp/2/p2p/...)")
-      ->required()
+  app.add_option("--beacon", beaconMultiaddr,
+                 "Beacon ADP multiaddr (/ip4|dns4/.../udp/.../adp/2/p2p/...); required but with --metrics-only")
       ->envname("PP_HTTP_BEACON");
-  app.add_option("--miner", minerMultiaddr, "Miner ADP multiaddr (/ip4|dns4/.../udp/.../adp/2/p2p/...)")
-      ->required()
+  app.add_option("--miner", minerMultiaddr,
+                 "Miner ADP multiaddr (/ip4|dns4/.../udp/.../adp/2/p2p/...); required but with --metrics-only")
       ->envname("PP_HTTP_MINER");
+  app.add_flag("--metrics-only", metricsOnly,
+               "Serve only GET /metrics, for the --metrics-target nodes (a per-host exporter; no --beacon, --miner)")
+      ->envname("PP_HTTP_METRICS_ONLY");
   app.add_option("--metrics-target", metricsTargets,
                  "Another node on /metrics, NAME=MULTIADDR (repeatable; e.g. relay=/ip4/...)")
       ->envname("PP_HTTP_METRICS_TARGETS")
@@ -1101,10 +1105,16 @@ int main(int argc, char** argv) {
                                                                : pp::logging::Level::INFO);
   }
 
-  if (beaconMultiaddr.empty() || beaconMultiaddr.front() != '/' || minerMultiaddr.empty() ||
-      minerMultiaddr.front() != '/') {
+  if (metricsOnly) {
+    if (!beaconMultiaddr.empty() || !minerMultiaddr.empty() || metricsTargets.empty()) {
+      std::cerr << "Error: --metrics-only takes --metrics-target NAME=MULTIADDR (one or more), and no --beacon or "
+                   "--miner.\n";
+      return 1;
+    }
+  } else if (beaconMultiaddr.empty() || beaconMultiaddr.front() != '/' || minerMultiaddr.empty() ||
+             minerMultiaddr.front() != '/') {
     std::cerr << "Error: --beacon and --miner must be ADP multiaddrs "
-                 "(/ip4|dns4/.../udp/.../adp/2/p2p/...).\n";
+                 "(/ip4|dns4/.../udp/.../adp/2/p2p/...), or give --metrics-only.\n";
     return 1;
   }
 
@@ -1125,21 +1135,25 @@ int main(int argc, char** argv) {
   }
 
   pp::ledger::Client beaconClient;
-  beaconClient.attachAmpTransport(ampRuntime, "beacon");
-  if (auto dial = beaconClient.setAmpPeer("beacon", beaconMultiaddr); !dial) {
-    std::cerr << "Error: failed to dial beacon: " << dial.error().message << "\n";
-    return 1;
-  }
-
   pp::ledger::Client minerClient;
-  minerClient.attachAmpTransport(ampRuntime, "miner");
-  if (auto dial = minerClient.setAmpPeer("miner", minerMultiaddr); !dial) {
-    std::cerr << "Error: failed to dial miner: " << dial.error().message << "\n";
-    return 1;
+  if (!metricsOnly) {
+    beaconClient.attachAmpTransport(ampRuntime, "beacon");
+    if (auto dial = beaconClient.setAmpPeer("beacon", beaconMultiaddr); !dial) {
+      std::cerr << "Error: failed to dial beacon: " << dial.error().message << "\n";
+      return 1;
+    }
+    minerClient.attachAmpTransport(ampRuntime, "miner");
+    if (auto dial = minerClient.setAmpPeer("miner", minerMultiaddr); !dial) {
+      std::cerr << "Error: failed to dial miner: " << dial.error().message << "\n";
+      return 1;
+    }
   }
 
-  // Nodes on /metrics: the beacon, the miner, and any other named target.
-  std::vector<MetricsNode> metricsNodes{{"beacon", &beaconClient}, {"miner", &minerClient}};
+  // Nodes on /metrics: the beacon, the miner (unless --metrics-only), and any other named target.
+  std::vector<MetricsNode> metricsNodes;
+  if (!metricsOnly) {
+    metricsNodes = {{"beacon", &beaconClient}, {"miner", &minerClient}};
+  }
   std::vector<std::unique_ptr<pp::ledger::Client>> targetClients;
   for (const auto& target : metricsTargets) {
     const auto eq = target.find('=');
@@ -1163,10 +1177,12 @@ int main(int argc, char** argv) {
 
   // /api/chain/ reads the node on a client of its own (one call at a time).
   pp::ledger::Client chainClient;
-  chainClient.attachAmpTransport(ampRuntime, "chain");
-  if (auto dial = chainClient.setAmpPeer("chain", beaconMultiaddr); !dial) {
-    std::cerr << "Error: failed to dial the node for /api/chain/: " << dial.error().message << "\n";
-    return 1;
+  if (!metricsOnly) {
+    chainClient.attachAmpTransport(ampRuntime, "chain");
+    if (auto dial = chainClient.setAmpPeer("chain", beaconMultiaddr); !dial) {
+      std::cerr << "Error: failed to dial the node for /api/chain/: " << dial.error().message << "\n";
+      return 1;
+    }
   }
 
   // MCP session registry
@@ -1221,140 +1237,148 @@ int main(int argc, char** argv) {
     return httplib::Server::HandlerResponse::Unhandled;
   });
 
-  // API routes (MCP tools/resources registered alongside corresponding endpoints)
-  svr.Get("/api/beacon/state",
-          [&](const httplib::Request& req, httplib::Response& res) { handleBeaconState(req, res, beaconClient); });
-  registerMcpTool({"get_beacon_state",
-                   "Get the current state of the pp-ledger beacon node (slot, epoch, checkpoint, stakeholders).",
-                   emptySchema(), [](const Object&, pp::ledger::Client& beacon, pp::ledger::Client&) {
-                     auto r = beacon.fetchBeaconState();
-                     return r ? mcpOk(metaToJsonString(r.value().ltsToMeta(), 2)) : mcpErr(r.error().message);
-                   }});
-  registerMcpResource({"beacon://state", "Beacon State", "Current state of the pp-ledger beacon node.",
-                       "application/json", [](pp::ledger::Client& beacon, pp::ledger::Client&) {
-                         auto r = beacon.fetchBeaconState();
-                         if (!r) {
-                           Object err;
-                           err.set("error", r.error().message);
-                           return err;
-                         }
-                         Object content;
-                         content.set("uri", std::string("beacon://state"));
-                         content.set("mimeType", std::string("application/json"));
-                         content.set("text", metaToJsonString(r.value().ltsToMeta(), 2));
-                         Object out;
-                         out.set("contents", Object::array({Value(std::make_shared<Object>(content))}));
-                         return out;
-                       }});
-
-  svr.Get("/api/beacon/health",
-          [&](const httplib::Request& req, httplib::Response& res) { handleNodeHealth(req, res, beaconClient); });
-  svr.Get("/api/miner/health",
-          [&](const httplib::Request& req, httplib::Response& res) { handleNodeHealth(req, res, minerClient); });
   svr.Get("/metrics",
           [&](const httplib::Request& req, httplib::Response& res) { handleMetrics(req, res, metricsNodes); });
 
-  svr.Get("/api/beacon/calibration", [&](const httplib::Request& req, httplib::Response& res) {
-    handleBeaconCalibration(req, res, beaconClient);
-  });
-
-  svr.Get("/api/beacon/miners",
-          [&](const httplib::Request& req, httplib::Response& res) { handleBeaconMiners(req, res, beaconClient); });
-  registerMcpTool({"list_miners",
-                   "List the ids of miners currently registered with the beacon node (no network addresses).",
-                   emptySchema(), [](const Object&, pp::ledger::Client& beacon, pp::ledger::Client&) {
-                     auto r = beacon.fetchMinerList();
-                     if (!r)
-                       return mcpErr(r.error().message);
-                     std::vector<Value> elems;
-                     for (const auto& m : r.value()) {
-                       elems.push_back(publicMinerJson(m));
-                     }
-                     return mcpOk(dumpJson(Object::array(std::move(elems)), 2));
-                   }});
-
-  svr.Get("/api/miner/status",
-          [&](const httplib::Request& req, httplib::Response& res) { handleMinerStatus(req, res, minerClient); });
-  registerMcpTool({"get_miner_status",
-                   "Get the current status of the connected miner (stake, slot leadership, pending transactions).",
-                   emptySchema(), [](const Object&, pp::ledger::Client&, pp::ledger::Client& miner) {
-                     auto r = miner.fetchMinerStatus();
-                     return r ? mcpOk(metaToJsonString(r.value().ltsToMeta(), 2)) : mcpErr(r.error().message);
-                   }});
-  registerMcpResource({"miner://status", "Miner Status", "Current status of the connected miner.", "application/json",
-                       [](pp::ledger::Client&, pp::ledger::Client& miner) {
-                         auto r = miner.fetchMinerStatus();
-                         if (!r) {
-                           Object err;
-                           err.set("error", r.error().message);
-                           return err;
-                         }
-                         Object content;
-                         content.set("uri", std::string("miner://status"));
-                         content.set("mimeType", std::string("application/json"));
-                         content.set("text", metaToJsonString(r.value().ltsToMeta(), 2));
-                         Object out;
-                         out.set("contents", Object::array({Value(std::make_shared<Object>(content))}));
-                         return out;
-                       }});
-
-  svr.Get(R"(/api/block/(\d+))",
-          [&](const httplib::Request& req, httplib::Response& res) { handleBlockGet(req, res, beaconClient); });
-  {
-    Object blockSchema;
-    blockSchema.set("type", std::string("object"));
-    Object blockIdProp;
-    blockIdProp.set("type", std::string("integer"));
-    blockIdProp.set("description", std::string("The block ID to fetch"));
-    Object props;
-    props.set("block_id", blockIdProp);
-    blockSchema.set("properties", props);
-    blockSchema.set("required", Object::array({Value(std::string("block_id"))}));
-    registerMcpTool({"get_block", "Fetch a block from the pp-ledger blockchain by its block ID.",
-                     std::move(blockSchema), [](const Object& args, pp::ledger::Client& beacon, pp::ledger::Client&) {
-                       if (!args.contains("block_id"))
-                         return mcpErr("block_id is required");
-                       auto r = beacon.fetchBlock(objectUint64(args, "block_id", 0));
+  // API routes (MCP tools/resources registered alongside corresponding endpoints); none with --metrics-only.
+  if (!metricsOnly) {
+    svr.Get("/api/beacon/state",
+            [&](const httplib::Request& req, httplib::Response& res) { handleBeaconState(req, res, beaconClient); });
+    registerMcpTool({"get_beacon_state",
+                     "Get the current state of the pp-ledger beacon node (slot, epoch, checkpoint, stakeholders).",
+                     emptySchema(), [](const Object&, pp::ledger::Client& beacon, pp::ledger::Client&) {
+                       auto r = beacon.fetchBeaconState();
                        return r ? mcpOk(metaToJsonString(r.value().ltsToMeta(), 2)) : mcpErr(r.error().message);
                      }});
+    registerMcpResource({"beacon://state", "Beacon State", "Current state of the pp-ledger beacon node.",
+                         "application/json", [](pp::ledger::Client& beacon, pp::ledger::Client&) {
+                           auto r = beacon.fetchBeaconState();
+                           if (!r) {
+                             Object err;
+                             err.set("error", r.error().message);
+                             return err;
+                           }
+                           Object content;
+                           content.set("uri", std::string("beacon://state"));
+                           content.set("mimeType", std::string("application/json"));
+                           content.set("text", metaToJsonString(r.value().ltsToMeta(), 2));
+                           Object out;
+                           out.set("contents", Object::array({Value(std::make_shared<Object>(content))}));
+                           return out;
+                         }});
+
+    svr.Get("/api/beacon/health",
+            [&](const httplib::Request& req, httplib::Response& res) { handleNodeHealth(req, res, beaconClient); });
+    svr.Get("/api/miner/health",
+            [&](const httplib::Request& req, httplib::Response& res) { handleNodeHealth(req, res, minerClient); });
+
+    svr.Get("/api/beacon/calibration", [&](const httplib::Request& req, httplib::Response& res) {
+      handleBeaconCalibration(req, res, beaconClient);
+    });
+
+    svr.Get("/api/beacon/miners",
+            [&](const httplib::Request& req, httplib::Response& res) { handleBeaconMiners(req, res, beaconClient); });
+    registerMcpTool({"list_miners",
+                     "List the ids of miners currently registered with the beacon node (no network addresses).",
+                     emptySchema(), [](const Object&, pp::ledger::Client& beacon, pp::ledger::Client&) {
+                       auto r = beacon.fetchMinerList();
+                       if (!r)
+                         return mcpErr(r.error().message);
+                       std::vector<Value> elems;
+                       for (const auto& m : r.value()) {
+                         elems.push_back(publicMinerJson(m));
+                       }
+                       return mcpOk(dumpJson(Object::array(std::move(elems)), 2));
+                     }});
+
+    svr.Get("/api/miner/status",
+            [&](const httplib::Request& req, httplib::Response& res) { handleMinerStatus(req, res, minerClient); });
+    registerMcpTool({"get_miner_status",
+                     "Get the current status of the connected miner (stake, slot leadership, pending transactions).",
+                     emptySchema(), [](const Object&, pp::ledger::Client&, pp::ledger::Client& miner) {
+                       auto r = miner.fetchMinerStatus();
+                       return r ? mcpOk(metaToJsonString(r.value().ltsToMeta(), 2)) : mcpErr(r.error().message);
+                     }});
+    registerMcpResource({"miner://status", "Miner Status", "Current status of the connected miner.", "application/json",
+                         [](pp::ledger::Client&, pp::ledger::Client& miner) {
+                           auto r = miner.fetchMinerStatus();
+                           if (!r) {
+                             Object err;
+                             err.set("error", r.error().message);
+                             return err;
+                           }
+                           Object content;
+                           content.set("uri", std::string("miner://status"));
+                           content.set("mimeType", std::string("application/json"));
+                           content.set("text", metaToJsonString(r.value().ltsToMeta(), 2));
+                           Object out;
+                           out.set("contents", Object::array({Value(std::make_shared<Object>(content))}));
+                           return out;
+                         }});
+
+    svr.Get(R"(/api/block/(\d+))",
+            [&](const httplib::Request& req, httplib::Response& res) { handleBlockGet(req, res, beaconClient); });
+    {
+      Object blockSchema;
+      blockSchema.set("type", std::string("object"));
+      Object blockIdProp;
+      blockIdProp.set("type", std::string("integer"));
+      blockIdProp.set("description", std::string("The block ID to fetch"));
+      Object props;
+      props.set("block_id", blockIdProp);
+      blockSchema.set("properties", props);
+      blockSchema.set("required", Object::array({Value(std::string("block_id"))}));
+      registerMcpTool({"get_block", "Fetch a block from the pp-ledger blockchain by its block ID.",
+                       std::move(blockSchema), [](const Object& args, pp::ledger::Client& beacon, pp::ledger::Client&) {
+                         if (!args.contains("block_id"))
+                           return mcpErr("block_id is required");
+                         auto r = beacon.fetchBlock(objectUint64(args, "block_id", 0));
+                         return r ? mcpOk(metaToJsonString(r.value().ltsToMeta(), 2)) : mcpErr(r.error().message);
+                       }});
+    }
+
+    svr.Get(R"(/api/account/(\d+))",
+            [&](const httplib::Request& req, httplib::Response& res) { handleAccountGet(req, res, beaconClient); });
+    svr.Post("/api/account/create", [&](const httplib::Request& req, httplib::Response& res) {
+      // Submissions go up the tree to the beacon's pool (relay or beacon, never a miner).
+      handleAccountCreate(req, res, beaconClient);
+    });
+    svr.Get("/api/tx/by-wallet",
+            [&](const httplib::Request& req, httplib::Response& res) { handleTxByWallet(req, res, beaconClient); });
+    svr.Get("/api/tx/by-index",
+            [&](const httplib::Request& req, httplib::Response& res) { handleTxByIndex(req, res, beaconClient); });
+    svr.Post("/api/tx/build",
+             [&](const httplib::Request& req, httplib::Response& res) { handleTxBuild(req, res, beaconClient); });
+    svr.Post("/api/tx/submit",
+             [&](const httplib::Request& req, httplib::Response& res) { handleTxSubmit(req, res, beaconClient); });
+
+    // MCP routes
+    svr.Get("/mcp/sse", [&](const httplib::Request& req, httplib::Response& res) {
+      handleMcpSse(req, res, httpHost, httpPort, mcpSessions, mcpSessionsMutex);
+    });
+    svr.Post("/mcp/messages", [&](const httplib::Request& req, httplib::Response& res) {
+      handleMcpMessages(req, res, beaconClient, minerClient, mcpSessions, mcpSessionsMutex);
+    });
+
+    registerChainRoutes(svr, chainClient);
   }
 
-  svr.Get(R"(/api/account/(\d+))",
-          [&](const httplib::Request& req, httplib::Response& res) { handleAccountGet(req, res, beaconClient); });
-  svr.Post("/api/account/create", [&](const httplib::Request& req, httplib::Response& res) {
-    // Submissions go up the tree to the beacon's pool (relay or beacon, never a miner).
-    handleAccountCreate(req, res, beaconClient);
-  });
-  svr.Get("/api/tx/by-wallet",
-          [&](const httplib::Request& req, httplib::Response& res) { handleTxByWallet(req, res, beaconClient); });
-  svr.Get("/api/tx/by-index",
-          [&](const httplib::Request& req, httplib::Response& res) { handleTxByIndex(req, res, beaconClient); });
-  svr.Post("/api/tx/build",
-           [&](const httplib::Request& req, httplib::Response& res) { handleTxBuild(req, res, beaconClient); });
-  svr.Post("/api/tx/submit",
-           [&](const httplib::Request& req, httplib::Response& res) { handleTxSubmit(req, res, beaconClient); });
-
-  // MCP routes
-  svr.Get("/mcp/sse", [&](const httplib::Request& req, httplib::Response& res) {
-    handleMcpSse(req, res, httpHost, httpPort, mcpSessions, mcpSessionsMutex);
-  });
-  svr.Post("/mcp/messages", [&](const httplib::Request& req, httplib::Response& res) {
-    handleMcpMessages(req, res, beaconClient, minerClient, mcpSessions, mcpSessionsMutex);
-  });
-
-  registerChainRoutes(svr, chainClient);
-
   httpLog.info << "HTTP API listening on " << httpHost << ":" << httpPort;
-  httpLog.info << "Beacon: " << beaconMultiaddr;
-  httpLog.info << "Miner:  " << minerMultiaddr;
-  httpLog.info << "Routes: GET /metrics, /api/beacon/health, /api/miner/health, /api/beacon/state, "
-                  "/api/beacon/calibration, /api/beacon/miners, /api/miner/status, /api/block/<id>, /api/account/<id>";
-  httpLog.info << "        POST /api/account/create (JSON: from, amount, key; optional: to, fee, newPubkey, meta, "
-                  "minSignatures)";
-  httpLog.info << "        GET /api/tx/by-wallet?walletId=&beforeBlockId=, GET /api/tx/by-index?txIndex=, POST "
-                  "/api/tx/build (JSON), POST /api/tx/submit (JSON)";
-  httpLog.info << "Chain:  GET /api/chain/status, /api/chain/blocks?from=&limit=, /api/chain/accounts/<id>";
-  httpLog.info << "MCP:    GET /mcp/sse (SSE endpoint), POST /mcp/messages?sessionId=<id>";
+  if (metricsOnly) {
+    httpLog.info << "Metrics only: GET /metrics for " << metricsNodes.size() << " node(s)";
+  } else {
+    httpLog.info << "Beacon: " << beaconMultiaddr;
+    httpLog.info << "Miner:  " << minerMultiaddr;
+    httpLog.info
+        << "Routes: GET /metrics, /api/beacon/health, /api/miner/health, /api/beacon/state, "
+           "/api/beacon/calibration, /api/beacon/miners, /api/miner/status, /api/block/<id>, /api/account/<id>";
+    httpLog.info << "        POST /api/account/create (JSON: from, amount, key; optional: to, fee, newPubkey, meta, "
+                    "minSignatures)";
+    httpLog.info << "        GET /api/tx/by-wallet?walletId=&beforeBlockId=, GET /api/tx/by-index?txIndex=, POST "
+                    "/api/tx/build (JSON), POST /api/tx/submit (JSON)";
+    httpLog.info << "Chain:  GET /api/chain/status, /api/chain/blocks?from=&limit=, /api/chain/accounts/<id>";
+    httpLog.info << "MCP:    GET /mcp/sse (SSE endpoint), POST /mcp/messages?sessionId=<id>";
+  }
   std::signal(SIGINT, httpSignalHandler);
   std::signal(SIGTERM, httpSignalHandler);
   std::atomic<bool> listening{true};

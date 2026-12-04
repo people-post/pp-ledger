@@ -171,6 +171,11 @@ jobs:
             org.opencontainers.image.revision=${{ needs.guard.outputs.commit }}
             org.opencontainers.image.version=${{ needs.guard.outputs.version }}
             org.opencontainers.image.licenses=MIT
+          # What the nodes report as their build (docs/contracts/NODE_METRICS.md § Build identity).
+          build-args: |
+            PP_LEDGER_RELEASE_VERSION=${{ needs.guard.outputs.version }}
+            PP_BUILD_COMMIT=${{ needs.guard.outputs.commit }}
+            PP_BUILD_TAG=${{ needs.guard.outputs.kind == 'candidate' && github.ref_name || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

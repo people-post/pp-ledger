@@ -5,7 +5,7 @@
 | Phase | Status | Notes |
 |-------|--------|-------|
 | R1 mechanics | Built, not yet run | `release.yml` (replaces `release-docker.yml`), backport bot, release-branch PR check, release issue, [RELEASE.md](../../docs/ops/RELEASE.md). The candidate's image smoke was run locally on a prebuilt image (L-SMOKE-IMAGE passed). `RELEASE_OWNER` set (Hongwei); rulesets on `release/**` and `v*` tags. pp-browser's RC023 merged (people-post/pp-dude#773). Left: the GHCR package's visibility |
-| R2 compatibility tests | Not started | Build identity first: nodes do not report their version today |
+| R2 compatibility tests | Started | Build identity built: nodes report version, commit and tag on HEALTH and /metrics (NODE_METRICS.md); frozen chains and mixed versions left |
 | R3 rule activation | Not started | Needs its own design; before 2.0.0 |
 | R4 testnet launch | Not started | Hosting waits for Leo; the devnet (where the runbook is rehearsed) is drafted in infrastructure |
 | R5 2.0.0 | Not started | After R2's first two items and R3; miner producer keys built ([WIRE_SCHEMA § Miner producer keys](../../docs/contracts/WIRE_SCHEMA.md#miner-producer-keys)) |

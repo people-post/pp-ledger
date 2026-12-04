@@ -45,6 +45,7 @@ Work in progress (design, decisions, phases): [`projects/`](../projects/README.m
 | [contracts/LEDGER_STORAGE.md](contracts/LEDGER_STORAGE.md) | On-disk volumes / indexes; node state files (signing keys, signed tip, certificate, evidence) |
 | [contracts/OPERATION_FILE.md](contracts/OPERATION_FILE.md) | Operation files: multi-signature transactions passed between signers as JSON; `pp-client op` |
 | [contracts/SERVICE_API.md](contracts/SERVICE_API.md) | pp-http `/api/chain/` for a service beside the chain, on its own relay: blocks as transfers, finality, rewinds, when to stop crediting |
+| [contracts/NODE_METRICS.md](contracts/NODE_METRICS.md) | pp-http `/metrics`: every `pp_ledger_*` series, its labels and rules; build identity; the per-host exporter |
 | [contracts/KEY_BACKUP.md](contracts/KEY_BACKUP.md) | Key backups: one key encrypted under a passphrase, the format wallets export to and import from; `pp-client key-export` / `key-import` |
 
 ---

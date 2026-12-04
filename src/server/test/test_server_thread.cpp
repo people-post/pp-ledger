@@ -701,6 +701,27 @@ TEST(ServerThreadTest, AnIdentityKeyIsTakenOnlyWhenGiven) {
   std::filesystem::remove_all(dir, ec);
 }
 
+// NODE_METRICS § Build identity: a node says what it runs (the build's version and commit, never empty) and how its
+// process is doing (where the platform tells).
+TEST(ServerThreadTest, HealthSaysWhatTheNodeRunsAndItsProcess) {
+  EchoServer server;
+  const auto health = server.healthNow();
+  EXPECT_FALSE(health.version.empty());
+  EXPECT_FALSE(health.commit.empty()) << "\"unknown\" at least";
+  ASSERT_TRUE(health.startTimeSeconds.has_value());
+  EXPECT_GT(*health.startTimeSeconds, 1700000000) << "Unix seconds";
+#if !defined(_WIN32)
+  EXPECT_TRUE(health.cpuMs.has_value());
+#endif
+#if defined(__linux__)
+  ASSERT_TRUE(health.threads.has_value());
+  EXPECT_GE(*health.threads, 1u);
+  ASSERT_TRUE(health.openFds.has_value());
+  EXPECT_GE(*health.openFds, 3u) << "stdin, stdout, stderr";
+#endif
+  EXPECT_FALSE(health.ampTxDatagrams.has_value()) << "no Amp runtime running";
+}
+
 TEST(ServerThreadTest, SetUpstreamsRejectsMultiaddrWithoutPeerId) {
   EchoServer server;
   EXPECT_FALSE(server.setUpstreams({"/ip4/127.0.0.1/udp/8517"}));

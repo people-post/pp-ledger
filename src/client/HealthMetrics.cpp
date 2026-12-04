@@ -77,6 +77,24 @@ void requestCounter(std::ostringstream& out, const std::vector<HealthMetricsTarg
   }
 }
 
+/**
+ * One counter family split by a label (`label` = each value of `parts`): its header once, then a sample per node
+ * and part that has a value.
+ */
+void labelledCounter(std::ostringstream& out, const std::vector<HealthMetricsTarget>& targets, const std::string& name,
+                     const std::string& help, const std::string& labelName,
+                     const std::vector<std::pair<std::string, Value>>& parts) {
+  out << "# HELP " << name << " " << help << "\n# TYPE " << name << " counter\n";
+  for (const auto& target : targets) {
+    for (const auto& [part, value] : parts) {
+      if (const auto v = value(target)) {
+        out << name << "{node=\"" << label(target.node) << "\"," << labelName << "=\"" << part << "\"} " << number(*v)
+            << "\n";
+      }
+    }
+  }
+}
+
 /** A gauge read from a node that answered. */
 template <typename F>
 Value answered(F f) {
@@ -114,6 +132,15 @@ std::string renderHealthMetrics(const std::vector<HealthMetricsTarget>& targets)
     if (t.health) {
       out << "pp_ledger_info{node=\"" << label(t.node) << "\",role=\"" << label(t.health->role) << "\",peer_id=\""
           << label(t.health->peerId) << "\",network=\"" << label(t.health->networkId) << "\"} 1\n";
+    }
+  }
+  // Build identity: what each node runs (docs/contracts/NODE_METRICS.md § Build identity).
+  out << "# HELP pp_ledger_build_info The node's build: release version, commit and tag\n"
+         "# TYPE pp_ledger_build_info gauge\n";
+  for (const auto& t : targets) {
+    if (t.health && !t.health->version.empty()) {
+      out << "pp_ledger_build_info{node=\"" << label(t.node) << "\",version=\"" << label(t.health->version)
+          << "\",commit=\"" << label(t.health->commit) << "\",tag=\"" << label(t.health->tag) << "\"} 1\n";
     }
   }
   gauge(out, targets, "pp_ledger_up", "The node answered and its server thread is reporting",
@@ -231,6 +258,49 @@ std::string renderHealthMetrics(const std::vector<HealthMetricsTarget>& targets)
           optionalField<uint64_t>([](const H& h) -> const std::optional<uint64_t>& { return h.txPoolSenderFull; }));
   counter(out, targets, "pp_ledger_tx_pool_dropped_total", "Beacon: pooled transactions dropped, no longer applicable",
           optionalField<uint64_t>([](const H& h) -> const std::optional<uint64_t>& { return h.txPoolDropped; }));
+  // Process.
+  gauge(out, targets, "pp_ledger_process_start_time_seconds", "When the node's process started, Unix seconds",
+        optionalField<int64_t>([](const H& h) -> const std::optional<int64_t>& { return h.startTimeSeconds; }));
+  counter(out, targets, "pp_ledger_process_cpu_seconds_total", "User and system CPU time of the node's process",
+          answered([](const H& h) -> std::optional<double> {
+            if (!h.cpuMs) {
+              return std::nullopt;
+            }
+            return static_cast<double>(*h.cpuMs) / 1000.0;
+          }));
+  gauge(out, targets, "pp_ledger_process_threads", "Threads of the node's process",
+        optionalField<uint64_t>([](const H& h) -> const std::optional<uint64_t>& { return h.threads; }));
+  gauge(out, targets, "pp_ledger_process_open_fds", "File descriptors the node's process holds open",
+        optionalField<uint64_t>([](const H& h) -> const std::optional<uint64_t>& { return h.openFds; }));
+
+  // Amp transport (pp-cpp-amp's endpoint), as pp-node's pp_amp_* series.
+  using Field = const std::optional<uint64_t>& (*)(const H&);
+  const auto of = [](Field field) { return optionalField<uint64_t>(field); };
+  labelledCounter(out, targets, "pp_ledger_amp_datagrams_total", "Amp UDP datagrams", "direction",
+                  {{"sent", of([](const H& h) -> const std::optional<uint64_t>& { return h.ampTxDatagrams; })},
+                   {"received", of([](const H& h) -> const std::optional<uint64_t>& { return h.ampRxDatagrams; })}});
+  labelledCounter(out, targets, "pp_ledger_amp_bytes_total", "Amp UDP datagram bytes", "direction",
+                  {{"sent", of([](const H& h) -> const std::optional<uint64_t>& { return h.ampTxBytes; })},
+                   {"received", of([](const H& h) -> const std::optional<uint64_t>& { return h.ampRxBytes; })}});
+  counter(out, targets, "pp_ledger_amp_datagrams_rejected_total",
+          "Received datagrams no association took (bad HMAC or decode)",
+          of([](const H& h) -> const std::optional<uint64_t>& { return h.ampRxRejected; }));
+  labelledCounter(out, targets, "pp_ledger_amp_reliable_packets_total",
+                  "Reliable packets: first sends, retransmissions, given up after the retry cap", "event",
+                  {{"sent", of([](const H& h) -> const std::optional<uint64_t>& { return h.ampReliableSent; })},
+                   {"retransmitted", of([](const H& h) -> const std::optional<uint64_t>& { return h.ampRetransmits; })},
+                   {"lost", of([](const H& h) -> const std::optional<uint64_t>& { return h.ampReliableLost; })}});
+  // A summary without quantiles: the mean round trip is rate(_sum) / rate(_count).
+  out << "# HELP pp_ledger_amp_rtt_seconds Round trips measured on reliable packets\n"
+         "# TYPE pp_ledger_amp_rtt_seconds summary\n";
+  for (const auto& t : targets) {
+    if (t.health && t.health->ampRttSamples && t.health->ampRttSumMs) {
+      out << "pp_ledger_amp_rtt_seconds_sum{node=\"" << label(t.node) << "\"} "
+          << number(static_cast<double>(*t.health->ampRttSumMs) / 1000.0) << "\n";
+      out << "pp_ledger_amp_rtt_seconds_count{node=\"" << label(t.node) << "\"} "
+          << number(static_cast<double>(*t.health->ampRttSamples)) << "\n";
+    }
+  }
   return out.str();
 }
 

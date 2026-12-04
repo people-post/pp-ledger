@@ -2,6 +2,7 @@
 
 #include "ledger/network/InFlightLimit.h"
 #include "amp/L1/DatagramIo.h"
+#include "amp/L1/Endpoint.h"
 #include "amp/link/MeshRuntime.h"
 #include "amp/link/PeerLinkManager.h"
 #include "common/Lifetime.h"
@@ -55,6 +56,8 @@ public:
   virtual std::string listenMultiaddr() const = 0;
   /** The socket's buffers and drops: only a runtime that owns its socket knows them. */
   virtual std::optional<pp::adp::DatagramIoStats> socketStats() const { return std::nullopt; }
+  /** The Amp endpoint's traffic totals (datagrams, bytes, reliable packets, RTT): a runtime that owns its stack. */
+  virtual std::optional<pp::adp::EndpointStats> endpointStats() const { return std::nullopt; }
   /**
    * Runtime-wide settings — advertised protocols, listen addresses, refusing unhandled opens, link
    * limits — are pp-ledger's to set only on its own runtime; a host keeps them (it advertises
