@@ -117,7 +117,8 @@ pp-beacon -d beacon --init --genesis-key genesis1.key --genesis-key genesis2.key
 ```
 
 **Keys: each holder makes its own** (`pp-client keygen -o <name>` writes
-`<name>.key` and `<name>.pub`). The config holds public keys only; the beacon
+`<name>.key` and `<name>.pub`; with `--card-name "<whose, what for>" --role <role>` also `<name>.ppcard`, the key's
+card signed by the key, for whoever builds the genesis: [§ Key cards](#key-cards)). The config holds public keys only; the beacon
 never generates or stores an account's private key. `--genesis-key` (repeat
 for M-of-N) signs the genesis block; the keys must be distinct genesis keys and
 at least its `minSignatures`. To keep them off the beacon host, `--plan-genesis` writes block 0
@@ -339,6 +340,11 @@ pp-client sign-tx -k admin1.key --network-id <id> cert.tx   # each admin, offlin
 pp-client submit-tx -b <relay or beacon> cert.tx
 ```
 
+To hand the signed certificate to nodes out of band (another relay, a node that never sees it commit), write it as
+a `.ppcert`, which `submit-tx` takes as it takes `cert.tx`:
+`pp-client beacon-cert-file cert.tx -o beacon-gen<n>.ppcert` (also from a complete operation file, when the
+admins signed it with `op sign`).
+
 For a new seed chain too, add `pp-client beacon-seed-keygen -o keys/beacon-seed.next.secret` and
 `--seed-anchor <printed anchor> --seed-anchor-epoch <n>` to `mk-beacon-cert`
 ([BEACON_AUTHORITY.md § Seed chain](../contracts/BEACON_AUTHORITY.md#seed-chain)); without one the
@@ -412,3 +418,22 @@ The request queue holds 1024 requests (reads get a further quarter in a
 low-priority lane, at most 16 per peer) and 64 MiB of request bodies. A peer may have 16 requests
 arriving at once; requests other than `BLOCK_ADD` and `TX_ADD` are at most 64 KiB, those two up to
 a block (4 MiB) plus 64 KiB ([AMP_TRANSPORT.md](../contracts/AMP_TRANSPORT.md#protocol)).
+
+## Key cards
+
+A key card (`.ppcard`, pp-specs [contracts/sharing/CARD.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/CARD.md))
+is how a key holder hands over a public key: named, with its role, and signed by the key itself, so nobody can hand
+in a key they do not hold or put another name on someone's key. It never holds a secret. The desktop apps
+(pp-ledger-apps) read and write the same files.
+
+```bash
+pp-client keygen -o kim --card-name "Kim, admin" --role admin        # a new key and its card (kim.ppcard)
+pp-client card make keys/producer.key --name "Miner 3, producer" --role producer -o producer.ppcard   # a key made before
+pp-client card show kim.ppcard                                       # its name, keys and fingerprints
+```
+
+Roles: `admin`, `recovery`, `reserve`, `registrar`, `fee`, `recycle`, `beacon`, `miner`, `producer`, `owner`,
+`operator`. The signature proves the key holder made the card, not who they are: before a key goes into a genesis,
+an operation or a certificate, compare its fingerprint (`card show`, four groups of four characters) with its holder,
+by phone or in person. A card renamed after signing, or signed by another key, shows as refused, with why.
+
