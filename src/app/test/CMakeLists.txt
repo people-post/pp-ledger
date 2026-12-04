@@ -1,0 +1,5 @@
+include(GoogleTest)
+
+add_executable(test_client_cards test_client_cards.cpp)
+target_link_libraries(test_client_cards PRIVATE pp_client_cards GTest::gtest_main)
+gtest_discover_tests(test_client_cards)

@@ -1,6 +1,19 @@
 # Keep historical artifact path: build/app/<binary>
 set(PP_APP_OUTPUT_DIR "${PROJECT_BINARY_DIR}/app")
 
+# pp-client's shared files (.ppcard, .ppcert, .ppop's checks): pp-cpp-core's card alone (cmake/PpCppCore.cmake).
+add_library(pp_client_cards STATIC
+    ClientCards.cpp
+    ClientCards.h
+)
+target_link_libraries(pp_client_cards PUBLIC
+    pp_ledger_common
+    pp_ledger
+    pp_chain
+    pp_operation
+    pp_core_people_card
+)
+
 # Client executable
 add_executable(pp-client
     client.cpp
@@ -14,6 +27,7 @@ target_link_libraries(pp-client PRIVATE
     pp_ledger
     pp_chain
     pp_operation
+    pp_client_cards
     CLI11::CLI11
 )
 set_target_properties(pp-client PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PP_APP_OUTPUT_DIR}")
@@ -71,4 +85,8 @@ if(PP_LEDGER_BUILD_HTTP)
       CLI11::CLI11
   )
   set_target_properties(pp-http PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PP_APP_OUTPUT_DIR}")
+endif()
+
+if(PP_LEDGER_BUILD_TESTS)
+  add_subdirectory(test)
 endif()

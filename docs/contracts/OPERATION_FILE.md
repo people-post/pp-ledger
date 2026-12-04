@@ -6,6 +6,11 @@ it, the signatures collected so far. Normative. The record it carries and its si
 the commands `pp-client op …` (§ Commands). The desktop apps (pp-ledger-apps) read and write the same
 files.
 
+An operation file is one of the shared files (pp-specs [contracts/sharing/FILES.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md)):
+saved as `.ppop` (one saved before as `.json` still reads), it never holds a secret, so it may travel by any channel.
+`pp-client op` reads one only after those checks: a JSON object with `format` and `version`, and no secret's field
+(`seed_b64`, a private key, …) at any depth.
+
 ## Flow
 
 ```text

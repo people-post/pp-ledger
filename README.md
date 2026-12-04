@@ -76,7 +76,7 @@ sudo apt-get install -y \
   cmake
 ```
 
-Shared C++ foundation comes from **pp-cpp-common** (`pp_common`: Logger, Module, Roe, Serialize, Value/Meta/JSON, …). Crypto comes from **pp-cpp-crypto** (`pp_crypto`: libsodium + ML-DSA-65 / ML-KEM-768). Both are fetched via CMake FetchContent (release tags pinned in `cmake/PpCppCommon.cmake` and `cmake/PpCppCrypto.cmake`). Optional override: `-DPP_CPP_COMMON_SOURCE_DIR=…` / `-DPP_CPP_CRYPTO_SOURCE_DIR=…`. No system `libsodium-dev` or `nlohmann-json3-dev` required.
+Shared C++ foundation comes from **pp-cpp-common** (`pp_common`: Logger, Module, Roe, Serialize, Value/Meta/JSON, …). Crypto comes from **pp-cpp-crypto** (`pp_crypto`: libsodium + ML-DSA-65 / ML-KEM-768). Both are fetched via CMake FetchContent (release tags pinned in `cmake/PpCppCommon.cmake` and `cmake/PpCppCrypto.cmake`). Optional override: `-DPP_CPP_COMMON_SOURCE_DIR=…` / `-DPP_CPP_CRYPTO_SOURCE_DIR=…`. `pp-client`'s key cards and certificate files (`.ppcard`, `.ppcert`) come from **pp-cpp-core**'s card alone (`cmake/PpCppCore.cmake`; `-DPP_CPP_CORE_SOURCE_DIR=…`), which only the apps fetch. No system `libsodium-dev` or `nlohmann-json3-dev` required.
 
 ### Build
 
