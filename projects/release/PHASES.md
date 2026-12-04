@@ -15,7 +15,8 @@ Order of work only; status in [CURRENT_STATE.md](CURRENT_STATE.md).
 
 ## R2 — Compatibility tests
 
-- [ ] Build identity: each node says its release and commit (`STATUS`, `pp-client health`, pp-http `/metrics`), so
+- [x] Build identity: each node says its release, commit and tag (`HEALTH`, so `pp-client health`, and pp-http
+      `/metrics` as `pp_ledger_build_info`; [NODE_METRICS.md](../../docs/contracts/NODE_METRICS.md#build-identity)), so
       operators and the mixed-version tests see who runs what
 - [ ] Frozen chains: a chain made by each release (blocks, a checkpoint, the node files) kept in the repo; every later
       release loads, replays and verifies it in ctest. The first is made by 2.0.0's candidate
