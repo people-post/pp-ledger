@@ -123,8 +123,10 @@ What each release writes and reads. A row changes in the PR that changes the for
 | RPC envelope (`Request` / `Response`) | [AMP_TRANSPORT](../contracts/AMP_TRANSPORT.md) | 2 | 1, 2 |
 | Amp wire, addresses | pp-cpp-amp | 2, `/adp/2/` | 2, `/adp/2/` |
 | Node files (`SignedTip`, `RewindReport`, `Equivocation`) | [LEDGER_STORAGE](../contracts/LEDGER_STORAGE.md) | 1 | 1 |
-| Operation file | [OPERATION_FILE](../contracts/OPERATION_FILE.md) | 1 | 1 |
+| Operation file (`.ppop`; `.json` before it) | [OPERATION_FILE](../contracts/OPERATION_FILE.md) | 1 | 1 |
 | Key backup | [KEY_BACKUP](../contracts/KEY_BACKUP.md) | 1 | 1 |
+| Key card (`.ppcard`, `pp-card`; pp-client) | pp-specs [CARD](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/CARD.md) | 1 | 1; the earlier `pp-ledger-apps-keycard` 1 and `pp-relay-operator-request` 1, as keys their holders did not sign |
+| Certificate file (`.ppcert`, `pp-certificate`; pp-client) | pp-specs [FILES](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md) | 1, kind `beacon-certificate` | 1, kind `beacon-certificate` (submit-tx) |
 
 Networks ([RL009](../../projects/release/DECISIONS.md#rl009--three-networks-devnet-testnet-then-mainnet-long-after)):
 the public ones. Every release runs on the testnet before mainnet. (The devnet is ours: dev images, reset at will, not
