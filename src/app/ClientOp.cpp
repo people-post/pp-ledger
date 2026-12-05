@@ -1,4 +1,5 @@
 #include "ClientOp.h"
+#include "ClientCards.h"
 
 #include "ledger/client/AccountAttachment.h"
 #include "ledger/client/AccountIds.h"
@@ -137,8 +138,18 @@ pp::Roe<std::vector<op::Payment>> readPayments(const std::string& path) {
   return payments;
 }
 
+/** An operation file (`.ppop`, or `.json` saved before it), read after the shared files' checks (never a secret). */
 pp::Roe<op::Operation> loadChecked(const std::string& path) {
-  auto operation = op::load(path);
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return pp::Error(path + ": cannot read it");
+  }
+  std::ostringstream text;
+  text << in.rdbuf();
+  if (auto shared = pp::ledger::cards::checkSharedFile(text.str()); !shared) {
+    return pp::Error(path + ": " + shared.error().message);
+  }
+  auto operation = op::fromJson(text.str());
   if (!operation) {
     return pp::Error(path + ": " + operation.error().message);
   }

@@ -14,6 +14,7 @@ Every account holder makes its own keys; the beacon only receives public keys.
 cd build
 # Each holder, on their own machine (genesis: 3 holders, any 2 sign):
 ./app/pp-client keygen -o genesis1     # genesis2, genesis3, reserve, registrar, fee, recycle likewise
+# (add --card-name "<whose>" --role admin for a key card to hand the coordinator: CONFIGURATION.md § Key cards)
 ./app/pp-client keygen -o recovery1    # recovery set: different holders than the genesis keys
 mkdir -p beacon
 ./app/pp-beacon -d beacon --init       # writes a beacon/init-config.json template and stops

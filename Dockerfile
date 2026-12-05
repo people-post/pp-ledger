@@ -1,5 +1,6 @@
 # Match GitHub Actions CI (ubuntu-latest → Ubuntu 24.04 / noble).
-# Dependencies (pp-cpp-common / -crypto / -amp) come via FetchContent pins in cmake/.
+# Dependencies (pp-cpp-common / -crypto / -amp, and pp-cpp-core's card for pp-client) come via FetchContent pins in
+# cmake/.
 FROM ubuntu:24.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive

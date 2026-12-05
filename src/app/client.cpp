@@ -1,4 +1,5 @@
 #include "ledger/client/Client.h"
+#include "ClientCards.h"
 #include "ClientOp.h"
 #include "ledger/operation/KeyBackup.h"
 #include "ledger/operation/Operation.h"
@@ -192,6 +193,96 @@ static pp::Roe<std::string> readFileContent(const std::string& path) {
   if (!f)
     return pp::Error(2, "Failed to read file: " + path);
   return oss.str();
+}
+
+static int64_t nowMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+/** A key card (`.ppcard`, pp-specs contracts/sharing/CARD.md) for the key pair, signed by it, written to a new file. */
+static int writeKeyCard(const std::string& name, const std::string& role, const std::string& privateKey,
+                        const std::string& publicKey, const std::string& outputPath) {
+  auto json = pp::ledger::cards::keyCardJson(name, role, privateKey, publicKey, nowMs());
+  if (!json) {
+    std::cerr << "Error: " << json.error().message << "\n";
+    return 1;
+  }
+  if (auto written = pp::ledger::utl::writeToNewFile(outputPath, json.value()); !written) {
+    std::cerr << "Error: " << outputPath << ": " << written.error().message << "\n";
+    return 1;
+  }
+  std::cout << "Key card written: " << outputPath << " (" << role << ", fingerprint "
+            << pp::ledger::operation::fingerprint(publicKey) << "). Hand it to whoever coordinates your role; "
+            << "they compare its fingerprint with you.\n";
+  return 0;
+}
+
+/** card make: a key card for a key made before (a beacon's signing key, a miner's producer key). */
+static int runCardMake(const std::string& keyPath, const std::string& name, const std::string& role,
+                       const std::string& outputPath) {
+  auto privateKey = pp::ledger::utl::readPrivateKey(keyPath, "");
+  auto publicKey = privateKey ? pp::ledger::network::PublicKeyFromPrivateKey(privateKey.value())
+                              : pp::Roe<std::string>(pp::Error("not read"));
+  if (!privateKey || !publicKey) {
+    std::cerr << "Error: " << keyPath << ": not an ML-DSA-65 private key file\n";
+    return 1;
+  }
+  return writeKeyCard(name, role, privateKey.value(), publicKey.value(), outputPath);
+}
+
+/** card show: what a card file says, for a person to check before using its keys. */
+static int runCardShow(const std::string& path) {
+  auto content = readFileContent(path);
+  if (!content) {
+    std::cerr << "Error: " << content.error().message << "\n";
+    return 1;
+  }
+  auto shown = pp::ledger::cards::describeCardFile(content.value(), nowMs());
+  if (!shown) {
+    std::cerr << "Error: " << path << ": " << shown.error().message << "\n";
+    return 1;
+  }
+  std::cout << shown.value();
+  return 0;
+}
+
+/**
+ * beacon-cert-file: a signed beacon certificate as a `.ppcert` (FILES.md § The certificate file), to hand to nodes out
+ * of band (submit-tx takes it). From mk-beacon-cert's record signed with sign-tx, or a complete operation file.
+ */
+static int runBeaconCertFile(const std::string& inputPath, const std::string& outputPath) {
+  auto content = readFileContent(inputPath);
+  if (!content) {
+    std::cerr << "Error: " << content.error().message << "\n";
+    return 1;
+  }
+  pp::Roe<TxRecord> record = pp::Error("not read");
+  if (pp::ledger::cards::checkSharedFile(content.value())) {
+    auto operation = pp::ledger::operation::fromJson(content.value());
+    if (!operation) {
+      std::cerr << "Error: " << inputPath << ": " << operation.error().message << "\n";
+      return 1;
+    }
+    record = pp::ledger::operation::signedRecord(operation.value());
+  } else {
+    record = pp::ledger::utl::binaryUnpack<TxRecord>(content.value());
+  }
+  if (!record) {
+    std::cerr << "Error: " << inputPath << ": " << record.error().message << "\n";
+    return 1;
+  }
+  auto file = pp::ledger::cards::beaconCertificateFile(record.value());
+  if (!file) {
+    std::cerr << "Error: " << inputPath << ": " << file.error().message << "\n";
+    return 1;
+  }
+  if (auto written = pp::ledger::utl::writeToNewFile(outputPath, file.value()); !written) {
+    std::cerr << "Error: " << outputPath << ": " << written.error().message << "\n";
+    return 1;
+  }
+  std::cout << "Beacon certificate written: " << outputPath << " (hand it to a node with submit-tx)\n";
+  return 0;
 }
 
 static int runMkTx(uint64_t fromWalletId, uint64_t toWalletId, uint64_t amount, const std::string& outputPath) {
@@ -719,7 +810,9 @@ static int runSubmitTx(pp::ledger::Client& client, const std::string& filePath) 
     std::cerr << "Error: " << content.error().message << "\n";
     return 1;
   }
-  auto recResult = pp::ledger::utl::binaryUnpack<TxRecord>(*content);
+  // A `.ppcert` beacon certificate (beacon-cert-file), else a packed record (mk-*, sign-tx).
+  auto certificate = pp::ledger::cards::beaconCertificateFromFile(*content);
+  auto recResult = certificate ? std::move(*certificate) : pp::ledger::utl::binaryUnpack<TxRecord>(*content);
   if (!recResult) {
     std::cerr << "Error: Invalid tx record file: " << recResult.error().message << "\n";
     return 1;
@@ -831,6 +924,32 @@ int main(int argc, char* argv[]) {
   std::string keygenOut;
   keygen->add_option("-o,--out", keygenOut,
                      "Write <name>.key (private, hex, 0600) and <name>.pub (public, hex); never overwrites");
+  std::string keygenCardName;
+  std::string keygenRole;
+  keygen->add_option("--card-name", keygenCardName,
+                     "Also write <name>.ppcard, the key's card signed by it, under this name (with -o and --role)");
+  keygen->add_option("--role", keygenRole,
+                     "The key's role on its card: admin, recovery, reserve, registrar, fee, recycle, beacon, miner, "
+                     "producer, owner, operator");
+
+  // Local commands: key cards (pp-specs contracts/sharing/CARD.md) — a key's public key, named, with its role,
+  // signed by the key itself, for whoever builds the operations or the genesis it is in.
+  auto* card_cmd = app.add_subcommand("card", "Key cards (.ppcard): make one for a key, or show what one says");
+  auto* card_make_cmd = card_cmd->add_subcommand("make", "Make the key card of a key file, signed by that key");
+  std::string cardMakeKey;
+  std::string cardMakeName;
+  std::string cardMakeRole;
+  std::string cardMakeOut;
+  card_make_cmd->add_option("key", cardMakeKey, "Private key file (hex, as keygen writes it)")->required();
+  card_make_cmd->add_option("--name", cardMakeName, "The card's name: whose key, what for (1 to 64 characters)")
+      ->required();
+  card_make_cmd->add_option("--role", cardMakeRole, "The key's role (admin, beacon, producer, owner, …)")->required();
+  card_make_cmd->add_option("-o,--out", cardMakeOut, "The card to write (.ppcard; never overwritten)")->required();
+  auto* card_show_cmd =
+      card_cmd->add_subcommand("show", "Show a card's name, keys and fingerprints, and what it dropped");
+  std::string cardShowFile;
+  card_show_cmd->add_option("file", cardShowFile, "Card file (.ppcard)")->required();
+  card_cmd->require_subcommand(1);
 
   // Local commands: key backups (docs/contracts/KEY_BACKUP.md) — a key file to and from the backup
   // wallets exchange.
@@ -1167,6 +1286,15 @@ int main(int argc, char* argv[]) {
   std::string submit_tx_file;
   submit_tx_cmd->add_option("file", submit_tx_file, "Signed transaction file")->required();
 
+  // beacon-cert-file: a signed beacon certificate as a .ppcert, handed to nodes out of band
+  auto* beacon_cert_file_cmd = app.add_subcommand(
+      "beacon-cert-file", "Write a signed beacon certificate (sign-tx's, or a complete operation) as a .ppcert file");
+  std::string beaconCertIn;
+  std::string beaconCertOut;
+  beacon_cert_file_cmd->add_option("file", beaconCertIn, "Signed certificate (mk-beacon-cert + sign-tx) or operation")
+      ->required();
+  beacon_cert_file_cmd->add_option("-o,--out", beaconCertOut, "The .ppcert to write (never overwritten)")->required();
+
   OpCommands op_cmds(app);
 
   CLI11_PARSE(app, argc, argv);
@@ -1252,6 +1380,14 @@ int main(int argc, char* argv[]) {
   }
 
   if (keygen->parsed()) {
+    if (keygenCardName.empty() != keygenRole.empty() || (!keygenCardName.empty() && keygenOut.empty())) {
+      std::cerr << "Error: a key card needs -o, --card-name and --role together\n";
+      return 1;
+    }
+    if (!keygenRole.empty() && !pp::ledger::cards::isRole(keygenRole)) {
+      std::cerr << "Error: no key role " << keygenRole << "\n";
+      return 1;
+    }
     auto pair = pp::ledger::utl::mlDsaGenerate();
     if (!pair.isOk()) {
       std::cerr << "Error: " << pair.error().message << "\n";
@@ -1271,6 +1407,9 @@ int main(int argc, char* argv[]) {
         return 1;
       }
       std::cout << "Wrote " << keygenOut << ".key (keep secret) and " << keygenOut << ".pub\n";
+      if (!keygenCardName.empty()) {
+        return writeKeyCard(keygenCardName, keygenRole, pair->privateKey, pair->publicKey, keygenOut + ".ppcard");
+      }
       return 0;
     }
     std::cout << "ML-DSA-65 key pair generated.\n";
@@ -1283,6 +1422,16 @@ int main(int argc, char* argv[]) {
 
   if (seed_keygen_cmd->parsed()) {
     return runBeaconSeedKeygen(seedKeygenOut, seedKeygenLength);
+  }
+
+  if (card_make_cmd->parsed()) {
+    return runCardMake(cardMakeKey, cardMakeName, cardMakeRole, cardMakeOut);
+  }
+  if (card_show_cmd->parsed()) {
+    return runCardShow(cardShowFile);
+  }
+  if (beacon_cert_file_cmd->parsed()) {
+    return runBeaconCertFile(beaconCertIn, beaconCertOut);
   }
 
   // Handle mk-tx (no server connection needed)
