@@ -70,14 +70,18 @@ pp::Roe<std::string> keyCardJson(const std::string& name, const std::string& rol
     return pp::Error("A card's name is 1 to 64 characters, with no line break");
   }
   if (!isRole(role)) {
-    return pp::Error("No key role " + role + " (admin, recovery, reserve, registrar, fee, recycle, beacon, miner, "
+    return pp::Error("No key role " + role +
+                     " (admin, recovery, reserve, registrar, fee, recycle, beacon, miner, "
                      "producer, owner, operator)");
   }
   auto typed = pp::core::TypedSigningPublicKey(bytesOf(publicKey));
   if (!typed) {
     return typed.error();
   }
-  pp::core::CardLedgerKey key{.role = role, .public_key = std::move(typed.value()), .issued_at = nowMs};
+  pp::core::CardLedgerKey key;
+  key.role = role;
+  key.public_key = std::move(typed.value());
+  key.issued_at = nowMs;
   const auto sign = [&privateKey](const pp::core::ByteVector& bytes) -> pp::Roe<pp::core::ByteVector> {
     auto signature = utl::mlDsaSign(privateKey, textOf(bytes));
     if (!signature) {
@@ -100,8 +104,7 @@ pp::Roe<std::string> describeCardFile(const std::string& text, int64_t nowMs) {
     return read.error();
   }
   std::ostringstream out;
-  out << "Card: " << (read.value().card.name.empty() ? "(no name: an earlier file)" : read.value().card.name)
-      << "\n";
+  out << "Card: " << (read.value().card.name.empty() ? "(no name: an earlier file)" : read.value().card.name) << "\n";
   for (const auto& entry : read.value().card.entries) {
     out << "  " << describeEntry(entry) << "\n";
   }
@@ -124,12 +127,12 @@ pp::Roe<std::string> beaconCertificateFile(const Ledger::Record& record) {
   if (!tx || !certificate.ltsFromString(tx.value().meta)) {
     return pp::Error("the beacon certificate does not read");
   }
-  pp::core::CertificateFile file{
-      .kind = pp::core::kCertificateKindBeacon,
-      .note = "beacon certificate, network " + certificate.networkId + ", generation " +
-              std::to_string(certificate.generation) + ", key " + operation::fingerprint(certificate.publicKey) +
-              ", " + std::to_string(record.signatures.size()) + " signature(s)",
-      .certificate = bytesOf(utl::binaryPack(record))};
+  pp::core::CertificateFile file{.kind = pp::core::kCertificateKindBeacon,
+                                 .note = "beacon certificate, network " + certificate.networkId + ", generation " +
+                                         std::to_string(certificate.generation) + ", key " +
+                                         operation::fingerprint(certificate.publicKey) + ", " +
+                                         std::to_string(record.signatures.size()) + " signature(s)",
+                                 .certificate = bytesOf(utl::binaryPack(record))};
   return pp::core::CertificateFileJson(file);
 }
 
@@ -143,7 +146,8 @@ std::optional<pp::Roe<Ledger::Record>> beaconCertificateFromFile(const std::stri
     return pp::Roe<Ledger::Record>(file.error());
   }
   if (file.value().kind != pp::core::kCertificateKindBeacon) {
-    return pp::Roe<Ledger::Record>(pp::Error("a " + file.value().kind + " file: only a beacon-certificate is submitted"));
+    return pp::Roe<Ledger::Record>(
+        pp::Error("a " + file.value().kind + " file: only a beacon-certificate is submitted"));
   }
   auto record = utl::binaryUnpack<Ledger::Record>(textOf(file.value().certificate));
   if (!record || record.value().type != Ledger::T_BEACON_CERT) {
