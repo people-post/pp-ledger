@@ -6,6 +6,8 @@
 #include "ledger/client/AccountIds.h"
 #include "ledger/common/Utilities.h"
 
+#include "crypto/MlDsa.h"
+
 #include <gtest/gtest.h>
 
 #include <set>
@@ -528,6 +530,18 @@ TEST(OperationTest, AmountsAreGroupedByThousands) {
   EXPECT_EQ(groupDigits(999), "999");
   EXPECT_EQ(groupDigits(1000), "1,000");
   EXPECT_EQ(groupDigits(1073741824), "1,073,741,824");
+}
+
+// pp-specs vectors/card_vectors.json, fingerprints.keys: operator-1 and operator-2.
+TEST(OperationTest, AFingerprintIsTheCardFingerprint) {
+  const auto key = [](uint8_t seedByte) {
+    const auto pair =
+        pp::crypto::MlDsa::GenerateKeyPairFromSeed(pp::crypto::ByteVector(pp::crypto::kMlDsa65SeedBytes, seedByte));
+    EXPECT_TRUE(pair);
+    return std::string(pair.value().public_key.begin(), pair.value().public_key.end());
+  };
+  EXPECT_EQ(fingerprint(key(0x01)), "8c1b-ed17-c668-92a4");
+  EXPECT_EQ(fingerprint(key(0x02)), "12c5-1e48-3c05-ca0b");
 }
 
 } // namespace

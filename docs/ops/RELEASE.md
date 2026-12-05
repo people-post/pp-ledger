@@ -2,8 +2,9 @@
 
 **Tier:** ops
 
-A release is the nodes' image and binaries (`pp-beacon`, `pp-relay`, `pp-miner`, `pp-client`, `pp-http`) and the
-tag pp-browser (pp-node's ledger role) and pp-ledger-apps pin. The first is **2.0.0**
+A release is the nodes' image and binaries (`pp-beacon`, `pp-relay`, `pp-miner`, `pp-client`, `pp-http`). What
+pp-node (its ledger role) and pp-ledger-apps build against is the library, which has its own tags, `lib-vX.Y.Z`
+([§ Library tags](#library-tags), [RL013](../../projects/release/DECISIONS.md#rl013--the-library-has-its-own-tags-lib-vxyz-consumers-pin-those)). The first is **2.0.0**
 ([RL004](../../projects/release/DECISIONS.md#rl004--the-first-release-is-200)). The `release/v1.0.0` … `release/v1.8.1`
 tags before it were development pins, cut on `main`, and are no longer taken by the release workflow.
 
@@ -41,12 +42,26 @@ its release branch (same X.Y).
 
 `-rc.<n>` counts from 1 within a version. The guard refuses `vX.Y.Z-rc.<n>` once `vX.Y.Z` exists.
 
+Every node says what it runs: the candidate's `X.Y.Z`, commit and tag, on `HEALTH` (`pp-client health`) and as
+`pp_ledger_build_info` on `/metrics` ([NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)):
+release.yml passes them into the image build.
+
 **Dev images:** Actions → **release** → Run workflow with a ref on main (refused otherwise). It pushes
 `pp-ledger:0.0.0-dev.<sha>` and runs the image smoke. No tag, no GitHub release, never `latest`.
 
-**Pins** ([RL005](../../projects/release/DECISIONS.md#rl005--consumers-pin-candidates-on-main-releases-on-release-branches)):
-pp-browser's and pp-ledger-apps' `main` may pin a candidate (`vX.Y.Z-rc.<n>`) or a release; their release branches
-pin releases only.
+## Library tags
+
+| Tag | On | What happens |
+|-----|----|--------------|
+| `lib-vX.Y.Z` | `main` (or a release branch, for a fix a consumer's release branch needs) | Nothing runs and nothing is published: a pin for pp-node and pp-ledger-apps. Semver on the library's API (`include/ledger/`, the CMake targets, `pp::ledger`) |
+
+Tag it once main's build passed: `git tag -a lib-vX.Y.Z <commit> -m "pp-ledger library X.Y.Z" && git push origin
+lib-vX.Y.Z`. A ruleset keeps `lib-v*` tags from being moved or deleted.
+
+**Pins** ([RL013](../../projects/release/DECISIONS.md#rl013--the-library-has-its-own-tags-lib-vxyz-consumers-pin-those)):
+pp-node's and pp-ledger-apps' `main` pin any `lib-v*` tag; their release branches pin only one whose commit a released
+`vX.Y.Z` contains (`git merge-base --is-ancestor lib-vA.B.C vX.Y.Z`), which their CI checks. When a release changes the
+library, its commit gets a `lib-v*` tag too.
 
 ## Maintainer flow
 

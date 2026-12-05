@@ -2,8 +2,9 @@
 # The library layout (docs/architecture/FOLDER_DEPENDENCY.md § Includes):
 #   public   include/ledger/<folder>/X.h   included as "ledger/<folder>/X.h" — by anyone
 #   private  src/<folder>/X.h              included as "<folder>/X.h" — by this repo's sources only
-# A quoted include is one of those, a dependency's ("common/…" "crypto/…" "amp/…": pp-cpp-common /
-# pp-cpp-crypto / pp-cpp-amp), or a file beside its includer (an app's or a test's own header). A
+# A quoted include is one of those, a dependency's ("common/…" "crypto/…" "amp/…" "core/…": pp-cpp-common /
+# pp-cpp-crypto / pp-cpp-amp / pp-cpp-core, whose card pp-client links), a header the build writes ("generated/…": cmake/PpLedgerBuildInfo.cmake), or a file
+# beside its includer (an app's or a test's own header). A
 # public header includes public headers and dependencies only. The vendored CLI11 and cpp-httplib
 # (src/cli, src/http) are not checked.
 set -euo pipefail
@@ -16,7 +17,7 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
-external = ("common/", "crypto/", "amp/")
+external = ("common/", "crypto/", "amp/", "core/", "generated/")
 fail = 0
 for base in (root / "include", root / "src"):
     for path in sorted(base.rglob("*")):

@@ -275,7 +275,10 @@ successor. Every node keeps the highest one it sees:
   forward it, kept or not (when forwarding fails, the reply still says it was kept); the beacon
   keeps it and pools it (a beacon that stood down keeps it only), and refuses one that is not
   above the generation in force or held. An operator hands a node a certificate file with
-  `pp-client submit-tx` to that node.
+  `pp-client submit-tx` to that node: the signed record, or the same bytes as a `.ppcert`
+  (`pp-client beacon-cert-file`; kind `beacon-certificate`, pp-specs
+  [contracts/sharing/FILES.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md)), which
+  any channel may carry: the node verifies it against genesis and the admin set either way.
 - **Kept** (`Chain::offerCertificate`): verified against the node's own committed state as above;
   kept if its generation is above both the one in force and the one held (another certificate for
   the generation held is refused with a warning: the first stays). The record is written to

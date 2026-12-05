@@ -44,6 +44,7 @@ Kubernetes secrets); setting both is an error. Lists take commas or newlines.
 | `PP_BEACON_SIGNING_NEXT_KEY` `[_FILE]` | beacon | a key staged for a rotation, instead of `keys/beacon-signing.next.*` |
 | `PP_HTTP_PORT`, `PP_HTTP_BIND`, `PP_HTTP_CORS_ORIGIN`, `PP_HTTP_BEACON`, `PP_HTTP_MINER` | pp-http | `--port`, `--bind`, `--cors-origin`, `--beacon`, `--miner` |
 | `PP_HTTP_METRICS_TARGETS` | pp-http | `--metrics-target` (list of `NAME=MULTIADDR`: more nodes on `/metrics`) |
+| `PP_HTTP_METRICS_ONLY` | pp-http | `--metrics-only`: serve only `/metrics` for the `--metrics-target` nodes, no `--beacon` or `--miner` (a per-host exporter, [NODE_METRICS.md § Per-host exporter](../contracts/NODE_METRICS.md#per-host-exporter)) |
 
 A command-line option given explicitly wins over its variable. Peer ids can be worked out before
 anything starts: `pp-client peer-id <key>` prints the peer id and public key of a private key (hex
@@ -72,6 +73,9 @@ to `allowedPeers` (it tells a caller only what `STATUS` does, plus readiness). H
 | `links`, `minerPeers` | Peer links held (at most `maxLinks`); peers that registered a miner through the node in the last 10 minutes (trusted: their requests go first) |
 | `udpReceiveBufferBytes`, `udpReceiveDrops` | The UDP socket's receive buffer as the OS granted it ([`udpBufferBytes`](#udpbufferbytes-any-role)), and the datagrams the OS dropped for want of room since the start (Linux): any growth under load means the buffer is too small |
 | `blocksSealed`, `blocksCommitted`, `blocksAbandoned`, `lastSealDelayMs` | Miner: blocks it produced, committed on the beacon's signed tip, taken by no upstream; how long after its slot ended it sealed the last |
+| `version`, `commit`, `tag` | What the node runs ([NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)) |
+| `startTimeSeconds`, `cpuMs`, `threads`, `openFds` | Its process: start (Unix seconds), CPU time, threads, open file descriptors (where the platform tells) |
+| `ampTxDatagrams`, `ampTxBytes`, `ampRxDatagrams`, `ampRxBytes`, `ampRxRejected`, `ampReliableSent`, `ampRetransmits`, `ampReliableLost`, `ampRttSamples`, `ampRttSumMs` | Its Amp transport from the start: datagrams and bytes each way, datagrams rejected, reliable packets sent, retransmitted and lost, round trips measured and their sum |
 | `txPoolRecords`, `txPoolBytes`, `txPoolOldestAgeSeconds`, `txPoolAdded`, `txPoolDuplicates`, `txPoolFull`, `txPoolSenderFull`, `txPoolExpired`, `txPoolIncluded`, `txPoolDropped` | Beacon: its transaction pool now, and what became of submitted transactions (`SenderFull`: its payer had its share pooled; `Dropped`: could no longer apply after a block) |
 
 A node answers `HEALTH` from the moment it listens, before a relay or miner's startup sync: a node
@@ -83,10 +87,11 @@ address:
 |------|-----|
 | `pp-client --host-file <work dir>/listen.multiaddr health` | Prints the JSON; exit 0 when live. `--ready`: exit 0 only when also ready. The image's `HEALTHCHECK`; a Kubernetes `exec` liveness / readiness probe |
 | pp-http `GET /api/beacon/health`, `GET /api/miner/health` | The JSON of its `--beacon` / `--miner`: `200` when the node answered (see `ready`), `502` when not |
-| pp-http `GET /metrics` | Prometheus text for its `--beacon` (`node="beacon"`), `--miner` (`node="miner"`) and each `--metrics-target NAME=MULTIADDR` (`node="NAME"`), asked in parallel: `pp_ledger_info{node,role,peer_id,network}`, `pp_ledger_up` (0 when the node did not answer or is not live), `pp_ledger_ready`, `pp_ledger_next_block_id`, `pp_ledger_upstream_next_block_id`, `pp_ledger_sync_lag_blocks`, `pp_ledger_last_sync_age_seconds`, `pp_ledger_signed_tip_height`, `pp_ledger_beacon_generation`, `pp_ledger_halted`, `pp_ledger_recovery_pending`, `pp_ledger_standing_down`, `pp_ledger_request_queue_depth`, `pp_ledger_report_age_seconds`; load counters `pp_ledger_requests_total`, `pp_ledger_request_wait_seconds_total`, `pp_ledger_request_service_seconds_total` (label `type`, e.g. `tx_add`), `pp_ledger_requests_busy_total`, `_refused_total`, `_expired_total`, `pp_ledger_loop_turns_slow_total`, `pp_ledger_loop_turn_max_seconds`, `pp_ledger_resident_memory_bytes`, `pp_ledger_udp_receive_buffer_bytes`, `pp_ledger_udp_receive_drops_total`, `pp_ledger_links`, `pp_ledger_miner_peers`; miner `pp_ledger_blocks_sealed_total`, `_committed_total`, `_abandoned_total`, `pp_ledger_last_seal_delay_seconds`; beacon `pp_ledger_tx_pool_records`, `_bytes`, `_oldest_age_seconds`, `pp_ledger_tx_pool_added_total`, `_duplicates_total`, `_full_total`, `_sender_full_total`, `_expired_total`, `_included_total`, `_dropped_total` |
+| pp-http `GET /metrics` | Prometheus text for its `--beacon` (`node="beacon"`), `--miner` (`node="miner"`) and each `--metrics-target NAME=MULTIADDR` (`node="NAME"`), asked in parallel: every series and its rules in [NODE_METRICS.md](../contracts/NODE_METRICS.md) (`pp_ledger_*`: identity and build, readiness and sync, load, transport, process, the miner's blocks, the beacon's pool) |
 
 Prometheus scrapes pp-http, not the nodes; one pp-http can watch a whole deployment with
-`--metrics-target` (it needs no `allowedPeers` entry for `HEALTH`).
+`--metrics-target` (it needs no `allowedPeers` entry for `HEALTH`), or, as deployments do, one beside each node in
+`--metrics-only` mode, scraped by that host's collector.
 
 ## `init-config.json` (beacon, genesis)
 
@@ -112,7 +117,8 @@ pp-beacon -d beacon --init --genesis-key genesis1.key --genesis-key genesis2.key
 ```
 
 **Keys: each holder makes its own** (`pp-client keygen -o <name>` writes
-`<name>.key` and `<name>.pub`). The config holds public keys only; the beacon
+`<name>.key` and `<name>.pub`; with `--card-name "<whose, what for>" --role <role>` also `<name>.ppcard`, the key's
+card signed by the key, for whoever builds the genesis: [§ Key cards](#key-cards)). The config holds public keys only; the beacon
 never generates or stores an account's private key. `--genesis-key` (repeat
 for M-of-N) signs the genesis block; the keys must be distinct genesis keys and
 at least its `minSignatures`. To keep them off the beacon host, `--plan-genesis` writes block 0
@@ -334,6 +340,11 @@ pp-client sign-tx -k admin1.key --network-id <id> cert.tx   # each admin, offlin
 pp-client submit-tx -b <relay or beacon> cert.tx
 ```
 
+To hand the signed certificate to nodes out of band (another relay, a node that never sees it commit), write it as
+a `.ppcert`, which `submit-tx` takes as it takes `cert.tx`:
+`pp-client beacon-cert-file cert.tx -o beacon-gen<n>.ppcert` (also from a complete operation file, when the
+admins signed it with `op sign`).
+
 For a new seed chain too, add `pp-client beacon-seed-keygen -o keys/beacon-seed.next.secret` and
 `--seed-anchor <printed anchor> --seed-anchor-epoch <n>` to `mk-beacon-cert`
 ([BEACON_AUTHORITY.md § Seed chain](../contracts/BEACON_AUTHORITY.md#seed-chain)); without one the
@@ -407,3 +418,22 @@ The request queue holds 1024 requests (reads get a further quarter in a
 low-priority lane, at most 16 per peer) and 64 MiB of request bodies. A peer may have 16 requests
 arriving at once; requests other than `BLOCK_ADD` and `TX_ADD` are at most 64 KiB, those two up to
 a block (4 MiB) plus 64 KiB ([AMP_TRANSPORT.md](../contracts/AMP_TRANSPORT.md#protocol)).
+
+## Key cards
+
+A key card (`.ppcard`, pp-specs [contracts/sharing/CARD.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/CARD.md))
+is how a key holder hands over a public key: named, with its role, and signed by the key itself, so nobody can hand
+in a key they do not hold or put another name on someone's key. It never holds a secret. The desktop apps
+(pp-ledger-apps) read and write the same files.
+
+```bash
+pp-client keygen -o kim --card-name "Kim, admin" --role admin        # a new key and its card (kim.ppcard)
+pp-client card make keys/producer.key --name "Miner 3, producer" --role producer -o producer.ppcard   # a key made before
+pp-client card show kim.ppcard                                       # its name, keys and fingerprints
+```
+
+Roles: `admin`, `recovery`, `reserve`, `registrar`, `fee`, `recycle`, `beacon`, `miner`, `producer`, `owner`,
+`operator`. The signature proves the key holder made the card, not who they are: before a key goes into a genesis,
+an operation or a certificate, compare its fingerprint (`card show`, four groups of four characters) with its holder,
+by phone or in person. A card renamed after signing, or signed by another key, shows as refused, with why.
+

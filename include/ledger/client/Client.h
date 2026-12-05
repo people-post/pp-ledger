@@ -489,6 +489,12 @@ public:
 
     Meta ltsToMeta() const;
     Roe<bool> ltsFromMeta(const Meta& meta);
+    /**
+     * For people and JSON (pp-client status, pp-http /api/beacon/state): ltsToMeta() with its binary
+     * fields (headHash and the packed signedTip, certificate, equivocation, rewound, recovery) as
+     * 0x-prefixed hex. Not read back: the wire stays ltsToMeta().
+     */
+    Meta toJsonMeta() const;
   };
 
   /**
@@ -552,6 +558,26 @@ public:
     std::optional<uint64_t> txPoolIncluded;   ///< left the pool in a committed block
     std::optional<uint64_t> txPoolSenderFull; ///< refused: its payer had its share pooled
     std::optional<uint64_t> txPoolDropped;    ///< removed: could no longer apply after a block
+    // Build: what the node runs (docs/contracts/NODE_METRICS.md § Build identity)
+    std::string version; ///< X.Y.Z for a release or candidate; 0.0.0-dev.<commit> for a dev image; <project>-dev else
+    std::string commit;  ///< the source commit, or "unknown"
+    std::string tag;     ///< the release tag it was built from (vX.Y.Z, vX.Y.Z-rc.N); empty for other builds
+    // Process (where the platform tells)
+    std::optional<int64_t> startTimeSeconds; ///< Unix seconds the process started
+    std::optional<uint64_t> cpuMs;           ///< user + system CPU time, from the start
+    std::optional<uint64_t> threads;         ///< (Linux)
+    std::optional<uint64_t> openFds;         ///< (Linux)
+    // Amp transport (pp-cpp-amp Endpoint), from the start
+    std::optional<uint64_t> ampTxDatagrams;
+    std::optional<uint64_t> ampTxBytes;
+    std::optional<uint64_t> ampRxDatagrams;
+    std::optional<uint64_t> ampRxBytes;
+    std::optional<uint64_t> ampRxRejected;   ///< received datagrams no association took (bad HMAC / decode)
+    std::optional<uint64_t> ampReliableSent; ///< reliable packets sent (first sends)
+    std::optional<uint64_t> ampRetransmits;
+    std::optional<uint64_t> ampReliableLost; ///< given up after the retransmit cap
+    std::optional<uint64_t> ampRttSamples;   ///< round trips measured, and their sum
+    std::optional<uint64_t> ampRttSumMs;
 
     /** A run-loop turn longer than this counts in loopTurnsSlow. */
     static constexpr int64_t kSlowTurnMs = 1000;

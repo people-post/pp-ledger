@@ -6,6 +6,11 @@ it, the signatures collected so far. Normative. The record it carries and its si
 the commands `pp-client op …` (§ Commands). The desktop apps (pp-ledger-apps) read and write the same
 files.
 
+An operation file is one of the shared files (pp-specs [contracts/sharing/FILES.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md)):
+saved as `.ppop` (one saved before as `.json` still reads), it never holds a secret, so it may travel by any channel.
+`pp-client op` reads one only after those checks: a JSON object with `format` and `version`, and no secret's field
+(`seed_b64`, a private key, …) at any depth.
+
 ## Flow
 
 ```text
@@ -142,5 +147,7 @@ Creators take `--valid-for SECONDS` (default 86400; the window opens a minute be
 `--min-signatures` (default: all keys). With a node they read the network id, block 0's hash and
 the signing account's keys and threshold from it (the account's recovery set for what that set signs).
 
-A key's **fingerprint** is the first 16 hex digits of its SHA-256, in groups of four
-(`29ed-2bc7-b246-1936`): what signers compare.
+A key's **fingerprint** is the first 8 bytes of BLAKE2b-256 of the raw public key, as 16 lowercase
+hex digits in groups of four (`8c1b-ed17-c668-92a4`): what signers compare. It is the card's
+fingerprint ([pp-specs `contracts/sharing/CARD.md`](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/CARD.md)),
+so the same key shows the same fingerprint here, on its key card and in the apps.

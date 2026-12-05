@@ -117,6 +117,58 @@ TEST(NodeHealthTest, LoadCountersRoundTripAndRender) {
   EXPECT_EQ(Client::requestTypeName(70000), "type_70000");
 }
 
+// NODE_METRICS § Build identity, process and transport: what the node runs, its process and its Amp traffic travel
+// on HEALTH and render as pp-node's series do (pp_ledger_build_info, pp_ledger_process_*, pp_ledger_amp_*).
+TEST(NodeHealthTest, BuildProcessAndTransportRoundTripAndRender) {
+  auto h = relayHealth(true);
+  h.version = "2.0.0";
+  h.commit = "0123abc";
+  h.tag = "v2.0.0-rc.1";
+  h.startTimeSeconds = 1795743213;
+  h.cpuMs = 12500;
+  h.threads = 9;
+  h.openFds = 31;
+  h.ampTxDatagrams = 100;
+  h.ampRxDatagrams = 90;
+  h.ampTxBytes = 64000;
+  h.ampRxBytes = 50000;
+  h.ampRxRejected = 2;
+  h.ampReliableSent = 40;
+  h.ampRetransmits = 3;
+  h.ampReliableLost = 0;
+  h.ampRttSamples = 4;
+  h.ampRttSumMs = 200;
+  Client::NodeHealth got;
+  ASSERT_TRUE(got.ltsFromMeta(h.ltsToMeta()));
+  EXPECT_EQ(got.version, "2.0.0");
+  EXPECT_EQ(got.commit, "0123abc");
+  EXPECT_EQ(got.tag, "v2.0.0-rc.1");
+  EXPECT_EQ(got.startTimeSeconds, h.startTimeSeconds);
+  EXPECT_EQ(got.cpuMs, 12500u);
+  EXPECT_EQ(got.openFds, 31u);
+  EXPECT_EQ(got.ampRetransmits, 3u);
+  EXPECT_EQ(got.ampReliableLost, 0u) << "none lost is a figure, not an absence";
+
+  const std::string body = renderHealthMetrics({{"relay", got}, {"old", relayHealth(true)}});
+  EXPECT_NE(
+      body.find("pp_ledger_build_info{node=\"relay\",version=\"2.0.0\",commit=\"0123abc\",tag=\"v2.0.0-rc.1\"} 1\n"),
+      std::string::npos);
+  EXPECT_EQ(body.find("pp_ledger_build_info{node=\"old\""), std::string::npos) << "a node that says no version";
+  EXPECT_NE(body.find("pp_ledger_process_start_time_seconds{node=\"relay\"} 1795743213\n"), std::string::npos);
+  EXPECT_NE(body.find("# TYPE pp_ledger_process_cpu_seconds_total counter\n"), std::string::npos);
+  EXPECT_NE(body.find("pp_ledger_process_cpu_seconds_total{node=\"relay\"} 12.500\n"), std::string::npos);
+  EXPECT_NE(body.find("pp_ledger_process_open_fds{node=\"relay\"} 31\n"), std::string::npos);
+  EXPECT_NE(body.find("pp_ledger_amp_datagrams_total{node=\"relay\",direction=\"sent\"} 100\n"), std::string::npos);
+  EXPECT_NE(body.find("pp_ledger_amp_bytes_total{node=\"relay\",direction=\"received\"} 50000\n"), std::string::npos);
+  EXPECT_NE(body.find("pp_ledger_amp_reliable_packets_total{node=\"relay\",event=\"retransmitted\"} 3\n"),
+            std::string::npos);
+  EXPECT_NE(body.find("pp_ledger_amp_reliable_packets_total{node=\"relay\",event=\"lost\"} 0\n"), std::string::npos);
+  EXPECT_NE(body.find("# TYPE pp_ledger_amp_rtt_seconds summary\n"), std::string::npos);
+  EXPECT_NE(body.find("pp_ledger_amp_rtt_seconds_sum{node=\"relay\"} 0.200\n"), std::string::npos);
+  EXPECT_NE(body.find("pp_ledger_amp_rtt_seconds_count{node=\"relay\"} 4\n"), std::string::npos);
+  EXPECT_EQ(body.find("pp_ledger_amp_datagrams_total{node=\"old\""), std::string::npos) << "absent stays absent";
+}
+
 } // namespace
 
 namespace {

@@ -1,5 +1,6 @@
 # Match GitHub Actions CI (ubuntu-latest → Ubuntu 24.04 / noble).
-# Dependencies (pp-cpp-common / -crypto / -amp) come via FetchContent pins in cmake/.
+# Dependencies (pp-cpp-common / -crypto / -amp, and pp-cpp-core's card for pp-client) come via FetchContent pins in
+# cmake/.
 FROM ubuntu:24.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -15,6 +16,12 @@ RUN apt-get update \
 
 WORKDIR /src
 COPY . .
+
+# Build identity (cmake/GenBuildInfo.cmake; docs/contracts/NODE_METRICS.md): the build context has no .git, so
+# release.yml passes the version, commit and tag. Without them a node reports <project>-dev and "unknown".
+ARG PP_LEDGER_RELEASE_VERSION=""
+ARG PP_BUILD_COMMIT=""
+ARG PP_BUILD_TAG=""
 
 RUN cmake -S . -B build \
       -DCMAKE_BUILD_TYPE=Release \

@@ -8,6 +8,7 @@ pp-node / pp-browser): [projects/platform-integration](../../projects/platform-i
 | [pp-cpp-common](https://github.com/people-post/pp-cpp-common) | `Value` / `Object` / `FiFoMap`, JSON, `Logger`, `Module`, `Roe`, binary serialization |
 | [pp-cpp-crypto](https://github.com/people-post/pp-cpp-crypto) | libsodium, ML-DSA, ML-KEM |
 | [pp-cpp-amp](https://github.com/people-post/pp-cpp-amp) | Amp transport: ADP (UDP), MSH handshake, channel mux, link manager |
+| [pp-cpp-core](https://github.com/people-post/pp-cpp-core) | pp-client only: the card and shared files (`pp_core_people_card`, through its `cmake/PpCoreCard.cmake`: no pp-cpp-mesh, curl or OpenSSL). The libraries never link it |
 | **pp-ledger** (this repo) | Standalone ledger: `pp-beacon`, `pp-relay`, `pp-miner`, `pp-client`, optional `pp-http` |
 | pp-browser | Desktop / mobile client and `pp-node` (mesh circuit + media relay). **Does not consume pp-ledger** |
 

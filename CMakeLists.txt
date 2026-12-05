@@ -29,6 +29,11 @@ list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(PpCppCommon)
 include(PpCppCrypto)
 include(PpCppAmp)
+# pp-client's cards (.ppcard, .ppcert): pp-cpp-core's card alone, apps only.
+if(PP_LEDGER_BUILD_APPS)
+  include(PpCppCore)
+endif()
+include(PpLedgerBuildInfo)
 
 set(PP_SRC_DIR "${PROJECT_SOURCE_DIR}/src")
 

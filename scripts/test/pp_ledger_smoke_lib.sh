@@ -1855,9 +1855,13 @@ run_out_of_band_scenario() {
   rm -f "$key.key" "$key.pub"
   "$BUILD_DIR/app/pp-client" keygen -o "$key" >/dev/null || die "pp-client keygen failed"
   cert=$(make_beacon_cert 3 "$key.pub" "$cutover" "$hint")
+  # Out of band, as the admins hand it over: the signed certificate as a .ppcert (pp-specs contracts/sharing).
+  rm -f "${cert%.tx}.ppcert"
+  run_pp_client beacon-cert-file "$cert" -o "${cert%.tx}.ppcert" >/dev/null || die "L-SMOKE-REWIND: beacon-cert-file failed"
+  cert="${cert%.tx}.ppcert"
   reply=$(run_pp_client ${DEBUG_FLAG} -b --host "$(relay_multiaddr)" submit-tx "$cert" 2>&1) ||
     die "L-SMOKE-REWIND: submit-tx failed: ${reply}"
-  echo -e "${CYAN}Handed the relay a generation-3 certificate (cutover ${cutover}; signed tip was ${tip})${NC}"
+  echo -e "${CYAN}Handed the relay a generation-3 certificate as a .ppcert (cutover ${cutover}; signed tip was ${tip})${NC}"
 
   # Every node holding blocks past the cutover rewinds to it by restarting itself, unattended.
   local deadline=$((SECONDS + 60)) rewound=""

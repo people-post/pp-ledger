@@ -93,7 +93,8 @@ embedder needs it, and keep internals out of public headers instead of hiding th
 loop is private `server/RoleLoop.h`, so `RoleRunner.h` needs no server).
 
 Other quoted includes are a dependency's (`common/…` pp-cpp-common, `crypto/…` pp-cpp-crypto,
-`amp/…` pp-cpp-amp) or a file beside its includer (an app's, a test fixture). The vendored CLI11
+`amp/…` pp-cpp-amp, `core/…` pp-cpp-core's card, which only pp-client's `app/ClientCards` links) or a file beside its
+includer (an app's, a test fixture). The vendored CLI11
 and cpp-httplib keep their own (`<CLI/CLI.hpp>`, `<httplib.h>`). `scripts/check/check_includes.sh`
 (CI) holds the line.
 

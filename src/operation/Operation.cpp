@@ -536,7 +536,10 @@ pp::Roe<void> save(const Operation& op, const std::string& path, bool overwrite)
 }
 
 std::string fingerprint(const std::string& publicKey) {
-  const std::string hex = utl::hexEncode(utl::sha256Raw(publicKey)).substr(0, 16);
+  unsigned char hash[32];
+  crypto_generichash(hash, sizeof hash, reinterpret_cast<const unsigned char*>(publicKey.data()), publicKey.size(),
+                     nullptr, 0);
+  const std::string hex = utl::hexEncode(std::string(reinterpret_cast<const char*>(hash), 8));
   return hex.substr(0, 4) + "-" + hex.substr(4, 4) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4);
 }
 
