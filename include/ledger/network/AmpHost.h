@@ -2,9 +2,8 @@
 
 #include "ledger/network/InFlightLimit.h"
 #include "amp/L1/DatagramIo.h"
-#include "amp/L1/Endpoint.h"
-#include "amp/link/MeshRuntime.h"
-#include "amp/link/PeerLinkManager.h"
+#include "amp/L1/Types.h"
+#include "amp/link/AmpGuest.h"
 #include "common/Lifetime.h"
 
 #include <atomic>
@@ -23,10 +22,10 @@ namespace network {
  * (LedgerAmpRuntime: a standalone node's socket, identity and pump thread) or a host's
  * (HostedAmpRuntime: pp-node's mesh, one socket and identity for everything the node runs).
  *
- * pp-ledger never drives the runtime: it posts work onto its io lane (post) and registers its
- * protocol handlers on its links. Calls from the io lane into pp-ledger code go through guard(), so
- * once close() returns none is running or will run — the host's runtime may outlive pp-ledger's
- * servers.
+ * pp-ledger never drives the runtime and reaches it only through its guest view (pp::amp::AmpGuest;
+ * pp-dude capability-repos CR031 step 6), the same in both: ports for its protocols, the io lane,
+ * dial registration. Calls from the io lane into pp-ledger code go through guard(), so once close()
+ * returns none is running or will run — the host's runtime may outlive pp-ledger's servers.
  */
 class AmpHost {
 public:
@@ -40,16 +39,15 @@ public:
 
   virtual bool isRunning() const = 0;
   /**
-   * Setup-time access (bind handlers, register endpoints) and calls the runtime makes thread-safe.
-   * Per-request link or channel work is post()ed.
+   * The runtime's guest view, while running: ports (serve, open), the io lane, the Amp clock, dial
+   * registration, counts. Per-request channel work runs on the io lane.
    */
-  virtual pp::amp::MeshRuntime& runtime() = 0;
-  pp::amp::PeerLinkManager& links() { return runtime().Links(); }
+  virtual const pp::amp::AmpGuest& guest() const = 0;
   /** Run `task` on the io lane, guarded (see guard). Any thread; dropped once closed or stopped. */
   virtual void post(IoTask task) = 0;
   /**
    * True where io work runs: the thread driving the runtime, or one holding its io lock through its
-   * io executor (MeshRuntime::IoExecutor). Blocking on io work from there would deadlock.
+   * io executor (AmpGuest::IoExecutor). Blocking on io work from there would deadlock.
    */
   virtual bool onIoThread() const = 0;
   /** This node's listen multiaddr, ending in /p2p/<PeerId>; empty when not running. */

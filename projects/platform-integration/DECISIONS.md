@@ -67,3 +67,26 @@ call from the io lane into pp-ledger goes through `AmpHost::guard`, so once a no
   and pp-ledger's own advertising appended to it and never withdrew.
 **Cons:** A post from another thread waits for the host's current turn (posted work runs under the
 host's io lock); a node's close waits for it too.
+
+## PI007 — pp-ledger reaches Amp through its guest view only
+
+**Date:** 2026-12-09
+**Decided at:** pp-dude capability-repos CR031 step 6 (Hongwei, 2026-12-09).
+**Decision:** Hosted or standalone, pp-ledger uses only pp-cpp-amp's guest view (`pp::amp::AmpGuest`,
+`AmpRuntime::Guest()`, pp-cpp-amp v7.6.0): ports for its two protocols, the io lane, the Amp clock, dial
+registration, counts. A host hands over its guest (`HostedAmpRuntime::Host::guest`; pp-cpp-mesh
+`MeshHost::AmpGuest()`). A node of its own (`LedgerAmpRuntime`) does the host's part itself — socket,
+driver, accepting inbound, refusing unhandled opens, listen address, advertising — through `AmpRuntime`'s
+verbs, then hands its servers and clients its own runtime's guest. `AmpHost::guest()` replaces
+`runtime()` / `links()`; `AmpLedgerServer` binds on a guest and returns the ports it serves on. No
+wire change: one channel per request, the same protocol ids, policies and limits. Library 2.0.0.
+**Rationale:**
+- **PI006 by type, not by care:** a guest has no verb for what is the host's.
+- **One way in:** the same code serves and calls in both modes.
+- **Amp's escapes leave at v8** (`Links()`, `WithLiveLink`, `Mux()`, `GetEndpoint()`, the internal
+  headers): pp-ledger used them all. A port's session is closed by its link's drop and forgets the
+  link, so the client's guard against a channel table torn down under a live session goes too.
+**Cons:** A breaking library change (its one consumer, pp-node's ledger role, is not built yet: pi4).
+A port per request (one allocation).
+**Alternatives:** Keep the host's `MeshRuntime*` until v8; hand over a pair of ports instead of a guest
+(dial registration and the lane would then need another way in).

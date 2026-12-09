@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ledger/network/LedgerAmpRuntime.h"
-#include "amp/L2/Types.h"
 #include "amp/link/Types.h"
 #include "common/ResultOrError.hpp"
 #include "ledger/common/Meta.h"

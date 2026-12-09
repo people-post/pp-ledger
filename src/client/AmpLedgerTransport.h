@@ -2,7 +2,7 @@
 
 #include "ledger/client/ILedgerTransport.h"
 #include "ledger/network/InFlightLimit.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpGuest.h"
 #include "common/Module.h"
 
 #include <functional>
@@ -15,7 +15,9 @@ class AmpHost;
 }
 
 /**
- * AMP channel transport for ledger RPC (unframed binaryPack on L3 DATA).
+ * AMP channel transport for ledger RPC (unframed binaryPack on L3 DATA), on a
+ * runtime's guest view: each request opens a channel through a port
+ * (pp::amp::ProtocolPort) by the peer's dial key.
  *
  * All link and channel work runs on the AMP io lane; the calling thread never
  * drives the stack. Two modes:
@@ -32,7 +34,8 @@ public:
   using DriveFn = std::function<void()>;
 
   AmpLedgerTransport(network::AmpHost& runtime, std::string peer_key);
-  AmpLedgerTransport(pp::amp::MeshRuntime& mesh, std::string peer_key, DriveFn drive);
+  /** Caller-driven, on `guest`'s runtime: `drive` drives it on the calling thread. */
+  AmpLedgerTransport(pp::amp::AmpGuest guest, std::string peer_key, DriveFn drive);
 
   void setPeerKey(std::string peer_key) { peer_key_ = std::move(peer_key); }
   const std::string& peerKey() const { return peer_key_; }
@@ -54,7 +57,7 @@ private:
    */
   std::shared_ptr<network::InFlightLimit> inFlightLimit(size_t requestBytes) const;
 
-  pp::amp::MeshRuntime& mesh_;
+  pp::amp::AmpGuest guest_;
   network::AmpHost* runtime_{nullptr};
   DriveFn drive_;
   std::string peer_key_;

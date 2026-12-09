@@ -52,7 +52,7 @@ public:
    * configured port and identity key are not used, and the host keeps the runtime-wide settings.
    */
   void runOnHost(network::HostedAmpRuntime::Host host) { hostAmp_ = std::move(host); }
-  bool onHost() const { return hostAmp_.runtime != nullptr; }
+  bool onHost() const { return hostAmp_.has_value(); }
   /**
    * Before run: told on the node's thread when its ledger protocols are bound (true — opens are
    * served from now on: when a host advertises AmpLedgerServer::protocolIds()) and when they are
@@ -95,7 +95,6 @@ protected:
   std::string listenMultiaddr() const;
   /** The Amp runtime the node serves and its clients call on (its own or a host's); none before start. */
   network::AmpHost* ampRuntime();
-  pp::amp::PeerLinkManager* peerLinks();
 
   static std::string packResponse(const std::string& payload);
   static std::string packResponse(uint16_t errorCode, const std::string& message);
@@ -365,7 +364,7 @@ private:
   };
   std::map<uint32_t, Route> routes_;
   std::unique_ptr<network::ServerAmpSupport> ampSupport_;
-  network::HostedAmpRuntime::Host hostAmp_;
+  std::optional<network::HostedAmpRuntime::Host> hostAmp_;
   std::function<void(bool listening)> onListening_;
   uint32_t maxLinks_{NodeConfig::kDefaultMaxLinks};
   uint32_t handshakeBacklog_{NodeConfig::kDefaultHandshakeBacklog};

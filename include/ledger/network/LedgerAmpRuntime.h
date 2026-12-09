@@ -2,9 +2,10 @@
 
 #include "amp/L1/Clock.h"
 #include "amp/L1/DatagramIo.h"
-#include "amp/L2/Types.h"
+#include "amp/link/AmpGuest.h"
+#include "amp/link/AmpRuntime.h"
 #include "amp/link/AmpStack.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/Types.h"
 #include "ledger/network/AmpHost.h"
 #include "ledger/network/NetworkTuning.h"
 
@@ -17,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace pp::ledger {
 namespace network {
@@ -35,7 +37,9 @@ struct LedgerAmpConfig {
 
 /**
  * A standalone node's AmpHost: owns the AMP stack, its UDP socket and its single driver thread
- * (the pump thread).
+ * (the pump thread), and does the host's part itself — accepting inbound associations, refusing
+ * opens nothing serves, its listen address, advertising — through AmpRuntime's verbs. pp-ledger's
+ * servers and clients then take its runtime's guest view, as on a host's (CR031 step 6).
  *
  * Only the pump thread drives the stack (Drive/Pump/Tick). Other threads never
  * touch links or channel sessions directly: they post() work onto the io lane
@@ -60,7 +64,14 @@ public:
   void Stop();
 
   bool isRunning() const override { return running_; }
-  pp::amp::MeshRuntime& runtime() override;
+  const pp::amp::AmpGuest& guest() const override { return *guest_; }
+  /**
+   * The node it runs, for what is a host's: tests (a second driver, the io lock). pp-ledger's code
+   * takes guest(). While running.
+   */
+  pp::amp::AmpRuntime& node() { return stack_->Runtime(); }
+  /** The host's part: the protocols this node advertises (AmpLedgerServer::protocolIds while it serves). */
+  void setAdvertisedProtocols(std::vector<std::string> protocols);
   /** Run `task` on the pump thread's io lane, guarded. Any thread; no-op when stopped. */
   void post(IoTask task) override;
   /** True on the pump thread (the runtime's claimed driver), or inside its io executor's RunAndWait. */
@@ -81,6 +92,8 @@ private:
   std::shared_ptr<pp::adp::DatagramIo> io_;
   std::shared_ptr<pp::adp::Clock> clock_;
   std::unique_ptr<pp::amp::AmpStack> stack_;
+  /** Its runtime's guest view: set at start, while the stack is there. */
+  std::optional<pp::amp::AmpGuest> guest_;
   std::string listen_multiaddr_;
   std::atomic<bool> buffers_capped_{false};
   std::atomic<bool> running_{false};
@@ -92,7 +105,7 @@ private:
    * lock — but for the endpoint's counters, which are atomics and take no lock.
    */
   mutable std::mutex post_mu_;
-  /** The stack's io lane (MeshRuntime::IoExecutor): safe to post to while Stop() tears the stack down. */
+  /** The stack's io lane (AmpRuntime::IoExecutor): safe to post to while Stop() tears the stack down. */
   std::shared_ptr<pp::SerialExecutor> lane_;
   std::mutex wake_mu_;
   std::condition_variable wake_cv_;

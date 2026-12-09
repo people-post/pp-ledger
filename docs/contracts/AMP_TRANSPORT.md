@@ -49,9 +49,14 @@ Topology: [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md).
 
 ## Dependency
 
-pp-cpp-amp comes in via CMake (`cmake/PpCppAmp.cmake`), pinned to a release tag there; a sibling
-`../pp-cpp-amp` checkout or `PP_CPP_AMP_SOURCE_DIR` overrides the pin. Inbound protocol handlers
-receive a `LinkHandle`; reach the link via `PeerLinkManager::WithLiveLink`.
+pp-cpp-amp comes in via CMake (`cmake/PpCppAmp.cmake`), pinned to a release tag there (v7.6.0 or
+later: the guest view); a sibling `../pp-cpp-amp` checkout or `PP_CPP_AMP_SOURCE_DIR` overrides the
+pin. pp-ledger uses Amp's guest view only (`pp::amp::AmpGuest`, pp-dude capability-repos CR031 step
+6), standalone or on a host: a port per protocol (`ProtocolPort`). The server serves each, every
+inbound channel arriving bound with its protocol's inbound policy, the peer's authenticated PeerId
+beside it; the client opens one channel per request by the peer's dial key (`RegisterEndpoint`),
+on its link or after dialing it. None of Amp's internal headers (its `docs/HOST_API.md`) is
+included (`scripts/check/check_includes.sh`).
 
 **Ownership:** Amp supplies L1–L3 transport only (`LedgerRpcChannelPolicy` lives in this repo). Chain tip/range sync, checkpoints, and RPC codecs stay in pp-ledger — do not push ledger sync or BitTorrent-style piece swarm into Amp. See [pp-cpp-amp OWNERSHIP](https://github.com/people-post/pp-cpp-amp/blob/main/docs/OWNERSHIP.md).
 
@@ -60,11 +65,11 @@ receive a `LinkHandle`; reach the link via `PeerLinkManager::WithLiveLink`.
 | File | Role |
 |------|------|
 | `network/LedgerRpcProtocol.h` | Protocol id, channel policy factory, limits |
-| `network/AmpLedgerServer.*` | Bind handler on `PeerLinkManager` |
+| `network/AmpLedgerServer.*` | Serves both protocols on a guest's ports (`Ports`: serving until unbound) |
 | `client/AmpLedgerTransport.*` | `ILedgerTransport` over AMP |
-| `network/AmpHost.*` | The runtime servers and clients run on (post, io-thread check, in-flight limits, guarded io-lane calls) |
-| `network/LedgerAmpRuntime.*` | `AmpHost` of a standalone binary: its own `AmpStack`, socket, identity and pump thread |
-| `network/HostedAmpRuntime.*` | `AmpHost` over a host's runtime (pp-node's mesh): the host's socket, identity and driver |
+| `network/AmpHost.*` | The runtime servers and clients run on (its guest view, post, io-thread check, in-flight limits, guarded io-lane calls) |
+| `network/LedgerAmpRuntime.*` | `AmpHost` of a standalone binary: its own `AmpStack`, socket, identity and pump thread, and the host's part (accept, refuse unhandled opens, listen address, advertising) |
+| `network/HostedAmpRuntime.*` | `AmpHost` over a host's guest view (pp-node's mesh): the host's socket, identity and driver |
 | `network/ServerAmpSupport.*` | `Server::startAmpServer` glue (own runtime or hosted) |
 | `network/amp/AmpIdentity.*` | Identity + multiaddr config helpers; the PeerId is pp-cpp-crypto's `PeerIdFromMlDsaPublicKey` (links: pp-cpp-amp's `PeerIdFromIdentityKey`) |
 

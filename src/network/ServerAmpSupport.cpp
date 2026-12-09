@@ -19,39 +19,50 @@ Service::Roe<void> ServerAmpSupport::Start(LedgerAmpConfig config, DispatchFn di
   own_ = runtime.get();
   host_ = std::move(runtime);
   ingress.read_timeout = read_timeout;
-  bind(std::move(dispatch), std::move(ingress));
+  if (auto bound = bind(std::move(dispatch), std::move(ingress)); !bound) {
+    Stop();
+    return bound;
+  }
+  // The host's part, on a runtime of its own: the protocols are advertised once served (it refuses
+  // opens nothing serves).
+  own_->setAdvertisedProtocols(AmpLedgerServer::protocolIds());
   return {};
 }
 
 Service::Roe<void> ServerAmpSupport::StartHosted(HostedAmpRuntime::Host host,
                                                  const std::chrono::milliseconds readTimeout, DispatchFn dispatch,
                                                  AmpLedgerServer::Options ingress) {
-  if (!host.runtime) {
-    return Service::Error(-1, "No host Amp runtime");
-  }
   auto hosted = std::make_unique<HostedAmpRuntime>(std::move(host));
   hosted_ = hosted.get();
   host_ = std::move(hosted);
   ingress.read_timeout = readTimeout;
-  ingress.advertise = false; // the host advertises AmpLedgerServer::protocolIds() with its own
-  bind(std::move(dispatch), std::move(ingress));
+  // The host advertises AmpLedgerServer::protocolIds() with its own (a guest cannot).
+  if (auto bound = bind(std::move(dispatch), std::move(ingress)); !bound) {
+    Stop();
+    return bound;
+  }
   return {};
 }
 
-void ServerAmpSupport::bind(DispatchFn dispatch, AmpLedgerServer::Options ingress) {
-  // ChannelSession / Mux are io-thread affine — send replies on the io lane (post() wakes a pump of
-  // its own). Requests reach the server only while the host is open.
+Service::Roe<void> ServerAmpSupport::bind(DispatchFn dispatch, AmpLedgerServer::Options ingress) {
+  // Channel sessions are io-thread affine — send replies on the io lane (post() wakes a pump of its
+  // own). Requests reach the server only while the host is open.
   ingress.post_io = [host = host_.get()](std::function<void()> task) { host->post(std::move(task)); };
-  AmpLedgerServer::BindAsync(host_->links(), host_->guard(std::move(dispatch)), std::move(ingress));
+  auto ports = AmpLedgerServer::BindAsync(host_->guest(), host_->guard(std::move(dispatch)), std::move(ingress));
+  if (!ports) {
+    return Service::Error(-1, ports.error().message);
+  }
+  ports_ = std::move(ports.value());
+  return {};
 }
 
 void ServerAmpSupport::Stop() {
   if (!host_) {
     return;
   }
-  // Handlers go first (an open in progress finishes under the io lock), then the gate: nothing from
+  // The ports go first (an open in progress finishes under the io lock), then the gate: nothing from
   // the io lane reaches the server afterwards.
-  AmpLedgerServer::Unbind(host_->links());
+  ports_.unbind();
   if (hosted_) {
     hosted_->closeHosted();
   }

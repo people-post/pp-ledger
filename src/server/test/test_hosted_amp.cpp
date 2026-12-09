@@ -4,6 +4,7 @@
 #include "ledger/network/HostedAmpRuntime.h"
 #include "ledger/network/LedgerAmpRuntime.h"
 #include "ledger/network/amp/AmpIdentity.h"
+#include "network/ServerAmpSupport.h"
 #include "amp/L1/Clock.h"
 #include "amp/L1/MemoryDatagramIo.h"
 #include "amp/link/AdpMultiaddr.h"
@@ -122,12 +123,14 @@ TEST_F(HostedAmpTest, ANodeServesLedgerRpcOnTheHostsRuntime) {
   EXPECT_EQ(node.listenMultiaddr(), host_.listen) << "the host's address and identity";
   EXPECT_EQ(node.identityAsked.load(), 0) << "no identity of its own";
   EXPECT_FALSE(std::filesystem::exists(dir_ / "keys" / "amp-identity.txt"));
-  EXPECT_EQ(host_.stack->Links().LocalCapability().protocols, std::vector<std::string>{kHostProtocol})
-      << "the host keeps its advertisement (it adds AmpLedgerServer::protocolIds() itself)";
 
   AmpLedgerTransport transport(peer_, "node");
   ASSERT_TRUE(transport.registerEndpoint("node", host_.listen));
   EXPECT_EQ(payloadOf(transport.roundTrip(request("hello"), 5s)), "echo:hello");
+  const auto offered = peer_.node().RemoteCapability(host_.stack->LocalPeerId());
+  ASSERT_TRUE(offered.has_value());
+  EXPECT_EQ(offered->protocols, std::vector<std::string>{kHostProtocol})
+      << "the host keeps its advertisement (it adds AmpLedgerServer::protocolIds() itself; a guest cannot)";
 
   node.setStop(true);
   thread.join();
@@ -138,9 +141,10 @@ TEST_F(HostedAmpTest, ANodeServesLedgerRpcOnTheHostsRuntime) {
 }
 
 TEST_F(HostedAmpTest, ANodesClientsCallOutOnTheHostsRuntime) {
-  pp::ledger::network::AmpLedgerServer::Bind(
-      peer_.links(), [](const std::string& body) { return body; }, {},
+  auto echo = pp::ledger::network::AmpLedgerServer::Bind(
+      peer_.guest(), [](const std::string& body) { return body; }, {},
       [this](std::function<void()> task) { peer_.post(std::move(task)); });
+  ASSERT_TRUE(echo.isOk()) << echo.error().message;
   LedgerNode node;
   std::thread thread = runNode(node);
   ASSERT_NE(node.ampRuntime(), nullptr);
@@ -255,12 +259,39 @@ TEST(LedgerAmpRuntimeTest, ThePumpIsTheOnlyDriver) {
   EXPECT_TRUE(future.get()) << "posted work runs on the pump";
   EXPECT_FALSE(runtime.onIoThread());
 
-  const uint64_t refused = runtime.runtime().RefusedDrives();
-  runtime.runtime().Drive(); // a second driver
-  EXPECT_EQ(runtime.runtime().RefusedDrives(), refused + 1);
+  const uint64_t refused = runtime.node().RefusedDrives();
+  runtime.node().Drive(); // a second driver
+  EXPECT_EQ(runtime.node().RefusedDrives(), refused + 1);
 
   bool inside = false;
-  runtime.runtime().IoExecutor()->RunAndWait([&]() { inside = runtime.onIoThread(); });
+  runtime.guest().IoExecutor()->RunAndWait([&]() { inside = runtime.onIoThread(); });
   EXPECT_TRUE(inside) << "holding the io lock through the executor counts as on the lane";
   runtime.Stop();
+}
+
+// CR031 step 6: a node of its own does the host's part itself — it advertises the ledger's protocols
+// once they are served — and serves them through its runtime's guest, as on a host.
+TEST(LedgerAmpRuntimeTest, AStandaloneNodeAdvertisesTheLedgerProtocols) {
+  network::ServerAmpSupport node;
+  ASSERT_TRUE(node.Start(freshIdentity(), [](std::string, std::string body,
+                                             network::AmpLedgerServer::Reply reply) { reply(std::move(body)); })
+                  .isOk());
+  network::LedgerAmpRuntime peer;
+  ASSERT_TRUE(peer.Start(freshIdentity()).isOk());
+
+  std::string address = node.listenMultiaddr(); // listens on every address: dial it on loopback
+  const std::string any = "/ip4/0.0.0.0/";
+  ASSERT_EQ(address.rfind(any, 0), 0u) << address;
+  address.replace(0, any.size(), "/ip4/127.0.0.1/");
+  AmpLedgerTransport transport(peer, "node");
+  ASSERT_TRUE(transport.registerEndpoint("node", address));
+  auto echoed = transport.roundTrip("hello", 5s);
+  ASSERT_TRUE(echoed.isOk()) << echoed.error().message;
+  EXPECT_EQ(echoed.value(), "hello");
+
+  const auto offered = peer.node().RemoteCapability(node.host().guest().LocalPeerId());
+  ASSERT_TRUE(offered.has_value());
+  EXPECT_EQ(offered->protocols, network::AmpLedgerServer::protocolIds());
+  node.Stop();
+  peer.Stop();
 }

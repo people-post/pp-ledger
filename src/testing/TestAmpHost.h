@@ -6,6 +6,7 @@
 #include "amp/L1/Clock.h"
 #include "amp/L1/MemoryDatagramIo.h"
 #include "amp/link/AdpMultiaddr.h"
+#include "amp/link/AmpRuntime.h"
 #include "amp/link/AmpStack.h"
 #include "ledger/common/Utilities.h"
 
@@ -25,7 +26,8 @@ inline network::LedgerAmpConfig freshAmpIdentity() {
 
 /**
  * pp-node's part in tests (platform-integration): an Amp stack on an in-memory hub that it owns and
- * drives from a thread of its own, advertising a protocol of its own.
+ * drives from a thread of its own, advertising a protocol of its own; it hands pp-ledger its
+ * runtime's guest view only.
  */
 struct TestAmpHost {
   static constexpr const char* kProtocol = "/pp-mesh/test/1.0.0";
@@ -45,11 +47,12 @@ struct TestAmpHost {
     auto created = pp::amp::AmpStack::Create(io, std::make_shared<pp::adp::WallClock>(), stackConfig);
     stack = std::move(*created);
     stack->Start();
-    stack->GetEndpoint().SetAcceptEnabled(true);
-    stack->Links().SetRefuseUnhandledOpens(true);
+    auto& node = stack->Runtime();
+    node.SetAcceptInbound(true);
+    node.SetRefuseUnhandledOpens(true);
     listen = pp::amp::FormatAdpMultiaddr(io->LocalEndpoint(), stack->LocalPeerId()).value();
-    stack->Links().SetLocalListenMultiaddrs({listen});
-    stack->Links().SetAdvertisedProtocols({kProtocol});
+    node.SetLocalListenMultiaddrs({listen});
+    node.SetAdvertisedProtocols({kProtocol});
     pump = std::thread([this]() {
       while (!stopping) {
         stack->Runtime().Drive();
@@ -58,7 +61,7 @@ struct TestAmpHost {
     });
   }
   network::HostedAmpRuntime::Host forLedger() {
-    return {&stack->Runtime(), [address = listen]() { return address; }};
+    return {stack->Runtime().Guest(), [address = listen]() { return address; }};
   }
   ~TestAmpHost() {
     stopping = true;

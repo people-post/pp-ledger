@@ -10,7 +10,7 @@ Two kinds of thread own everything; other threads hand them work.
 
 | Thread | Owns | Does |
 |--------|------|------|
-| **Network (pump) thread** — `LedgerAmpRuntime`'s, or a host's driver (`HostedAmpRuntime`: pp-node's mesh) | The AMP stack: links, channel mux, channel sessions | Receives and sends datagrams, runs posted io work, fires amp timers |
+| **Network (pump) thread** — `LedgerAmpRuntime`'s, or a host's driver (`HostedAmpRuntime`: pp-node's mesh) | The AMP stack: links, channels, channel sessions | Receives and sends datagrams, runs posted io work, fires amp timers |
 | **Server thread** — the role's `runLoop` thread | Chain / ledger / role state | Runs role duties (refresh, sync, block production) and handles requests one at a time in between |
 
 Messages flow through queues between them:
@@ -48,26 +48,30 @@ peer ◄── pump thread ◄──(reply: PostToIo)── server thread
 
 ## Rules
 
-1. **One driver.** Only the pump thread calls `MeshRuntime::Drive` / `Pump` /
+1. **One driver.** Only the pump thread calls `AmpRuntime::Drive` / `Pump` /
    `Tick` (amp's exclusive-driver contract). It claims the runtime as it starts
    (`ClaimDriver`): a drive from any other thread is then refused and counted
    (`RefusedDrives`) — a second driver is a bug. A host's driver claims its own.
    Tests may instead drive from the test thread, unclaimed, which is then the
    only driver. `AmpHost::onIoThread()` is the io executor's
-   `RunsTasksOnCurrentThread` (`MeshRuntime::IoExecutor`): the driver thread, or a
+   `RunsTasksOnCurrentThread` (`AmpGuest::IoExecutor`): the driver thread, or a
    thread inside its `RunAndWait` (holding the io lock).
-2. **No off-thread link work.** Other threads do not call into links, channel
-   muxes or sessions per request. They use `AmpHost::post()` and wait.
-   `links()` / `runtime()` are for setup (binding handlers) only.
+2. **No off-thread channel work.** Other threads do not open channels or touch
+   sessions per request. They use `AmpHost::post()` and wait. pp-ledger reaches
+   the runtime only through its guest view (`AmpHost::guest()`, CR031 step 6):
+   serving its ports is setup; opens, sends and closes run on the io lane.
 3. **Never block the pump thread.** A blocking `roundTrip` from the pump thread
    would wait on itself; it returns an error instead.
 4. **Io-lane callbacks own their state.** Amp callbacks can fire after a caller
    has timed out and returned, so they hold shared state (`RoundTripCall`), never
-   references into the caller's stack frame.
+   references into the caller's stack frame. A call holds its port until the open
+   is answered, and lets its session go on the teardown lane (`PostDeferred`); a
+   session whose link went first is closed already and never touches it again.
 5. **Ledger and Chain are single-threaded.** They take no locks; their owner
    serializes access.
 6. **On a host, pp-ledger is a guest.** On a host's runtime (`Server::runOnHost`)
-   the host drives; pp-ledger posts and binds its protocol handlers only. Every
+   the host drives and hands over its guest view; pp-ledger posts and serves its
+   protocols on ports only, and stops serving before it closes. Every
    call from the io lane into pp-ledger — posted work, a request's dispatch, an
    async call's `done` — goes through `AmpHost::guard` (a `pp::Lifetime` and an
    open flag): once the node stops (`HostedAmpRuntime::closeHosted`) none runs —
@@ -84,8 +88,8 @@ peer ◄── pump thread ◄──(reply: PostToIo)── server thread
   runtime or a host's), pp-client, pp-http. `roundTrip` posts, then waits on a condition variable. The io-lane amp
   timer ends the call at `timeout`; the waiter adds a short grace period in case
   the pump thread stalls.
-- **Caller-driven** (`AmpLedgerTransport(MeshRuntime&, peer, drive)`): unit tests
-  on a virtual clock. `roundTrip` posts, then runs `drive` on the calling thread
+- **Caller-driven** (`AmpLedgerTransport(AmpGuest, peer, drive)`): unit tests
+  on a virtual clock, the test thread driving the runtime. `roundTrip` posts, then runs `drive` on the calling thread
   until done, bounded by wall time.
 
 ## Run loops

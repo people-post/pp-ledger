@@ -4,6 +4,7 @@
 #include "ledger/network/AmpHost.h"
 #include "ledger/network/LedgerRpcProtocol.h"
 #include "amp/L3/ChannelSession.h"
+#include "amp/link/ProtocolPort.h"
 
 #include <atomic>
 #include <chrono>
@@ -65,22 +66,49 @@ private:
   std::optional<T> value_;
 };
 
+/** What a port's failed open means to a caller: none was sent, so the same request may go again. */
+std::string OpenFailureMessage(const pp::amp::PortOpenFailure& failure, const std::string& protocol) {
+  const std::string why = failure.message.empty() ? std::string{} : " (" + failure.message + ")";
+  switch (failure.GetCode()) {
+    case pp::amp::PortOpenErr::NoAddress:
+      return "AmpLedgerTransport: no address for the peer" + why;
+    case pp::amp::PortOpenErr::Busy:
+      return "AmpLedgerTransport: busy dialing or linking the peer" + why;
+    case pp::amp::PortOpenErr::Unreachable:
+      return "AmpLedgerTransport: association failed" + why;
+    case pp::amp::PortOpenErr::HandshakeFailed:
+      return "AmpLedgerTransport: handshake failed" + why;
+    case pp::amp::PortOpenErr::VersionMismatch:
+      return "AmpLedgerTransport: the peer speaks another Amp wire version" + why;
+    case pp::amp::PortOpenErr::Refused:
+      return "AmpLedgerTransport: channel not open: refused" + why;
+    case pp::amp::PortOpenErr::RefusedNoHandler:
+      return "AmpLedgerTransport: channel not open: the peer does not serve " + protocol;
+    case pp::amp::PortOpenErr::LinkGone:
+      return "AmpLedgerTransport: channel not open: the link went" + why;
+    case pp::amp::PortOpenErr::Ok:
+    case pp::amp::PortOpenErr::Timeout:
+      break;
+  }
+  return "AmpLedgerTransport: channel not open" + why;
+}
+
 /**
- * One ledger RPC round trip, run entirely on the io lane:
- * EnsureAssociation → OpenChannel + BindChannel → WhenChannelOpen → send → first frame.
- * The channel is bound as soon as it is opened: a server refusing the request (busy, not allowed)
- * answers right after it acknowledges the open, before the body is sent.
- * Callbacks hold a shared_ptr, so late ones after a timeout are harmless no-ops.
+ * One ledger RPC round trip, run entirely on the io lane: a port's open by the peer's dial key
+ * (on its link, or after dialing it) → send → first frame. The channel is bound as soon as it is
+ * opened: a server refusing the request (busy, not allowed) answers right after it acknowledges the
+ * open, before the body is sent. Callbacks hold a shared_ptr, so late ones after a timeout are
+ * harmless no-ops.
  */
 class RoundTripCall : public std::enable_shared_from_this<RoundTripCall> {
 public:
-  enum class Stage { Waiting, Association, ChannelOpen, ChannelReady, Response };
+  enum class Stage { Waiting, Opening, Response };
 
   using Done = ILedgerTransport::Done;
 
-  RoundTripCall(pp::amp::MeshRuntime& mesh, std::string peer_key, std::string body, std::chrono::milliseconds timeout,
+  RoundTripCall(pp::amp::AmpGuest guest, std::string peer_key, std::string body, std::chrono::milliseconds timeout,
                 std::shared_ptr<network::InFlightLimit> limit, Done done = {})
-      : mesh_(mesh),
+      : guest_(std::move(guest)),
         peer_key_(std::move(peer_key)),
         body_(std::move(body)),
         timeout_(timeout),
@@ -96,7 +124,7 @@ public:
   void enqueue() {
     auto self = shared_from_this();
     queued_at_ = Clock::now();
-    timer_ = mesh_.PostAfter(timeout_, [self]() { self->expire(); });
+    timer_ = guest_.PostAfter(timeout_, [self]() { self->expire(); });
     std::weak_ptr<RoundTripCall> weak = self;
     const auto type = Client::peekRequestType(body_);
     const auto cls = type && Client::isChainDuty(*type) ? network::InFlightLimit::Class::Duty
@@ -126,7 +154,7 @@ public:
       return;
     }
     if (timer_ != 0) {
-      mesh_.CancelTimer(timer_);
+      guest_.CancelTimer(timer_);
       timer_ = 0;
     }
     const auto remaining = timeout_ - std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - queued_at_);
@@ -138,16 +166,25 @@ public:
     if (timeout_ - remaining >= std::chrono::milliseconds(50)) {
       body_ = Client::withRemainingDeadline(body_, static_cast<uint32_t>(remaining.count()));
     }
-    stage_ = Stage::Association;
+    stage_ = Stage::Opening;
+    noteLink();
     auto self = shared_from_this();
-    deadline_ms_ = mesh_.GetEndpoint().GetClock().NowMs() + remaining.count();
-    timer_ = mesh_.PostAfter(remaining, [self]() { self->expire(); });
-    mesh_.EnsureAssociation(peer_key_, [self](pp::amp::PeerLinkManager::LinkRoe r) { self->onAssociated(r); });
+    timer_ = guest_.PostAfter(remaining, [self]() { self->expire(); });
+    // A port per call: its policy carries the call's deadline as the channel's read timeout. The call
+    // holds it until the open is answered (a port gone first answers LinkGone).
+    protocol_ = ProtocolFor(body_.size());
+    port_ = guest_.Port(protocol_, LedgerRpcChannelPolicy(timeout_));
+    pp::amp::PortHandlers handlers;
+    handlers.on_frame = [self](pp::Roe<std::vector<uint8_t>> body) { return self->onFrame(std::move(body)); };
+    handlers.on_closed = [self](const char* reason) { self->onClosed(reason); };
+    port_->Open(peer_key_, remaining, std::move(handlers),
+                [self](pp::amp::PortOpenRoe opened) { self->onOpened(std::move(opened)); });
   }
 
   /** io lane. Fail with the timeout for the current stage. */
   void expire() {
     timer_ = 0;
+    noteLink();
     finish(TransportError(timeoutMessage()));
   }
 
@@ -161,70 +198,40 @@ public:
   }
 
 private:
+  /** io lane: whether the peer's link is up (an open that timed out with none never got past the dial). */
+  void noteLink() { linked_ = guest_.IsConnected(peer_key_); }
+
+  /** Any thread. */
   const char* timeoutMessage() const {
     switch (stage_.load()) {
       case Stage::Waiting:
         return "AmpLedgerTransport: timeout waiting for a free channel to the peer";
-      case Stage::Association:
-        return "AmpLedgerTransport: association timeout";
-      case Stage::ChannelOpen:
-        return "AmpLedgerTransport: channel open timeout";
-      case Stage::ChannelReady:
-        return "AmpLedgerTransport: channel not open";
+      case Stage::Opening:
+        return linked_ ? "AmpLedgerTransport: channel open timeout" : "AmpLedgerTransport: association timeout";
       case Stage::Response:
         break;
     }
     return "AmpLedgerTransport: response timeout";
   }
 
-  void onAssociated(const pp::amp::PeerLinkManager::LinkRoe& r) {
-    if (result_.isSet()) {
+  /** io lane: the port's answer — the channel when the peer took it, else why not. */
+  void onOpened(pp::amp::PortOpenRoe opened) {
+    if (!opened) {
+      if (!result_.isSet()) {
+        const auto& failure = opened.error();
+        noteLink();
+        finish(TransportError(failure.GetCode() == pp::amp::PortOpenErr::Timeout
+                                  ? std::string(timeoutMessage())
+                                  : OpenFailureMessage(failure, protocol_)));
+      }
       return;
     }
-    if (!r) {
-      const std::string& message = r.error().message;
-      finish(TransportError(message.empty() ? "AmpLedgerTransport: association failed" : message));
+    session_ = std::move(opened.value().session);
+    if (result_.isSet()) { // answered already (a refusal read as the channel opened), or gave up
+      detachLater();
       return;
     }
-    if (!mesh_.IsConnected(peer_key_)) {
-      finish(TransportError("AmpLedgerTransport: association not connected"));
-      return;
-    }
-    stage_ = Stage::ChannelOpen;
-    auto self = shared_from_this();
-    mesh_.OpenChannel(peer_key_, ProtocolFor(body_.size()), LedgerRpcChannelPolicy(timeout_),
-                      [self](pp::amp::PeerLinkManager::ChannelRoe ch) { self->onChannel(ch); });
-  }
-
-  void onChannel(const pp::amp::PeerLinkManager::ChannelRoe& ch) {
-    if (result_.isSet()) {
-      return;
-    }
-    if (!ch) {
-      const std::string& message = ch.error().message;
-      finish(TransportError(message.empty() ? "AmpLedgerTransport: channel open failed" : message));
-      return;
-    }
-    channel_id_ = ch.value();
-    stage_ = Stage::ChannelReady;
-    auto self = shared_from_this();
-    session_ = mesh_.BindChannel(
-        peer_key_, channel_id_, LedgerRpcChannelPolicy(timeout_),
-        [self](pp::Roe<std::vector<uint8_t>> body) { return self->onFrame(std::move(body)); },
-        [self](const char* reason) { self->onClosed(reason); });
-    if (!session_) {
-      finish(TransportError("AmpLedgerTransport: link unavailable"));
-      return;
-    }
-    bound_mux_ = session_->Mux();
-    mesh_.WhenChannelOpen(peer_key_, channel_id_, deadline_ms_, [self](bool ok) { self->onChannelOpen(ok); });
-  }
-
-  void onChannelOpen(const bool ok) {
-    if (result_.isSet()) {
-      return; // answered already (a refusal), or gave up
-    }
-    if (!ok || session_->IsClosed()) {
+    if (session_->IsClosed()) {
       finish(TransportError("AmpLedgerTransport: channel not open"));
       return;
     }
@@ -248,7 +255,7 @@ private:
     return true;
   }
 
-  /** The channel closed before a reply: the server reset it (e.g. the request was too large). */
+  /** The channel closed before a reply: the server reset it (e.g. the request was too large), or the link went. */
   void onClosed(const char* reason) {
     if (result_.isSet()) {
       return;
@@ -277,45 +284,37 @@ private:
     cleanup();
   }
 
-  /** io lane. Cancel the timer, give the peer's place back; detach the session on the teardown lane. */
+  /** io lane. Cancel the timer, give the peer's place back; let the session go on the teardown lane. */
   void cleanup() {
     if (timer_ != 0) {
-      mesh_.CancelTimer(timer_);
+      guest_.CancelTimer(timer_);
       timer_ = 0;
     }
     if (started_ && !released_) {
       released_ = true;
       limit_->release(peer_key_);
     }
+    detachLater();
+  }
+
+  /**
+   * io lane: close the session (if still open) and drop its handlers — after the delivery in
+   * progress, on the teardown lane. Safe when its link went first: a dropped link closes its
+   * sessions and they forget its mux, so a closed one never touches it again.
+   */
+  void detachLater() {
     if (!session_) {
       return;
     }
-    auto self = shared_from_this();
-    mesh_.PostDeferred([self]() { self->detachSession(); });
-  }
-
-  /** Unbind safely: if the PeerLink/Mux was torn down, do not touch the dangling mux. */
-  void detachSession() {
-    auto session = std::move(session_);
-    if (!session) {
-      return;
-    }
-    const bool live = mesh_.WithLiveLinkByDialKey(peer_key_, [&](pp::amp::PeerLink& link) {
-      if (bound_mux_ && link.Mux() == bound_mux_) {
-        if (!session->IsClosed()) {
-          session->CloseQuiet();
-        }
-        session->ReleaseHandlers();
-      } else {
-        session->OrphanFromMux();
+    guest_.PostDeferred([session = std::move(session_)]() {
+      if (!session->IsClosed()) {
+        session->CloseQuiet();
       }
+      session->ReleaseHandlers();
     });
-    if (!live) {
-      session->OrphanFromMux();
-    }
   }
 
-  pp::amp::MeshRuntime& mesh_;
+  const pp::amp::AmpGuest guest_;
   const std::string peer_key_;
   std::string body_; ///< io lane after construction
   const std::chrono::milliseconds timeout_;
@@ -324,23 +323,23 @@ private:
   ResultSlot<TransportRoe> result_;
   // io-lane state (stage_ is also read by a waiter building its timeout message).
   std::atomic<Stage> stage_{Stage::Waiting};
+  std::atomic<bool> linked_{false}; ///< the peer's link was up when last looked (noteLink)
   Clock::time_point queued_at_{};
   bool started_{false};  ///< io lane: holds a place in InFlightLimit
   bool released_{false}; ///< io lane: gave it back
-  int64_t deadline_ms_{0};
-  pp::amp::MeshRuntime::TimerId timer_{0};
-  uint32_t channel_id_{0};
+  pp::amp::AmpGuest::TimerId timer_{0};
+  std::string protocol_;
+  std::shared_ptr<pp::amp::ProtocolPort> port_;
   std::shared_ptr<pp::amp::ChannelSession> session_;
-  pp::amp::ChannelMux* bound_mux_{nullptr};
 };
 
 } // namespace
 
 AmpLedgerTransport::AmpLedgerTransport(network::AmpHost& runtime, std::string peer_key)
-    : mesh_(runtime.runtime()), runtime_(&runtime), peer_key_(std::move(peer_key)) {}
+    : guest_(runtime.guest()), runtime_(&runtime), peer_key_(std::move(peer_key)) {}
 
-AmpLedgerTransport::AmpLedgerTransport(pp::amp::MeshRuntime& mesh, std::string peer_key, DriveFn drive)
-    : mesh_(mesh),
+AmpLedgerTransport::AmpLedgerTransport(pp::amp::AmpGuest guest, std::string peer_key, DriveFn drive)
+    : guest_(std::move(guest)),
       drive_(std::move(drive)),
       peer_key_(std::move(peer_key)),
       own_limit_(network::makeInFlightLimit()),
@@ -363,7 +362,7 @@ void AmpLedgerTransport::post(std::function<void()> task) {
   if (runtime_) {
     runtime_->post(std::move(task));
   } else {
-    mesh_.PostToIo(std::move(task));
+    guest_.PostToIo(std::move(task));
   }
 }
 
@@ -372,10 +371,11 @@ bool AmpLedgerTransport::registerEndpoint(const std::string& peer_key, const std
     return false;
   }
   if (runtime_ && runtime_->onIoThread()) {
-    return mesh_.RegisterEndpoint(peer_key, multiaddr).isOk();
+    return guest_.RegisterEndpoint(peer_key, multiaddr).isOk();
   }
   auto done = std::make_shared<ResultSlot<bool>>();
-  post([&mesh = mesh_, done, peer_key, multiaddr]() { done->set(mesh.RegisterEndpoint(peer_key, multiaddr).isOk()); });
+  post(
+      [guest = guest_, done, peer_key, multiaddr]() { done->set(guest.RegisterEndpoint(peer_key, multiaddr).isOk()); });
   const auto deadline = Clock::now() + kWaiterGrace;
   if (drive_) {
     while (!done->isSet() && Clock::now() < deadline) {
@@ -405,7 +405,7 @@ AmpLedgerTransport::Roe<std::string> AmpLedgerTransport::roundTrip(const std::st
   }
 
   auto call =
-      std::make_shared<RoundTripCall>(mesh_, peer_key_, requestBody, timeout, inFlightLimit(requestBody.size()));
+      std::make_shared<RoundTripCall>(guest_, peer_key_, requestBody, timeout, inFlightLimit(requestBody.size()));
   post([call]() { call->enqueue(); });
 
   const auto postTask = [this](std::function<void()> task) { post(std::move(task)); };
@@ -446,8 +446,8 @@ void AmpLedgerTransport::roundTripAsync(const std::string& requestBody, const st
   if (runtime_) {
     done = runtime_->guard(std::move(done));
   }
-  auto call = std::make_shared<RoundTripCall>(mesh_, peer_key_, requestBody, timeout, inFlightLimit(requestBody.size()),
-                                              std::move(done));
+  auto call = std::make_shared<RoundTripCall>(guest_, peer_key_, requestBody, timeout,
+                                              inFlightLimit(requestBody.size()), std::move(done));
   post([call]() { call->enqueue(); });
 }
 

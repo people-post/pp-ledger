@@ -5,8 +5,10 @@
 # A quoted include is one of those, a dependency's ("common/…" "crypto/…" "amp/…" "core/…": pp-cpp-common /
 # pp-cpp-crypto / pp-cpp-amp / pp-cpp-core, whose card pp-client links), a header the build writes ("generated/…": cmake/PpLedgerBuildInfo.cmake), or a file
 # beside its includer (an app's or a test's own header). A
-# public header includes public headers and dependencies only. The vendored CLI11 and cpp-httplib
-# (src/cli, src/http) are not checked.
+# public header includes public headers and dependencies only. pp-cpp-amp's internal headers
+# (its docs/HOST_API.md) are included nowhere: pp-ledger uses Amp's supported surface, its guest view
+# (pp-dude capability-repos CR031 step 6). The vendored CLI11 and cpp-httplib (src/cli, src/http)
+# are not checked.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -18,6 +20,16 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 external = ("common/", "crypto/", "amp/", "core/", "generated/")
+# pp-cpp-amp's internal headers (docs/HOST_API.md § The headers).
+amp_internal = {
+    "amp/link/" + h
+    for h in ("PeerLink.h", "PeerLinkManager.h", "EndpointPump.h", "MeshPump.h", "DriverThread.h", "DialBook.h",
+              "LinkTable.h", "DualDialElector.h", "CarrierLane.h", "AmpAdpCarrier.h", "HostResolver.h",
+              "MshAdpHandshake.h")
+} | {"amp/L3/" + h for h in ("ChannelMux.h", "ChannelWire.h", "MessageReassembly.h")} | {
+    "amp/L1/" + h
+    for h in ("Connection.h", "Endpoint.h", "HmacBinder.h", "PacketProtection.h", "ReplayWindow.h", "WireCodec.h")
+}
 fail = 0
 for base in (root / "include", root / "src"):
     for path in sorted(base.rglob("*")):
@@ -36,6 +48,10 @@ for base in (root / "include", root / "src"):
                 if not (root / "include" / inc).is_file():
                     print(f"FAIL: {rel}:{n}: {inc} is not a public header (include/)")
                     fail = 1
+                continue
+            if inc in amp_internal or inc.startswith("amp/L2/"):
+                print(f'FAIL: {rel}:{n}: "{inc}" is internal to pp-cpp-amp — use its supported headers')
+                fail = 1
                 continue
             if inc.startswith(external):
                 continue
