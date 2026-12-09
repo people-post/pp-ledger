@@ -1,6 +1,7 @@
 # Platform integration — ledger roles in pp-node and pp-browser
 
-**Status:** decided (2026-10-19, [DECISIONS.md](DECISIONS.md)); pi1 and pi2 built. Progress:
+**Status:** decided (2026-10-19, [DECISIONS.md](DECISIONS.md)); pi1–pi3 built; Amp's guest view
+only since library 2.0.0 ([PI007](DECISIONS.md#pi007--pp-ledger-reaches-amp-through-its-guest-view-only)). Progress:
 [CURRENT_STATE.md](CURRENT_STATE.md); order: [PHASES.md](PHASES.md). Today pp-ledger runs only as
 standalone binaries and pp-browser has no ledger code:
 [docs/architecture/PLATFORM_INTEGRATION.md](../../docs/architecture/PLATFORM_INTEGRATION.md).
@@ -50,8 +51,10 @@ runtime ([PI001](DECISIONS.md#pi001--a-ledger-role-runs-on-the-nodes-mesh-runtim
   a pp-node in `beacon` / `beacons` and `allowedPeers` by that peer id.
 - **The host keeps the runtime** ([PI006](DECISIONS.md#pi006--on-a-host-pp-ledger-is-a-guest)): it
   drives it, advertises `AmpLedgerServer::protocolIds()` with its own protocols, and owns listen
-  addresses, link limits and refusing unhandled opens. pp-ledger binds and removes its protocol
-  handlers only, and once its node stops no call from the io lane reaches it.
+  addresses, link limits and refusing unhandled opens. It hands pp-ledger its runtime's guest view
+  only ([PI007](DECISIONS.md#pi007--pp-ledger-reaches-amp-through-its-guest-view-only); pp-cpp-mesh
+  `MeshHost::AmpGuest()`): pp-ledger serves its protocols on ports and stops serving, and once its
+  node stops no call from the io lane reaches it.
 
 ## Paths
 
@@ -74,6 +77,10 @@ mesh directory (`ledger_gateway`) comes later ([PI005](DECISIONS.md#pi005--upstr
 - **pi2 — a role runner** (built): `RoleRunner` — what each app's `main()` did: run the role on its
   work directory, a fresh server after a rewind (B022), stop on request — called by the apps and
   by pp-node on a thread of its own, with `Options::host`.
+- **The guest view** (built; library 2.0.0, PI007; pp-dude capability-repos CR031 step 6):
+  `AmpHost::guest()` in both modes; `HostedAmpRuntime::Host` carries the host's `AmpGuest`;
+  `LedgerAmpRuntime` does the host's part itself; servers serve on ports, clients open one channel
+  per request on a port by dial key; no internal Amp header.
 
 ## Work in the mesh library / pp-node
 
@@ -90,8 +97,8 @@ The mesh code moved out of pp-browser to pp-cpp-mesh; pp-node stayed in pp-brows
   link allowlist widened for it); config — the role and a ledger work directory inside the node's
   data directory, holding pp-ledger's own `config.json`, account keys (miner) and data
   ([PI004](DECISIONS.md#pi004--the-ledger-keeps-its-own-work-directory-inside-the-nodes)); lifecycle —
-  run the role (pi2) with `runOnHost({&mesh.Amp()->Runtime(), listen})`; shutdown: stop the role
-  (stop → join) before `MeshHost::Stop`.
+  run the role (pi2) with `runOnHost({mesh.AmpGuest(), listen})` (pp-cpp-mesh v11.2, on
+  pp-cpp-amp v7.6.0 as here); shutdown: stop the role (stop → join) before `MeshHost::Stop`.
 - **Smoke:** a standalone beacon and miner with a pp-node relay between them; a pp-node miner
   behind a standalone relay.
 

@@ -68,7 +68,7 @@ polls each node's console log until its run loop is up (`READY_MARKER`:
 dial / register / startup sync) and fails at once if the process exits. The
 three miners start in parallel. RPC / tip waits poll every 0.5 s.
 
-Multi-process OsUdp dial requires `LedgerAmpRuntime` to call `SetAcceptEnabled(true)`
+Multi-process OsUdp dial requires `LedgerAmpRuntime` to call `AmpRuntime::SetAcceptInbound(true)`
 (same as pp-browser `MeshHost`). In-process Amp memory fabric gtests still own RPC
 correctness under loss/reorder (`L-NET-*`). L1/LATEJOIN are deterministic without forced
 leaders: registered miners, the delivery window and heartbeats keep the tip moving

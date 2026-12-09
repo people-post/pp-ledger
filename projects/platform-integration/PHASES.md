@@ -16,8 +16,14 @@ Order only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DESIG
       they go (`RoleRunner::Options::onListening`, `Server::setOnListening`), so the host advertises
       them only while they are served (the mesh refuses unhandled opens). One driver (MeshPump claims
       the runtime) and pp-cpp-amp v2.24.0 on both sides; pp-cpp-common v1.2.0 here as in pp-browser
+- [x] **pi3b** Amp's guest view only (pp-ledger, PI007; pp-dude capability-repos CR031 step 6; library
+      2.0.0, on pp-cpp-amp v7.6.0): `AmpHost::guest()` replaces `runtime()` / `links()`;
+      `HostedAmpRuntime::Host` carries the host's `AmpGuest`; `LedgerAmpRuntime` does the host's part
+      itself (accept, refuse unhandled opens, listen address, advertising); `AmpLedgerServer` serves on
+      ports, `AmpLedgerTransport` opens one channel per request on a port; no internal Amp header (the
+      include check holds it). No wire change
 - [ ] **pi4** pp-node ledger role (in pp-browser): `cmake/PpLedger.cmake`; config (role, ledger work
-      directory); run it on the mesh runtime, advertising on `onListening`; shutdown before
+      directory); run it on the mesh's guest view (`MeshHost::AmpGuest()`), advertising on `onListening`; shutdown before
       `MeshHost::Stop`; smoke: a pp-node relay between a standalone beacon and miner, a pp-node miner
       behind a standalone relay (PI003, PI004)
 - [ ] **pi5** Later: pp-node relays found through the mesh directory (`ledger_gateway`, PI005);
