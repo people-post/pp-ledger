@@ -265,7 +265,7 @@ void Server::fillHealth(Client::NodeHealth& health) const {
         std::count_if(minerPeers_.begin(), minerPeers_.end(), [now](const auto& entry) { return entry.second > now; }));
   }
   if (ampSupport_ && ampSupport_->isRunning()) {
-    health.links = ampSupport_->links().CountLinks();
+    health.links = ampSupport_->host().guest().CountLinks();
   }
   if (const auto socket = ampSupport_ && ampSupport_->isRunning() ? ampSupport_->host().socketStats() : std::nullopt) {
     health.udpReceiveBufferBytes = socket->receive_buffer_bytes;
@@ -1017,10 +1017,6 @@ network::AmpHost* Server::ampRuntime() {
   return ampSupport_ && ampSupport_->isRunning() ? &ampSupport_->host() : nullptr;
 }
 
-pp::amp::PeerLinkManager* Server::peerLinks() {
-  return ampSupport_ ? &ampSupport_->links() : nullptr;
-}
-
 Service::Roe<std::optional<std::string>> Server::loadIdentityKeyIfGiven() {
   // From the environment (PP_LEDGER_IDENTITY_KEY or _FILE, hex): a stable peer id, nothing written.
   auto fromEnv = env_config::secret("PP_LEDGER_IDENTITY_KEY");
@@ -1094,7 +1090,7 @@ Service::Roe<void> Server::startAmpServer(const uint16_t port, const IdentityKey
   ampSupport_ = std::make_unique<network::ServerAmpSupport>();
   Service::Roe<void> started;
   if (onHost()) {
-    started = ampSupport_->StartHosted(hostAmp_, tuning_.channelReadTimeout(), dispatch, std::move(ingress));
+    started = ampSupport_->StartHosted(*hostAmp_, tuning_.channelReadTimeout(), dispatch, std::move(ingress));
   } else {
     started = startOwnAmp(port, identityKey, dispatch, std::move(ingress));
   }

@@ -123,10 +123,12 @@ TEST_F(RoleRunnerTest, AStopBetweenMakingAServerAndRunningItHolds) {
 }
 
 TEST_F(RoleRunnerTest, ABeaconRunsStandaloneOnly) {
+  pp::ledger::test::TestAmpHost host;
+  host.start(pp::adp::MemoryDatagramIo::MakeHub(), pp::adp::IpEndpoint::V4(10, 5, 0, 2, 1000));
   RoleRunner::Options options;
   options.role = RoleRunner::Role::Beacon;
   options.workDir = dir_.string();
-  options.host = network::HostedAmpRuntime::Host{};
+  options.host = host.forLedger();
   RoleRunner runner(std::move(options));
   auto ran = runner.run();
   ASSERT_FALSE(ran.isOk());

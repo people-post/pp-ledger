@@ -3,7 +3,7 @@
 namespace pp::ledger {
 namespace network {
 
-HostedAmpRuntime::HostedAmpRuntime(Host host) : host_(std::move(host)), io_(host_.runtime->IoExecutor()) {
+HostedAmpRuntime::HostedAmpRuntime(Host host) : host_(std::move(host)), io_(host_.guest.IoExecutor()) {
   open();
   open_ = true;
 }

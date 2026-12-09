@@ -105,30 +105,24 @@ void SendAndClose(pp::amp::ChannelSession& session, const std::chrono::milliseco
   if (session.IsClosed()) {
     return;
   }
-  if (auto* mux = session.Mux()) {
-    auto policy = LedgerRpcChannelPolicy(read_timeout);
-    policy.read_once = false;
-    (void)mux->ApplyChannelPolicy(session.ChannelId(), std::move(policy));
-  }
+  auto policy = LedgerRpcChannelPolicy(read_timeout);
+  policy.read_once = false;
+  (void)session.SetPolicy(std::move(policy));
   (void)session.EnqueueOutbound(std::vector<uint8_t>(response.begin(), response.end()));
   if (!session.IsClosed()) {
     session.CloseQuiet();
   }
 }
 
-void HandleInboundChannel(pp::amp::PeerLink& link, const std::string& remote_peer_id, const uint32_t channel_id,
-                          const AmpLedgerServer::AsyncHandler& handler, const AmpLedgerServer::Options& options,
-                          const Lane& lane) {
-  if (!link.Mux()) {
-    return;
-  }
+/** io lane: a channel the lane's port took, bound with the lane's inbound policy (InboundPolicy). */
+void HandleInboundChannel(const pp::amp::PortChannel& channel, const AmpLedgerServer::AsyncHandler& handler,
+                          const AmpLedgerServer::Options& options, const Lane& lane) {
+  const auto& session = channel.session;
+  const std::string& remote_peer_id = channel.peer_id;
   const auto read_timeout = options.read_timeout;
-  auto session = std::make_shared<pp::amp::ChannelSession>();
   // A refused request is answered at once, before its body is sent: the client binds its channel when
   // it opens and sends the body only once the open is acknowledged, so it reads this reply first.
   auto refuse = [&](const Refusal why) {
-    session->Bind(*link.Mux(), channel_id, InboundPolicy(lane, read_timeout),
-                  [](pp::Roe<std::vector<uint8_t>>) { return false; });
     if (!options.refusal) {
       session->Reset();
       return;
@@ -156,53 +150,59 @@ void HandleInboundChannel(pp::amp::PeerLink& link, const std::string& remote_pee
   }
   const auto post_io = options.post_io;
   const bool holdUntilReply = lane.bulk;
-  session->Bind(*link.Mux(), channel_id, InboundPolicy(lane, read_timeout),
-                [session, handler, post_io, read_timeout, remote_peer_id, slot,
-                 holdUntilReply](pp::Roe<std::vector<uint8_t>> body) {
-                  // The body is complete (or failed): no longer receiving.
-                  auto held = std::make_shared<std::shared_ptr<Receiving::Slot>>();
-                  if (body && holdUntilReply) {
-                    *held = std::move(*slot);
-                  }
-                  slot->reset();
-                  if (!body) {
-                    return false;
-                  }
-                  auto sent = std::make_shared<std::atomic<bool>>(false);
-                  AmpLedgerServer::Reply reply = [session, post_io, read_timeout, sent, held](std::string response) {
-                    if (sent->exchange(true)) {
-                      return;
-                    }
-                    held->reset(); // answered (a reply never sent frees it with the last copy of `reply`)
-                    // ChannelSession is io-thread affine: send on the io lane.
-                    auto send = [session, read_timeout, response = std::move(response)]() mutable {
-                      SendAndClose(*session, read_timeout, std::move(response));
-                    };
-                    if (post_io) {
-                      post_io(std::move(send));
-                    } else {
-                      send();
-                    }
-                  };
-                  handler(remote_peer_id, std::string(body->begin(), body->end()), std::move(reply));
-                  return true;
-                });
-}
-
-void Advertise(pp::amp::PeerLinkManager& links, const char* protocolId) {
-  auto protocols = links.LocalCapability().protocols;
-  for (const auto& id : protocols) {
-    if (id == protocolId) {
-      return;
+  // Set before the port's handler returns: no frame of the request is missed.
+  session->SetFrameHandler([session, handler, post_io, read_timeout, remote_peer_id, slot,
+                            holdUntilReply](pp::Roe<std::vector<uint8_t>> body) {
+    // The body is complete (or failed): no longer receiving.
+    auto held = std::make_shared<std::shared_ptr<Receiving::Slot>>();
+    if (body && holdUntilReply) {
+      *held = std::move(*slot);
     }
-  }
-  protocols.push_back(protocolId);
-  links.SetAdvertisedProtocols(std::move(protocols));
+    slot->reset();
+    if (!body) {
+      return false;
+    }
+    auto sent = std::make_shared<std::atomic<bool>>(false);
+    AmpLedgerServer::Reply reply = [session, post_io, read_timeout, sent, held](std::string response) {
+      if (sent->exchange(true)) {
+        return;
+      }
+      held->reset(); // answered (a reply never sent frees it with the last copy of `reply`)
+      // ChannelSession is io-thread affine: send on the io lane.
+      auto send = [session, read_timeout, response = std::move(response)]() mutable {
+        SendAndClose(*session, read_timeout, std::move(response));
+      };
+      if (post_io) {
+        post_io(std::move(send));
+      } else {
+        send();
+      }
+    };
+    handler(remote_peer_id, std::string(body->begin(), body->end()), std::move(reply));
+    return true;
+  });
 }
 
 } // namespace
 
-void AmpLedgerServer::BindAsync(pp::amp::PeerLinkManager& links, AsyncHandler handler, Options options) {
+AmpLedgerServer::Ports& AmpLedgerServer::Ports::operator=(Ports&& other) noexcept {
+  if (this != &other) {
+    unbind();
+    ports_ = std::move(other.ports_);
+    other.ports_.clear();
+  }
+  return *this;
+}
+
+void AmpLedgerServer::Ports::unbind() {
+  for (const auto& port : ports_) {
+    port->StopServing();
+  }
+  ports_.clear();
+}
+
+pp::Roe<AmpLedgerServer::Ports> AmpLedgerServer::BindAsync(const pp::amp::AmpGuest& guest, AsyncHandler handler,
+                                                           Options options) {
   const auto shared = std::make_shared<const Options>(std::move(options));
   const auto bound = std::make_shared<const AsyncHandler>(std::move(handler));
   const Lane lanes[] = {
@@ -211,32 +211,34 @@ void AmpLedgerServer::BindAsync(pp::amp::PeerLinkManager& links, AsyncHandler ha
       {kBulkProtocolId, kMaxMessageBytes, true, std::make_shared<Receiving>(shared->bulkPerPeer, shared->bulkTotal),
        std::make_shared<Receiving>(shared->bulkPerPeer, std::numeric_limits<size_t>::max())},
   };
+  Ports ports;
   for (const auto& lane : lanes) {
-    if (shared->advertise) {
-      Advertise(links, lane.protocolId);
+    auto port = guest.Port(lane.protocolId, InboundPolicy(lane, shared->read_timeout));
+    const bool serving = port->Serve([bound, shared, lane](const pp::amp::PortChannel& channel) {
+      HandleInboundChannel(channel, *bound, *shared, lane);
+    });
+    if (!serving) {
+      return pp::Error(std::string("AmpLedgerServer: ") + lane.protocolId + " is served on this runtime already");
     }
-    links.SetProtocolHandler(
-        lane.protocolId, [&links, bound, shared, lane](pp::amp::LinkHandle link_handle,
-                                                       const std::string& remote_peer_id, const uint32_t channel_id) {
-          links.WithLiveLink(link_handle, [&](pp::amp::PeerLink& link) {
-            HandleInboundChannel(link, remote_peer_id, channel_id, *bound, *shared, lane);
-          });
-        });
+    ports.ports_.push_back(std::move(port));
   }
+  return ports;
 }
 
-void AmpLedgerServer::BindAsync(pp::amp::PeerLinkManager& links, AsyncHandler handler, IoPost post_io,
-                                const std::chrono::milliseconds read_timeout) {
+pp::Roe<AmpLedgerServer::Ports> AmpLedgerServer::BindAsync(const pp::amp::AmpGuest& guest, AsyncHandler handler,
+                                                           IoPost post_io,
+                                                           const std::chrono::milliseconds read_timeout) {
   Options options;
   options.post_io = std::move(post_io);
   options.read_timeout = read_timeout;
-  BindAsync(links, std::move(handler), std::move(options));
+  return BindAsync(guest, std::move(handler), std::move(options));
 }
 
-void AmpLedgerServer::Bind(pp::amp::PeerLinkManager& links, Handler handler, WorkerPost post_worker, IoPost post_io,
-                           const std::chrono::milliseconds read_timeout) {
-  BindAsync(
-      links,
+pp::Roe<AmpLedgerServer::Ports> AmpLedgerServer::Bind(const pp::amp::AmpGuest& guest, Handler handler,
+                                                      WorkerPost post_worker, IoPost post_io,
+                                                      const std::chrono::milliseconds read_timeout) {
+  return BindAsync(
+      guest,
       [handler = std::move(handler), post_worker = std::move(post_worker)](std::string /*remotePeerId*/,
                                                                            std::string request, Reply reply) {
         auto run = [handler, request = std::move(request), reply = std::move(reply)]() { reply(handler(request)); };
@@ -251,11 +253,6 @@ void AmpLedgerServer::Bind(pp::amp::PeerLinkManager& links, Handler handler, Wor
 
 std::vector<std::string> AmpLedgerServer::protocolIds() {
   return {kProtocolId, kBulkProtocolId};
-}
-
-void AmpLedgerServer::Unbind(pp::amp::PeerLinkManager& links) {
-  links.RemoveProtocolHandler(kProtocolId);
-  links.RemoveProtocolHandler(kBulkProtocolId);
 }
 
 } // namespace network

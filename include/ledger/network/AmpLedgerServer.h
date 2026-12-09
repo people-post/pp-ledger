@@ -2,10 +2,13 @@
 
 #include "ledger/network/LedgerRpcProtocol.h"
 #include "ledger/network/NetworkTuning.h"
-#include "amp/link/PeerLinkManager.h"
+#include "amp/link/AmpGuest.h"
+#include "amp/link/ProtocolPort.h"
+#include "common/Error.h"
 
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,8 +16,8 @@ namespace pp::ledger {
 namespace network {
 
 /**
- * Registers /pp-ledger/rpc/1.0.0 (requests up to kMaxSmallRequestBytes) and /pp-ledger/rpc-bulk/1.0.0
- * (larger ones) on a PeerLinkManager.
+ * Serves /pp-ledger/rpc/1.0.0 (requests up to kMaxSmallRequestBytes) and /pp-ledger/rpc-bulk/1.0.0
+ * (larger ones) on a runtime's guest view: a port each (pp::amp::ProtocolPort).
  * Requests are unframed binaryPack(Client::Request) bytes; replies are unframed response bytes.
  */
 class AmpLedgerServer {
@@ -29,7 +32,7 @@ public:
 
   using Handler = std::function<std::string(const std::string& requestBody)>;
   using WorkerPost = std::function<void(std::function<void()>)>;
-  /** Queue work onto the Amp IO / pump thread (MeshRuntime::PostToIo). */
+  /** Queue work onto the Amp IO / pump thread (AmpGuest::PostToIo). */
   using IoPost = std::function<void(std::function<void()>)>;
 
   /** Default inbound channel read timeout (NetworkTuning::channelReadTimeout at default settings). */
@@ -58,22 +61,46 @@ public:
     /** Large requests in progress at once (arriving, or waiting for their answer), from one peer and from all. */
     size_t bulkPerPeer{rpc::kMaxBulkReceivingPerPeer};
     size_t bulkTotal{rpc::kMaxBulkReceivingTotal};
-    /** Add protocolIds() to the runtime's advertised ones: a runtime of its own; a host advertises them itself. */
-    bool advertise{true};
   };
 
-  /** The protocols a node serving ledger RPC answers on (a host advertises them; pi1). */
+  /**
+   * The protocols served, a port each: served while this lives; unbind() or its end stops serving
+   * (channels already open finish). The guest's runtime must outlive it.
+   */
+  class Ports {
+  public:
+    Ports() = default;
+    ~Ports() { unbind(); }
+    Ports(Ports&&) noexcept = default;
+    Ports& operator=(Ports&& other) noexcept;
+    Ports(const Ports&) = delete;
+    Ports& operator=(const Ports&) = delete;
+
+    /** Stop serving. Idempotent. */
+    void unbind();
+    bool isBound() const { return !ports_.empty(); }
+
+  private:
+    friend class AmpLedgerServer;
+    std::vector<std::shared_ptr<pp::amp::ProtocolPort>> ports_;
+  };
+
+  /**
+   * The protocols a node serving ledger RPC answers on. Whoever runs the runtime advertises them:
+   * LedgerAmpRuntime for a node of its own, the host for one on a host's (pi1).
+   */
   static std::vector<std::string> protocolIds();
 
-  static void BindAsync(pp::amp::PeerLinkManager& links, AsyncHandler handler, Options options);
-  static void BindAsync(pp::amp::PeerLinkManager& links, AsyncHandler handler, IoPost post_io = {},
-                        std::chrono::milliseconds read_timeout = kDefaultReadTimeout);
+  /** An error when another port of the runtime serves one of the protocols already (one server per protocol). */
+  [[nodiscard]] static pp::Roe<Ports> BindAsync(const pp::amp::AmpGuest& guest, AsyncHandler handler, Options options);
+  [[nodiscard]] static pp::Roe<Ports> BindAsync(const pp::amp::AmpGuest& guest, AsyncHandler handler,
+                                                IoPost post_io = {},
+                                                std::chrono::milliseconds read_timeout = kDefaultReadTimeout);
 
   /** Synchronous handler, run inline on the io lane or via `post_worker`. */
-  static void Bind(pp::amp::PeerLinkManager& links, Handler handler, WorkerPost post_worker = {}, IoPost post_io = {},
-                   std::chrono::milliseconds read_timeout = kDefaultReadTimeout);
-
-  static void Unbind(pp::amp::PeerLinkManager& links);
+  [[nodiscard]] static pp::Roe<Ports> Bind(const pp::amp::AmpGuest& guest, Handler handler, WorkerPost post_worker = {},
+                                           IoPost post_io = {},
+                                           std::chrono::milliseconds read_timeout = kDefaultReadTimeout);
 };
 
 } // namespace network

@@ -5,7 +5,6 @@
 #include "ledger/client/InProcessLedgerTransport.h"
 #include "ledger/network/LedgerAmpRuntime.h"
 #include "ledger/network/NetworkTuning.h"
-#include "amp/link/PeerLinkManager.h"
 #include "ledger/common/Meta.h"
 #include "common/Module.h"
 #include "common/ResultOrError.hpp"
