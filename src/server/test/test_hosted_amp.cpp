@@ -295,3 +295,90 @@ TEST(LedgerAmpRuntimeTest, AStandaloneNodeAdvertisesTheLedgerProtocols) {
   node.Stop();
   peer.Stop();
 }
+
+namespace {
+
+/** A ledger node of its own (no host) on an ephemeral UDP port, with `config`'s transport limits. */
+class OwnNode : public Server {
+public:
+  explicit OwnNode(const NodeConfig& config) { setTransportLimits(config); }
+  std::promise<void> started;
+  using Server::ampRuntime;
+  using Server::listenMultiaddr;
+
+protected:
+  std::string getSignatureFileName() const override { return ".test"; }
+  std::string getLogFileName() const override { return "test.log"; }
+  std::string getServerName() const override { return "OwnNode"; }
+  Service::Roe<void> onStart() override {
+    handle(1, [](const Client::Request& request) -> Roe<std::string> { return "echo:" + request.payload; });
+    return startAmpServer(0, []() -> Service::Roe<std::string> { return utl::mlDsaGenerate().value().privateKey; });
+  }
+  void runLoop() override {
+    started.set_value();
+    while (!isStopSet()) {
+      serveRequestsFor(10ms);
+    }
+  }
+};
+
+/** What 64 requests sent at once from one client make `config`'s node refuse: its opens over budget. */
+uint64_t opensRefusedFor64RequestsAtOnce(const NodeConfig& config, size_t& served) {
+  const auto dir = pp::ledger::test::uniqueTempPath("pp-ledger-own-node-test");
+  std::filesystem::create_directories(dir);
+  OwnNode node(config);
+  std::thread thread([&]() { EXPECT_TRUE(node.run(dir.string()).isOk()); });
+  EXPECT_EQ(node.started.get_future().wait_for(10s), std::future_status::ready);
+  network::LedgerAmpRuntime peer;
+  EXPECT_TRUE(peer.Start(freshIdentity()).isOk());
+  std::string address = node.listenMultiaddr();
+  const std::string any = "/ip4/0.0.0.0/";
+  if (address.rfind(any, 0) == 0) {
+    address.replace(0, any.size(), "/ip4/127.0.0.1/");
+  }
+  AmpLedgerTransport transport(peer, "node");
+  EXPECT_TRUE(transport.registerEndpoint("node", address));
+  EXPECT_EQ(payloadOf(transport.roundTrip(request("first"), 5s)), "echo:first"); // linked: the rest only open
+
+  constexpr size_t kRequests = 64;
+  std::atomic<size_t> answered{0};
+  std::atomic<size_t> echoed{0};
+  for (size_t i = 0; i < kRequests; ++i) {
+    transport.roundTripAsync(request("x"), 5s, [&](AmpLedgerTransport::Roe<std::string> response) {
+      if (payloadOf(response) == "echo:x") {
+        ++echoed;
+      }
+      ++answered;
+    });
+  }
+  const auto deadline = std::chrono::steady_clock::now() + 10s;
+  while (answered.load() < kRequests && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(answered.load(), kRequests);
+  served = echoed.load();
+  const uint64_t refused = node.ampRuntime()->guest().BudgetStats().opens_refused;
+  peer.Stop();
+  node.setStop(true);
+  thread.join();
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  return refused;
+}
+
+} // namespace
+
+// A node of its own runs a serving node's budgets, as a hosted one runs under its host's: a client's
+// burst of requests (each opens a channel) is served — Amp's desktop defaults take 64 opens a second
+// from a peer, a busy client's half a second. The config's `ampBudgets` overrides them.
+TEST(OwnNodeTest, ANodeOfItsOwnRunsTheServingNodesBudgets) {
+  NodeConfig serving;
+  size_t served = 0;
+  EXPECT_EQ(opensRefusedFor64RequestsAtOnce(serving, served), 0u);
+  EXPECT_EQ(served, 64u);
+
+  NodeConfig tight;
+  tight.ampBudgets.opens.per_window = 8;
+  EXPECT_GT(opensRefusedFor64RequestsAtOnce(tight, served), 0u) << "the config's budget applies";
+  EXPECT_LT(served, 64u);
+}

@@ -73,6 +73,24 @@ TEST(EnvConfigTest, OverlayWritesEachKindOverTheFile) {
   EXPECT_EQ(merged->getString("genesisHash"), "ab");
 }
 
+// Amp's budgets, a key at a time, into `ampBudgets` (what the file has there stays).
+TEST(EnvConfigTest, AmpBudgetsFromTheEnvironment) {
+  common::Object config;
+  common::Object budgets;
+  budgets.set("perSource", uint64_t{512});
+  config.set("ampBudgets", budgets);
+  ScopedEnv opens("PP_LEDGER_AMP_OPENS", "4096");
+  ScopedEnv rekey("PP_LEDGER_AMP_MIN_REKEY_INTERVAL_MS", "0");
+  auto set = env_config::overlay(config, env_config::commonFields());
+  ASSERT_TRUE(set.isOk()) << set.error().message;
+  EXPECT_EQ(set.value(), 2u);
+  const common::Object* merged = config.getObject("ampBudgets");
+  ASSERT_NE(merged, nullptr);
+  EXPECT_EQ(merged->getNonNegInt("perSource"), 512);
+  EXPECT_EQ(merged->getNonNegInt("opens"), 4096);
+  EXPECT_EQ(merged->getNonNegInt("minRekeyIntervalMs"), 0);
+}
+
 TEST(EnvConfigTest, ABadNumberIsRefused) {
   common::Object config;
   ScopedEnv port("PP_LEDGER_PORT", "80a");

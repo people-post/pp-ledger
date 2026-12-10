@@ -34,6 +34,7 @@ Kubernetes secrets); setting both is an error. Lists take commas or newlines.
 | `PP_LEDGER_ALLOWED_PEERS` | beacon, relay, miner | `allowedPeers` (list) |
 | `PP_LEDGER_MAX_LINKS`, `PP_LEDGER_HANDSHAKE_BACKLOG` | beacon, relay, miner | `maxLinks`, `handshakeBacklog` |
 | `PP_LEDGER_UDP_BUFFER_BYTES` | beacon, relay, miner | `udpBufferBytes` |
+| `PP_LEDGER_AMP_PER_SOURCE`, `PP_LEDGER_AMP_MAX_SOURCES`, `PP_LEDGER_AMP_PER_ASSOCIATION`, `PP_LEDGER_AMP_OPENS`, `PP_LEDGER_AMP_MIN_REKEY_INTERVAL_MS` | beacon, relay, miner | `ampBudgets.perSource`, `.maxSources`, `.perAssociation`, `.opens`, `.minRekeyIntervalMs` |
 | `PP_LEDGER_UPSTREAMS` | relay, miner | `beacons` (list of upstream multiaddrs) |
 | `PP_LEDGER_NETWORK_ID`, `PP_LEDGER_GENESIS_HASH`, `PP_LEDGER_TRUSTED_CHECKPOINT`, `PP_LEDGER_PREDECESSOR_DIR` | relay, miner | `networkAnchor.networkId`, `.genesisHash`, `.trustedCheckpointId`, `.predecessorDir` |
 | `PP_MINER_ID` | miner | `minerId` |
@@ -320,6 +321,30 @@ the image carries the capability on `pp-beacon`, `pp-relay` and `pp-miner` as pe
 grant the node starts all the same and gets what the host allows. Neither works with rootless
 containers or `no-new-privileges`; use the host sysctl there. `HEALTH`'s `udpReceiveDrops` shows
 whether the buffer is large enough.
+
+## `ampBudgets` (any role)
+
+What a stranger or a peer may make the node do: pp-cpp-amp's budgets (`PeerLinkBudgets`, its
+[TUNING.md § Budgets](https://github.com/people-post/pp-cpp-amp/blob/main/docs/TUNING.md#budgets-peerlinkconfigbudgets)).
+Amp v8 turns them on everywhere; a standalone node runs a **serving node's** values — those
+pp-cpp-mesh gives a node serving many (`MeshRole::ServingNode`), which a ledger hosted in pp-node
+runs under — so a standalone node and a hosted one behave alike. An object; each key absent keeps
+its default, `0` turns that limit off:
+
+| Key | Default | Limits |
+|-----|---------|--------|
+| `perSource` | 256 | Datagrams a second from one source (an IPv4 address or an IPv6 /64) that name no association yet — the start of a handshake. Past it they are dropped before any work; a client's handshake resends them |
+| `maxSources` | 16,384 | Sources counted in one second; a further source waits for the next (at least 1 while `perSource` is on) |
+| `perAssociation` | 256 | Plain datagrams an association takes before it has keys (an honest handshake needs fewer, more on a slow path) |
+| `opens` | 2,048 | Channels a peer may open a second. Each ledger request opens one: a peer's requests past it are refused ("channel not open: refused") and resent by the client like any unsent request |
+| `minRekeyIntervalMs` | 10,000 | A peer's rekey request sooner than this after the last waits until then |
+
+Raise `perSource` when many clients reach the node from one address (a NAT, a load generator on one
+host); `opens` bounds one peer's request rate (a relay forwarding for many clients is one peer to its
+upstream). The node logs the budgets in force at start; `HEALTH` does not report them. On a host
+(pp-node) the host's budgets apply and `ampBudgets` is not read. Client processes (`pp-client`, its
+`load`, `pp-http`) keep Amp's own defaults (a desktop's: 64 a second per source and per peer's
+opens), which bound what others can make them do; they serve no one.
 
 ## Identity keys
 

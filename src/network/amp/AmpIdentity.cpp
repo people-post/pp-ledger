@@ -37,6 +37,18 @@ pp::amp::PeerLinkConfig DefaultLedgerLinkConfig() {
   return config;
 }
 
+pp::amp::PeerLinkBudgets ServingNodeLinkBudgets() {
+  pp::amp::PeerLinkBudgets budgets;
+  budgets.pre_session.per_source = 256;
+  budgets.pre_session.max_sources = 16384;
+  budgets.pre_session.window_ms = 1000;
+  budgets.pre_session.per_association = 256;
+  budgets.opens.per_window = 2048;
+  budgets.opens.window_ms = 1000;
+  budgets.min_rekey_interval = std::chrono::seconds(10);
+  return budgets;
+}
+
 pp::Roe<LedgerAmpConfig> LedgerAmpConfigFromPrivateKey(const std::string& private_key_raw, uint16_t udp_port) {
   auto identity = IdentityFromPrivateKeyBytes(private_key_raw);
   if (identity.ml_dsa_public_key.size() != utl::kMlDsaPublicKeyBytes) {
