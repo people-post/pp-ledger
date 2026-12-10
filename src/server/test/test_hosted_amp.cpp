@@ -301,7 +301,10 @@ namespace {
 /** A ledger node of its own (no host) on an ephemeral UDP port, with `config`'s transport limits. */
 class OwnNode : public Server {
 public:
-  explicit OwnNode(const NodeConfig& config) { setTransportLimits(config); }
+  explicit OwnNode(const NodeConfig& config) {
+    setTransportLimits(config);
+    setLogFile("none"); // an open log keeps Windows from removing the work directory
+  }
   std::promise<void> started;
   using Server::ampRuntime;
   using Server::listenMultiaddr;
@@ -323,8 +326,8 @@ protected:
 };
 
 /** What 64 requests sent at once from one client make `config`'s node refuse: its opens over budget. */
-uint64_t opensRefusedFor64RequestsAtOnce(const NodeConfig& config, size_t& served) {
-  const auto dir = pp::ledger::test::uniqueTempPath("pp-ledger-own-node-test");
+uint64_t opensRefusedFor64RequestsAtOnce(const std::string& name, const NodeConfig& config, size_t& served) {
+  const auto dir = pp::ledger::test::uniqueTempPath("pp-ledger-own-node-" + name);
   std::filesystem::create_directories(dir);
   OwnNode node(config);
   std::thread thread([&]() { EXPECT_TRUE(node.run(dir.string()).isOk()); });
@@ -374,11 +377,11 @@ uint64_t opensRefusedFor64RequestsAtOnce(const NodeConfig& config, size_t& serve
 TEST(OwnNodeTest, ANodeOfItsOwnRunsTheServingNodesBudgets) {
   NodeConfig serving;
   size_t served = 0;
-  EXPECT_EQ(opensRefusedFor64RequestsAtOnce(serving, served), 0u);
+  EXPECT_EQ(opensRefusedFor64RequestsAtOnce("serving", serving, served), 0u);
   EXPECT_EQ(served, 64u);
 
   NodeConfig tight;
   tight.ampBudgets.opens.per_window = 8;
-  EXPECT_GT(opensRefusedFor64RequestsAtOnce(tight, served), 0u) << "the config's budget applies";
+  EXPECT_GT(opensRefusedFor64RequestsAtOnce("tight", tight, served), 0u) << "the config's budget applies";
   EXPECT_LT(served, 64u);
 }
