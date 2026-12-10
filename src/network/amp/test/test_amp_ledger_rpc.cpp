@@ -471,16 +471,22 @@ TEST(AmpLedgerTransportTest, WhetherThePeerMayHaveARequestGoesByTheCode) {
                          PortOpenErr::RefusedNoHandler, PortOpenErr::LinkGone, PortOpenErr::Timeout}) {
     EXPECT_EQ(AmpLedgerTransport::deliveryOf(err), RequestDelivery::NotSent) << static_cast<int>(err);
   }
+  // GCC's -Wmissing-field-initializers refuses a designated {.reason = …}: set the field.
+  auto endOf = [](const ChannelEndReason reason) {
+    pp::amp::ChannelEnd end;
+    end.reason = reason;
+    return end;
+  };
   for (const auto reason : {ChannelEndReason::Closed, ChannelEndReason::Reset, ChannelEndReason::PeerClosed,
                             ChannelEndReason::PeerReset, ChannelEndReason::ReadTimeout, ChannelEndReason::BadMessage,
                             ChannelEndReason::UnknownFrameType, ChannelEndReason::WriteFailed,
                             ChannelEndReason::LinkDropped, ChannelEndReason::MuxDestroyed, ChannelEndReason::Other}) {
-    const pp::amp::ChannelEnd end{.reason = reason};
+    const pp::amp::ChannelEnd end = endOf(reason);
     EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd(end, true), RequestDelivery::MaybeSent) << static_cast<int>(reason);
     EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd(end, false), RequestDelivery::NotSent) << static_cast<int>(reason);
   }
   for (const auto reason : {ChannelEndReason::OpenRefused, ChannelEndReason::OpenRefusedNoHandler}) {
-    EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd({.reason = reason}, true), RequestDelivery::NotSent)
+    EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd(endOf(reason), true), RequestDelivery::NotSent)
         << static_cast<int>(reason);
   }
 }

@@ -265,8 +265,14 @@ public:
   }
 
 private:
-  /** Any thread: whether the request was written (Send took it), so the peer may have it. */
-  RequestDelivery written() const { return written_ ? RequestDelivery::MaybeSent : RequestDelivery::NotSent; }
+  /**
+   * Any thread, for a timeout: whether the request may have been written. From the response stage on
+   * (set just before Send; a failed Send answers first), it may — a waiter giving up during the Send
+   * cannot tell, so it says maybe.
+   */
+  RequestDelivery written() const {
+    return stage_.load() == Stage::Response ? RequestDelivery::MaybeSent : RequestDelivery::NotSent;
+  }
 
   /** io lane: whether the peer's link is up (an open that timed out with none never got past the dial). */
   void noteLink() { linked_ = guest_.IsConnected(peer_key_); }
@@ -398,8 +404,8 @@ private:
   ResultSlot<TransportRoe> result_;
   // io-lane state (stage_ is also read by a waiter building its timeout message).
   std::atomic<Stage> stage_{Stage::Waiting};
-  std::atomic<bool> linked_{false};  ///< the peer's link was up when last looked (noteLink)
-  std::atomic<bool> written_{false}; ///< Send took the request (read by a waiter giving up)
+  std::atomic<bool> linked_{false}; ///< the peer's link was up when last looked (noteLink)
+  bool written_{false};             ///< io lane: Send took the request
   Clock::time_point queued_at_{};
   bool started_{false};  ///< io lane: holds a place in InFlightLimit
   bool released_{false}; ///< io lane: gave it back
