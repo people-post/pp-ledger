@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 
 namespace pp::ledger {
 namespace network {
@@ -92,8 +93,8 @@ struct Lane {
 
 pp::amp::ChannelPolicy InboundPolicy(const Lane& lane, const std::chrono::milliseconds read_timeout) {
   auto policy = LedgerRpcChannelPolicy(read_timeout);
-  // The server closes after the reply is enqueued. read_once would Close() as soon as the request's
-  // frame handler returns — before a deferred reply can EnqueueOutbound.
+  // The server closes after the reply is sent. read_once would Close() as soon as the request's
+  // frame handler returns — before a deferred reply can be sent.
   policy.read_once = false;
   policy.max_message_bytes = lane.maxRequestBytes;
   return policy;
@@ -108,7 +109,9 @@ void SendAndClose(pp::amp::ChannelSession& session, const std::chrono::milliseco
   auto policy = LedgerRpcChannelPolicy(read_timeout);
   policy.read_once = false;
   (void)session.SetPolicy(std::move(policy));
-  (void)session.EnqueueOutbound(std::vector<uint8_t>(response.begin(), response.end()));
+  // A failed send closes the session itself (Amp v8: Closed, TooLarge or Failed): the client sees its
+  // channel end before the reply, as when the link goes.
+  (void)session.Send(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(response.data()), response.size()));
   if (!session.IsClosed()) {
     session.CloseQuiet();
   }

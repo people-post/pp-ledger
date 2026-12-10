@@ -550,16 +550,18 @@ TEST_F(AmpLedgerRpcTest, ALargeBodyOnTheSmallProtocolIsReset) {
     h->PumpBoth();
   }
   ASSERT_TRUE(channel);
-  std::string closed;
+  std::optional<pp::amp::ChannelEnd> closed;
   auto session = h->a().BindChannel(
       "b", *channel, pp::ledger::rpc::LedgerRpcChannelPolicy(std::chrono::milliseconds(0)),
-      [](pp::Roe<std::vector<uint8_t>>) { return false; }, [&](const char* reason) { closed = reason ? reason : ""; });
+      [](pp::Roe<std::vector<uint8_t>>) { return false; }, [&](const pp::amp::ChannelEnd& end) { closed = end; });
   ASSERT_TRUE(session);
-  ASSERT_TRUE(session->EnqueueOutbound(std::vector<uint8_t>(pp::ledger::rpc::kMaxSmallRequestBytes + 1, 'x')));
-  for (size_t i = 0; i < 400 && closed.empty(); ++i) {
+  ASSERT_TRUE(session->Send(std::vector<uint8_t>(pp::ledger::rpc::kMaxSmallRequestBytes + 1, 'x')))
+      << "within this side's policy: the peer's small protocol refuses it";
+  for (size_t i = 0; i < 400 && !closed; ++i) {
     h->PumpBoth();
   }
-  EXPECT_EQ(closed, "peer_reset");
+  ASSERT_TRUE(closed);
+  EXPECT_EQ(closed->reason, pp::amp::ChannelEndReason::PeerReset) << closed->text;
   EXPECT_EQ(handled.load(), 0);
 }
 

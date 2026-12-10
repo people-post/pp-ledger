@@ -176,7 +176,7 @@ public:
     port_ = guest_.Port(protocol_, LedgerRpcChannelPolicy(timeout_));
     pp::amp::PortHandlers handlers;
     handlers.on_frame = [self](pp::Roe<std::vector<uint8_t>> body) { return self->onFrame(std::move(body)); };
-    handlers.on_closed = [self](const char* reason) { self->onClosed(reason); };
+    handlers.on_closed = [self](const pp::amp::ChannelEnd& end) { self->onClosed(end); };
     port_->Open(peer_key_, remaining, std::move(handlers),
                 [self](pp::amp::PortOpenRoe opened) { self->onOpened(std::move(opened)); });
   }
@@ -237,7 +237,7 @@ private:
     }
     stage_ = Stage::Response;
     std::vector<uint8_t> request(body_.begin(), body_.end());
-    if (!session_->EnqueueOutbound(std::move(request))) {
+    if (!session_->Send(std::move(request))) {
       finish(TransportError("AmpLedgerTransport: failed to enqueue request"));
     }
   }
@@ -256,12 +256,11 @@ private:
   }
 
   /** The channel closed before a reply: the server reset it (e.g. the request was too large), or the link went. */
-  void onClosed(const char* reason) {
+  void onClosed(const pp::amp::ChannelEnd& end) {
     if (result_.isSet()) {
       return;
     }
-    finish(TransportError(std::string("AmpLedgerTransport: channel closed before the reply (") +
-                          (reason ? reason : "closed") + ")"));
+    finish(TransportError(std::string("AmpLedgerTransport: channel closed before the reply (") + end.text + ")"));
   }
 
   /** First result wins: store it for a waiter and hand it to `done_`. */
