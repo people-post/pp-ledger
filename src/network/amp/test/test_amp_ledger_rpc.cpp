@@ -428,7 +428,7 @@ TEST_F(AmpLedgerRpcTest, ALinkDroppingUnderALiveCallEndsIt) {
   ASSERT_TRUE(held);
   ASSERT_FALSE(held->isOk());
   EXPECT_NE(held->error().message.find("closed before the reply"), std::string::npos) << held->error().message;
-  EXPECT_EQ(held->error().delivery, pp::ledger::RequestDelivery::MaybeSent) << "written: the node may have it";
+  EXPECT_EQ(held->error().delivery, pp::ledger::RequestDelivery::CutOff) << "written: the node may have it";
   for (size_t i = 0; i < 20; ++i) {
     h->PumpBoth(); // the teardown lane lets the session go
   }
@@ -482,7 +482,7 @@ TEST(AmpLedgerTransportTest, WhetherThePeerMayHaveARequestGoesByTheCode) {
                             ChannelEndReason::UnknownFrameType, ChannelEndReason::WriteFailed,
                             ChannelEndReason::LinkDropped, ChannelEndReason::MuxDestroyed, ChannelEndReason::Other}) {
     const pp::amp::ChannelEnd end = endOf(reason);
-    EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd(end, true), RequestDelivery::MaybeSent) << static_cast<int>(reason);
+    EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd(end, true), RequestDelivery::CutOff) << static_cast<int>(reason);
     EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd(end, false), RequestDelivery::NotSent) << static_cast<int>(reason);
   }
   for (const auto reason : {ChannelEndReason::OpenRefused, ChannelEndReason::OpenRefusedNoHandler}) {
@@ -511,7 +511,7 @@ TEST_F(AmpLedgerRpcTest, ATimeoutAfterTheWriteMayHaveDeliveredOneBeforeItDidNot)
   auto slow = transport.roundTrip("slow", std::chrono::milliseconds(300));
   ASSERT_FALSE(slow.isOk());
   EXPECT_EQ(pending.size(), 1u) << "it arrived";
-  EXPECT_EQ(slow.error().delivery, pp::ledger::RequestDelivery::MaybeSent) << slow.error().message;
+  EXPECT_EQ(slow.error().delivery, pp::ledger::RequestDelivery::TimedOut) << slow.error().message;
   EXPECT_NE(slow.error().message.find("response timeout"), std::string::npos) << "the message stays";
 
   pp::ledger::AmpLedgerTransport nowhere(h->a().Guest(), "nobody", [&h]() { h->PumpBoth(); });

@@ -35,7 +35,7 @@ public:
     using RoeErrorBase::RoeErrorBase;
     /** When the node said when to try again (Response::retryAfterMs); 0: it did not. */
     uint32_t retryAfterMs{0};
-    /** A transport error's (isTransportError): whether the peer may have the request (maybeSent). */
+    /** A transport error's (isTransportError): how far the request got (maybeSent, timedOut). */
     RequestDelivery delivery{RequestDelivery::NotSent};
   };
 
@@ -824,11 +824,15 @@ public:
   /** True when the call failed before a server answered (worth retrying later). */
   static bool isTransportError(int32_t code) { return code == E_NOT_CONNECTED || code == E_REQUEST_FAILED; }
   /**
-   * A transport error after the request was written (RequestDelivery::MaybeSent): no reply in time, or the
-   * channel or link ended first — the peer may have taken it. Any other transport error: it never left.
+   * A transport error after the request was written (RequestDelivery::TimedOut or CutOff): no reply in
+   * time, or the channel or link ended first — the peer may have taken it. Else it never left.
    */
   static bool maybeSent(const Error& error) {
-    return isTransportError(error.code) && error.delivery == RequestDelivery::MaybeSent;
+    return isTransportError(error.code) && error.delivery != RequestDelivery::NotSent;
+  }
+  /** A transport error for a request written and not answered in time (RequestDelivery::TimedOut). */
+  static bool timedOut(const Error& error) {
+    return isTransportError(error.code) && error.delivery == RequestDelivery::TimedOut;
   }
 
 private:

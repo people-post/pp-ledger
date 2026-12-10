@@ -45,7 +45,7 @@ letting the request time out.
 | `E_BUSY` (10) | A queue on the way is full, the node stopping, or its upstream unreachable | Yes, after `retryAfterMs` |
 | `E_RATE_LIMITED` (11) | This peer has its share in progress | Yes, after `retryAfterMs` |
 | `E_POOL_FULL` (12) | The pool, or the payer's share of it, is full | Yes, after `retryAfterMs` (the pool's backlog) |
-| `E_UPSTREAM_TIMEOUT` (13) | A relay's upstream did not answer in time, or its channel ended after the request was written: **it may have taken it** | Yes — the pool keeps one copy, the chain one transaction per payer and idempotent id |
+| `E_UPSTREAM_TIMEOUT` (13) | A relay's upstream did not answer in time: **it may have taken it** | Yes — the pool keeps one copy, the chain one transaction per payer and idempotent id |
 | `E_EXPIRED` (14) | It waited past its client's deadline; not done | Yes |
 
 A client retries **the same signed bytes**, never a re-signed transaction (a new signature is a new

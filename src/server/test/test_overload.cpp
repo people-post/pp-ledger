@@ -113,24 +113,27 @@ struct FailingTransport : ILedgerTransport {
 };
 
 // Whether the peer may have a request is the transport's word, carried to every caller with the error —
-// a relay's async forwards too (it answers E_UPSTREAM_TIMEOUT for it, E_BUSY otherwise).
+// a relay's async forwards too (it answers E_UPSTREAM_TIMEOUT for a timeout after the write, E_BUSY
+// otherwise).
 TEST(OverloadTest, TheClientCarriesWhetherTheRequestMayHaveArrived) {
-  for (const auto delivery : {RequestDelivery::NotSent, RequestDelivery::MaybeSent}) {
+  for (const auto delivery : {RequestDelivery::NotSent, RequestDelivery::TimedOut, RequestDelivery::CutOff}) {
     Client client;
     client.setTransport(std::make_unique<FailingTransport>(delivery));
     auto result = client.addTransaction(someRecord());
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error().code, Client::E_REQUEST_FAILED);
     EXPECT_EQ(result.error().delivery, delivery);
-    EXPECT_EQ(Client::maybeSent(result.error()), delivery == RequestDelivery::MaybeSent);
+    EXPECT_EQ(Client::maybeSent(result.error()), delivery != RequestDelivery::NotSent);
+    EXPECT_EQ(Client::timedOut(result.error()), delivery == RequestDelivery::TimedOut);
     std::optional<Client::Error> async;
     client.registerMinerServerAsync({}, [&async](Client::Roe<Client::BeaconState> state) { async = state.error(); });
     ASSERT_TRUE(async);
     EXPECT_EQ(async->delivery, delivery) << "the async forms keep it";
   }
   Client::Error server(Client::E_SERVER_ERROR, "refused");
-  server.delivery = RequestDelivery::MaybeSent;
+  server.delivery = RequestDelivery::TimedOut;
   EXPECT_FALSE(Client::maybeSent(server)) << "a node's answer is not a transport's failure";
+  EXPECT_FALSE(Client::timedOut(server));
 }
 
 // LR007: one retry policy — the same bytes again after an overload code, until taken.
@@ -227,13 +230,15 @@ TEST(OverloadTest, ARelayAnswersForItsUpstreamInCodes) {
   };
   // Slow: sent, no answer in time — it may have been taken; the same bytes may go again.
   auto slow = answer(error(Client::E_REQUEST_FAILED, "Request failed: AmpLedgerTransport: response timeout", 0,
-                           RequestDelivery::MaybeSent));
+                           RequestDelivery::TimedOut));
   EXPECT_EQ(slow.errorCode, Client::E_UPSTREAM_TIMEOUT);
-  // Sent, then the link went before the answer: as slow — the transport says so, not the text.
+  // Sent, then the link went before the answer: busy, as it always was answered (the wire's replies
+  // do not change) — the transport says which, not the text.
   auto cut = answer(error(Client::E_REQUEST_FAILED,
                           "Request failed: AmpLedgerTransport: channel closed before the reply (link-dropped)", 0,
-                          RequestDelivery::MaybeSent));
-  EXPECT_EQ(cut.errorCode, Client::E_UPSTREAM_TIMEOUT);
+                          RequestDelivery::CutOff));
+  EXPECT_EQ(cut.errorCode, Client::E_BUSY);
+  EXPECT_GT(cut.retryAfterMs, 0u);
   // Absent: no link to it.
   auto absent = answer(error(Client::E_REQUEST_FAILED, "Request failed: amp link manager: dial timeout"));
   EXPECT_EQ(absent.errorCode, Client::E_BUSY);

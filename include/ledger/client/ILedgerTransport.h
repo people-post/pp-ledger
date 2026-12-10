@@ -12,8 +12,8 @@ namespace pp::ledger {
 
 /**
  * How far a request got when its transport failed: whether the peer may have it. Callers decide by
- * this, never by the message (a relay answers E_UPSTREAM_TIMEOUT for MaybeSent and E_BUSY for
- * NotSent; a load test counts a timeout or an unsent request).
+ * this, never by the message (a relay answers E_UPSTREAM_TIMEOUT for TimedOut and E_BUSY for the
+ * others; a load test counts a timeout or an unsent request).
  */
 enum class RequestDelivery : uint8_t {
   /**
@@ -21,11 +21,13 @@ enum class RequestDelivery : uint8_t {
    * free place to the peer, the write refused. The peer has nothing. A transport that does not say.
    */
   NotSent = 0,
+  /** It was written and no reply came in time. The peer may have it (the same bytes may go again). */
+  TimedOut,
   /**
-   * It was written and no reply came: the reply's time ran out, or the channel or its link ended
-   * after the write. The peer may have it (sending the same bytes again is safe).
+   * It was written, then the channel or its link ended before a reply (the peer reset or closed it,
+   * the link dropped). The peer may have it (the same bytes may go again).
    */
-  MaybeSent,
+  CutOff,
 };
 
 struct LedgerTransportError : RoeErrorBase {

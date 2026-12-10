@@ -153,9 +153,9 @@ RequestDelivery AmpLedgerTransport::deliveryAtEnd(const pp::amp::ChannelEnd& end
     case pp::amp::ChannelEndReason::Other:
       // After the write the peer may have read it all, and taken it, whoever ended the channel: a node
       // resets a request it refused, but also one it took and could not answer in its read timeout.
-      return RequestDelivery::MaybeSent;
+      return RequestDelivery::CutOff;
   }
-  return RequestDelivery::MaybeSent;
+  return RequestDelivery::CutOff;
 }
 
 namespace {
@@ -268,10 +268,10 @@ private:
   /**
    * Any thread, for a timeout: whether the request may have been written. From the response stage on
    * (set just before Send; a failed Send answers first), it may — a waiter giving up during the Send
-   * cannot tell, so it says maybe.
+   * cannot tell, so it says TimedOut.
    */
   RequestDelivery written() const {
-    return stage_.load() == Stage::Response ? RequestDelivery::MaybeSent : RequestDelivery::NotSent;
+    return stage_.load() == Stage::Response ? RequestDelivery::TimedOut : RequestDelivery::NotSent;
   }
 
   /** io lane: whether the peer's link is up (an open that timed out with none never got past the dial). */

@@ -54,7 +54,7 @@ public:
   static RequestDelivery deliveryOf(pp::amp::PortOpenErr err);
   /**
    * Whether the peer may have a request whose channel ended before the reply: when it was `written`
-   * (Send took it) and the peer had taken the channel, yes.
+   * (Send took it) and the peer had taken the channel, it may (CutOff); else NotSent.
    */
   static RequestDelivery deliveryAtEnd(const pp::amp::ChannelEnd& end, bool written);
 

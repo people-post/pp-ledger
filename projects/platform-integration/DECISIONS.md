@@ -98,9 +98,11 @@ A port per request (one allocation).
 way: "the client keeps 'not sent' by the `PortOpenErr` code, not the message text; the standalone node runs the same
 budgets as a hosted one").
 **Decision:** pp-ledger moves to pp-cpp-amp v8.0.0 in one change. A transport error carries whether the peer may
-have the request (`RequestDelivery`: `NotSent` / `MaybeSent`), decided by Amp's codes — a failed open (any
-`PortOpenErr`) sent nothing; after the write, any `ChannelEnd` but an open refused may have delivered it — and the
-relay (`E_UPSTREAM_TIMEOUT` / `E_BUSY`) and the load generator read that, not the text. A standalone beacon, relay
+have the request (`RequestDelivery`: `NotSent`, or after the write `TimedOut` / `CutOff`), decided by Amp's codes —
+a failed open (any `PortOpenErr`) sent nothing; after the write, no reply in time is `TimedOut`, any `ChannelEnd`
+but an open refused `CutOff` — and the relay (`E_UPSTREAM_TIMEOUT` for `TimedOut`, else `E_BUSY`) and the load
+generator read that, not the text. The relay's replies stay what they were (the wire stays compatible with
+released nodes and pp-node release/10.1). A standalone beacon, relay
 or miner runs pp-cpp-mesh's serving-node budgets (`ServingNodeLinkBudgets`: 256 per source a second, 16,384
 sources, 256 per association, 2,048 opens a peer a second, rekeys 10 s apart), overridable in `ampBudgets`; client
 processes keep Amp's defaults. Library 2.1.0: its API only grew (no public signature named a form v8 removed).
@@ -110,5 +112,6 @@ processes keep Amp's defaults. Library 2.1.0: its API only grew (no public signa
   after the write cannot prove the request unread; resending the same bytes is safe either way (LR007).
 - **One behaviour hosted or not:** each request opens a channel, so Amp v8's desktop default (64 opens a second from
   a peer) would refuse a busy client or a relay's forwards at a standalone node and not at the same node in pp-node.
-**Cons:** A request cut off by a dropped link after its write is now answered `E_UPSTREAM_TIMEOUT` (no retry-after)
-where it was `E_BUSY`. Budgets are one more thing an operator may have to raise (many clients behind one address).
+**Cons:** A request cut off after its write still reads `E_BUSY` ("unreachable") at a relay's client though it may
+have been taken (kept so released clients see the replies they saw; resending is safe). Budgets are one more thing an
+operator may have to raise (many clients behind one address); a released peer past them sees its opens refused.

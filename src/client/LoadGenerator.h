@@ -48,8 +48,9 @@ enum class Outcome {
   Served,    ///< a read answered
   Busy,      ///< a queue on the way was full
   Expired,   ///< waited past its client in a server queue
-  Timeout,   ///< sent, and no reply in time (or the channel ended first: the node may have it)
-  Unsent,    ///< never sent: no link (dial timed out or backing off), no channel, no free place to the peer
+  Timeout,   ///< sent, and no reply in time
+  Unsent,    ///< never sent: no link (dial timed out or backing off), no channel, no free place to the peer;
+             ///< or cut off after the write by a dropped link
   Refused,   ///< any other error
 };
 

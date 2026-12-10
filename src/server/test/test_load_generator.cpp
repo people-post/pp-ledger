@@ -49,7 +49,7 @@ TEST(LoadGeneratorTest, ClassifiesReplies) {
     return Client::Roe<std::string>(error);
   };
   EXPECT_EQ(classify(Kind::Status,
-                     transport("Request failed: AmpLedgerTransport: response timeout", RequestDelivery::MaybeSent)),
+                     transport("Request failed: AmpLedgerTransport: response timeout", RequestDelivery::TimedOut)),
             Outcome::Timeout)
       << "sent, and not answered";
   EXPECT_EQ(
@@ -62,9 +62,9 @@ TEST(LoadGeneratorTest, ClassifiesReplies) {
   // By the transport's word, not its text.
   EXPECT_EQ(classify(Kind::Status, transport("Request failed: AmpLedgerTransport: channel closed before the reply "
                                              "(link-dropped)",
-                                             RequestDelivery::MaybeSent)),
-            Outcome::Timeout)
-      << "written, then the link went: the node may have it";
+                                             RequestDelivery::CutOff)),
+            Outcome::Unsent)
+      << "written, then the link went: counted with the unsent, as it always was";
   EXPECT_EQ(classify(Kind::Status,
                      transport("Request failed: AmpLedgerTransport: response timeout", RequestDelivery::NotSent)),
             Outcome::Unsent)
