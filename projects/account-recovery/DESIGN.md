@@ -1,6 +1,6 @@
 # Account recovery — design
 
-**Status:** built: the rules and pp-client here (ar1–ar2, normative in [WIRE_SCHEMA § Account recovery](../../docs/contracts/WIRE_SCHEMA.md#account-recovery)), the wallet and token app in pp-ledger-apps (ar3), docs (ar4). Phases: [PHASES.md](PHASES.md) · decisions: [DECISIONS.md](DECISIONS.md) ·
+**Status:** built: the rules and pp-client here (ar1–ar2, normative in [WIRE_SCHEMA § Account recovery](../../docs/contracts/WIRE_SCHEMA.md#account-recovery)), the desktop wallet and token app (ar3), docs (ar4). Phases: [PHASES.md](PHASES.md) · decisions: [DECISIONS.md](DECISIONS.md) ·
 status: [CURRENT_STATE.md](CURRENT_STATE.md).
 
 Today an account whose keys are all lost is lost, and one whose keys are stolen is the thief's. The
@@ -76,7 +76,7 @@ is; only the account's first naming of a set, and the set's own records, change 
   `op recover --account A --new-key K… --new-min-signatures N`; `op withdraw-recovery --account A`
   (signers: A's recovery set, read from the node).
 
-## In pp-ledger-apps
+## In the desktop apps
 
 - **Wallet:** an account's *Recovery*: name its first recovery set (keys from key cards — a backup key
   kept in another wallet, friends' keys — and the delay in days); an announcement shown on Accounts,

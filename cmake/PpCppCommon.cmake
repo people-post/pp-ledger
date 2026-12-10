@@ -1,6 +1,6 @@
 # Fetch people-post/pp-cpp-common (target pp_common).
 #
-# Pin a release tag (PP_CPP_COMMON_GIT_TAG). When embedded (e.g. pp-browser
+# Pin a release tag (PP_CPP_COMMON_GIT_TAG). When embedded (the embedder
 # already defined pp_common), this is a no-op.
 #
 # Optional override: PP_CPP_COMMON_SOURCE_DIR (local checkout path).

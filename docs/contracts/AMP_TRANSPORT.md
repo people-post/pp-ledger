@@ -9,7 +9,7 @@ Cross-repo context: [platform-integration.md](../architecture/PLATFORM_INTEGRATI
 | Plane | Role |
 |-------|------|
 | **AMP (UDP)** | Sole fleet transport for `/pp-ledger/rpc/1.0.0` and `/pp-ledger/rpc-bulk/1.0.0` |
-| **HTTP** | Degraded client path via org relay (pp-browser; not in this module) |
+| **HTTP** | Degraded client path via org relay (a client app's; not in this module) |
 
 There is no other transport (no TCP, no DHT).
 
@@ -28,7 +28,7 @@ There is no other transport (no TCP, no DHT).
 | Deadline | A node does not serve a request whose `deadlineMs` passed while it waited (`E_EXPIRED`); a relay forwards with what remains less a margin (a tenth, 250 ms to 2 s), half the default timeout when the client sent none (LR006) |
 | Error codes | `1`, `3`: an error (the message says which). Overload and deadline (LR007) — the request was not done, or (13) may have been; the same bytes may be sent again, after `retryAfterMs` when given: `10` `E_BUSY` (queue full, stopping, upstream unreachable), `11` `E_RATE_LIMITED`, `12` `E_POOL_FULL` (the pool, or the payer's share; `retryAfterMs` ≈ the slots to drain it), `13` `E_UPSTREAM_TIMEOUT` (a relay's upstream did not answer in time: it may have taken it), `14` `E_EXPIRED` |
 | Not sent, or maybe | A call that fails in the transport says how far the request got (`RequestDelivery` on the error; `Client::maybeSent`, `Client::timedOut`), decided by Amp's codes, never by the message: a channel that did not open (any `PortOpenErr`) sent nothing (`NotSent`); after the request was written, a reply that did not come in time (`TimedOut`) or a channel that ended first (`CutOff`: any `ChannelEnd` reason but an open refused) may have delivered it. A relay answers `E_UPSTREAM_TIMEOUT` for `TimedOut` and `E_BUSY` for the others — the replies it gave when the message's text decided |
-| Amp budgets | A node of its own runs a serving node's (as a hosted one does under pp-node): a peer may open 2,048 channels a second — each request opens one, so that bounds a peer's request rate — and a source 256 datagrams a second before it has a session ([CONFIGURATION.md § `ampBudgets`](../ops/CONFIGURATION.md#ampbudgets-any-role)). A request past them is refused as a channel not opened (not sent) |
+| Amp budgets | A node of its own runs a serving node's (as a hosted one does under its host): a peer may open 2,048 channels a second — each request opens one, so that bounds a peer's request rate — and a source 256 datagrams a second before it has a session ([CONFIGURATION.md § `ampBudgets`](../ops/CONFIGURATION.md#ampbudgets-any-role)). A request past them is refused as a channel not opened (not sent) |
 | Replies | One the max size cannot carry is replaced by an error reply (not a silent timeout). `TX_PULL` returns at most a block's worth of bytes (`maxBlockBytes`), `TX_GET_BY_WALLET` pages whole blocks within it |
 
 ## Topology (uniform upstream)
@@ -37,7 +37,7 @@ Beacon, relay, and miner expose the **same** `/pp-ledger/rpc/1.0.0` handler surf
 participants do **not** distinguish relay from beacon on the wire — config fields such as
 `beacons[]` (miner) and `beacon` (relay) name **opaque upstream endpoints** only.
 
-- **Gateways** (relay, edge relay, pp-node): cache chain data, forward mutating RPCs upstream,
+- **Gateways** (relay, edge relay, a relay on a host): cache chain data, forward mutating RPCs upstream,
   and may chain (`relay → relay → …`).
 - **Terminal beacon**: the only node that **realizes** authoritative mutations (e.g. commits
   `BLOCK_ADD` to the canonical chain). A gateway must not return success on a mutating RPC unless
@@ -54,8 +54,8 @@ Topology: [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md).
 pp-cpp-amp comes in via CMake (`cmake/PpCppAmp.cmake`), pinned to a release tag there (v8.0.0:
 the guest view, its internal headers off a consumer's include path, `ChannelSession::Send` and a
 closed callback that is told a `ChannelEnd`, budgets on by default); a sibling `../pp-cpp-amp`
-checkout or `PP_CPP_AMP_SOURCE_DIR` overrides the pin. pp-ledger uses Amp's guest view only (`pp::amp::AmpGuest`, pp-dude capability-repos CR031 step
-6), standalone or on a host: a port per protocol (`ProtocolPort`). The server serves each, every
+checkout or `PP_CPP_AMP_SOURCE_DIR` overrides the pin. pp-ledger uses Amp's guest view only (`pp::amp::AmpGuest`,
+[PI007](../../projects/platform-integration/DECISIONS.md#pi007--pp-ledger-reaches-amp-through-its-guest-view-only)), standalone or on a host: a port per protocol (`ProtocolPort`). The server serves each, every
 inbound channel arriving bound with its protocol's inbound policy, the peer's authenticated PeerId
 beside it; the client opens one channel per request by the peer's dial key (`RegisterEndpoint`),
 on its link or after dialing it. None of Amp's internal headers (its `docs/HOST_API.md`) is
@@ -72,7 +72,7 @@ included (`scripts/check/check_includes.sh`).
 | `client/AmpLedgerTransport.*` | `ILedgerTransport` over AMP |
 | `network/AmpHost.*` | The runtime servers and clients run on (its guest view, post, io-thread check, in-flight limits, guarded io-lane calls) |
 | `network/LedgerAmpRuntime.*` | `AmpHost` of a standalone binary: its own `AmpStack`, socket, identity and pump thread, and the host's part (accept, refuse unhandled opens, listen address, advertising) |
-| `network/HostedAmpRuntime.*` | `AmpHost` over a host's guest view (pp-node's mesh): the host's socket, identity and driver |
+| `network/HostedAmpRuntime.*` | `AmpHost` over a host's guest view: the host's socket, identity and driver |
 | `network/ServerAmpSupport.*` | `Server::startAmpServer` glue (own runtime or hosted) |
 | `network/amp/AmpIdentity.*` | Identity + multiaddr config helpers; the PeerId is pp-cpp-crypto's `PeerIdFromMlDsaPublicKey` (links: pp-cpp-amp's `PeerIdFromIdentityKey`) |
 
@@ -166,4 +166,4 @@ pp-client -b -H '/ip4/127.0.0.1/udp/8517/adp/2/p2p/...' status
 - [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md) — network topology (uniform upstream, realization, sync)
 - pp-cpp-amp [KEEPALIVE.md](https://github.com/people-post/pp-cpp-amp/blob/main/docs/KEEPALIVE.md) — NAT link maintenance (v0.1.2+)
 - pp-cpp-amp `MemoryDatagramIo::SetReorderWindow` — in-process datagram reorder (v0.1.3+)
-- Fleet integration (pp-browser / pp-node): deferred to WS3+
+- Fleet integration (a ledger role on a host, a client app's): deferred to WS3+

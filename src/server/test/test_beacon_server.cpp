@@ -185,7 +185,7 @@ TEST(BeaconServerInitTest, GenesisUsesTheConfiguredPublicKeysAndWritesNoKeys) {
   EXPECT_TRUE(balances.empty() || balances.at(AccountBuffer::ID_GENESIS) == 0);
 }
 
-// AD003 (offline genesis): the beacon plans block 0, the admins sign it apart, the beacon writes
+// Offline genesis: the beacon plans block 0, the admins sign it apart, the beacon writes
 // it — no genesis private key on this host. The network starts at the planned time.
 TEST(BeaconServerInitTest, AGenesisSignedOfflineStartsTheChainAtItsPlannedTime) {
   GenesisSetup setup("pp-ledger-beacon-offline-genesis-test");

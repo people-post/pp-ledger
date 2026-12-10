@@ -273,7 +273,7 @@ std::string renderHealthMetrics(const std::vector<HealthMetricsTarget>& targets)
   gauge(out, targets, "pp_ledger_process_open_fds", "File descriptors the node's process holds open",
         optionalField<uint64_t>([](const H& h) -> const std::optional<uint64_t>& { return h.openFds; }));
 
-  // Amp transport (pp-cpp-amp's endpoint), as pp-node's pp_amp_* series.
+  // Amp transport (pp-cpp-amp's endpoint).
   using Field = const std::optional<uint64_t>& (*)(const H&);
   const auto of = [](Field field) { return optionalField<uint64_t>(field); };
   labelledCounter(out, targets, "pp_ledger_amp_datagrams_total", "Amp UDP datagrams", "direction",

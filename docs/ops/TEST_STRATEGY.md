@@ -24,7 +24,7 @@ ingress / invariants).
 
 ## Local driver
 
-Preferred entry point (mirrors pp-browser `pp_local_test.sh`):
+Preferred entry point:
 
 ```bash
 ./scripts/test/pp_ledger_local_test.sh run --suite unit
@@ -69,7 +69,7 @@ dial / register / startup sync) and fails at once if the process exits. The
 three miners start in parallel. RPC / tip waits poll every 0.5 s.
 
 Multi-process OsUdp dial requires `LedgerAmpRuntime` to call `AmpRuntime::SetAcceptInbound(true)`
-(same as pp-browser `MeshHost`). In-process Amp memory fabric gtests still own RPC
+(as a host does on its own runtime). In-process Amp memory fabric gtests still own RPC
 correctness under loss/reorder (`L-NET-*`). L1/LATEJOIN are deterministic without forced
 leaders: registered miners, the delivery window and heartbeats keep the tip moving
 ([WIRE_SCHEMA.md](../contracts/WIRE_SCHEMA.md)).

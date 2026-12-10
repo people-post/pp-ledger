@@ -106,7 +106,7 @@ Existing (test) networks start from a new genesis; no bootstrap path.
 **Rationale:** Nothing is released, so no chain needs to survive. A bootstrap path would leave the
 admin set on top until it ran.
 **Cons:** Every test network and fixture re-genesises; consumers reading genesis or `STATUS`
-(pp-browser, pp-node) update in the same release window.
+(apps, hosts) update in the same release window.
 
 ## B009 — Sign every block; keep only the latest signed tip
 

@@ -1,9 +1,9 @@
 # Name directory — domains, locals, and account attachments
 
 **Status:** Accepted design. **Domains are built** ([WIRE_SCHEMA § Domains](../contracts/WIRE_SCHEMA.md#domains), `projects/domains`): a domain is a system or issued account's symbol. Locals, grants and attachment slots: schema only, no runtime yet.  
-**Related:** [design.md](DESIGN.md) (accounts & reserved band), [platform-integration.md](../architecture/PLATFORM_INTEGRATION.md) (pp-node `ledger_gateway`, mesh edge), [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md) (terminal-owned indexes)
+**Related:** [design.md](DESIGN.md) (accounts & reserved band), [platform-integration.md](../architecture/PLATFORM_INTEGRATION.md) (a host's `ledger_gateway`, mesh edge), [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md) (terminal-owned indexes)
 
-Cross-repo phone-book north star (pp-browser): N029 / `NAME_DIRECTORY_NORTH_STAR.md` — HTTP/Amp directory now; **this chain registry is eventual name authority**.
+The consumers' phone book: an HTTP/Amp directory now; **this chain registry is eventual name authority**.
 
 This document freezes how **pp-ledger** supports memorable names and optional account-attached posts. It does **not** schedule implementation.
 
@@ -16,17 +16,17 @@ Users find each other by a memorable handle under a **registerable domain**. pp-
 ```text
 Bob → NAME_GET(alice@domain)     // NameIndex lookup (not a chain scan)
    → Alice’s ledger wallet id
-   → ACCOUNT_GET / attachment    // opaque blob: PeerIds, Brief account id, posts, …
-   → (pp-browser interprets blob and dials PeerId)
+   → ACCOUNT_GET / attachment    // opaque blob: PeerIds, external account id, posts, …
+   → (the consumer interprets blob and dials PeerId)
 ```
 
 | Concern | Who cares |
 |---------|-----------|
 | Who may hold `alice@domain` | **pp-ledger** (DomainIndex / NameIndex / grants) |
-| Brief Account ID, PeerId, endpoints, post hashes | **Account attachment** — stored/returned by ledger; **not** ledger protocol keywords |
-| Amp dial / DHT / contacts | **pp-browser** (and projectors), using PeerId from the blob |
+| External account ID, PeerId, endpoints, post hashes | **Account attachment** — stored/returned by ledger; **not** ledger protocol keywords |
+| Amp dial / DHT / contacts | **The consumer** (and projectors), using PeerId from the blob |
 
-You cannot Amp-dial a Brief Account ID or a ledger wallet id. Mesh reachability is always **PeerId**; the chain path above is how Bob discovers those PeerIds after a name lookup.
+You cannot Amp-dial an external account ID or a ledger wallet id. Mesh reachability is always **PeerId**; the chain path above is how Bob discovers those PeerIds after a name lookup.
 
 ---
 
@@ -38,11 +38,11 @@ You cannot Amp-dial a Brief Account ID or a ledger wallet id. Mesh reachability 
 | **Ledger account** | `uint64` wallet id | Owner of the name; spend / renew / close | **Yes** — AccountBuffer |
 | **Account attachment** | versioned blob on the wallet | Rich tips consumers may publish | **Opaque storage** (once persisted) |
 | **PeerId / endpoints** | inside attachment | What mesh actually dials | No — consumer-defined |
-| **Brief Account ID** | inside attachment | Optional person link for pp-browser | No — consumer-defined |
+| **External account ID** | inside attachment | Optional person link for a consumer | No — consumer-defined |
 
 **Chain primary for names:** `local@domain` → `uint64`.  
 **Mesh dial target (consumer):** PeerId(s) read from attachment (or HTTP/Amp twin until chain tips exist).  
-**Memorable name** is not a substitute for wallet id; **Brief Account ID** is not a mesh address.
+**Memorable name** is not a substitute for wallet id; an **external account ID** is not a mesh address.
 
 Optional **vanity digit↔letter encoding** of the `uint64` (phone-keypad style) is display/input sugar only — not a namespace and not a substitute for `local@domain`.
 
@@ -117,7 +117,7 @@ NameBinding
   expires_at?               // optional; may follow account upkeep
 ```
 
-Brief Account ID / PeerId / endpoints are **not** NameBinding fields — they live in the owner’s account attachment (opaque to ledger semantics).
+External account ID / PeerId / endpoints are **not** NameBinding fields — they live in the owner’s account attachment (opaque to ledger semantics).
 
 ### DomainGrant (approval)
 
@@ -151,7 +151,7 @@ This parallels `T_NEW_USER` sponsorship (`from` authorizes / pays; `to` is creat
 
 ## 6. Account attachment — multi-profile envelope (hybrid)
 
-From pp-ledger’s point of view, attachment **payload bytes are opaque** (no PeerId / Brief / post semantics). The chain **does** mandate a thin envelope, **wallet-id profile keys**, size caps, and optional **attested** slots. The account owner has **full authority** on-chain to write any slot on their own attachment.
+From pp-ledger’s point of view, attachment **payload bytes are opaque** (no PeerId / external account / post semantics). The chain **does** mandate a thin envelope, **wallet-id profile keys**, size caps, and optional **attested** slots. The account owner has **full authority** on-chain to write any slot on their own attachment.
 
 Once `NAME_GET` yields `owner_wallet_id`, clients `ACCOUNT_GET` and read `attachment.profiles[…]`.
 
@@ -197,7 +197,7 @@ Alice owns her attachment: chain sovereignty is **hers**. Attribution for offici
 ```text
 profiles[<reserved_pp_wallet>] = {
   mode: "attested",
-  data: { mesh_tip, external_account_id?, posts_tip? },  // e.g. pp-browser consumer schema
+  data: { mesh_tip, external_account_id?, posts_tip? },  // e.g. a consumer's schema
   seq: 7,
   attestation: { publisher: <reserved_pp_wallet>, domain: "example.com", sig: … }
 }
@@ -234,18 +234,18 @@ Default app path: replace `profiles[P]` only. Full-map replace is an explicit es
 | Envelope, caps, slot-patch, key∈wallets | Yes | Merge preview | — |
 | Alice may write any `profiles[P]` | Yes (her sig) | Optional proposal-from-P check | — |
 | Attested reserved+domain sig | Yes when mode=attested | Show publisher/domain | Prefer attested for official tips |
-| PeerId / Brief / post meaning | No | Interpret known publishers’ `data` | Same |
+| PeerId / external account / post meaning | No | Interpret known publishers’ `data` | Same |
 | Phishing | No | Slot-scoped review + proposal auth | Ignore non-attested for high trust |
 
 Rule of thumb: **Alice’s blob is hers on-chain**; **“did this proposal come from app P?”** is host-side; **“is this an official org tip?”** is attested + consumer policy.
 
 ### 6.5 Consumer data example (under a known publisher wallet)
 
-Documented for pp-browser — **not** ledger consensus keywords. Slot key = platform/reserved publisher wallet id; `data` shape e.g.:
+Documented for a consumer — **not** ledger consensus keywords. Slot key = platform/reserved publisher wallet id; `data` shape e.g.:
 
 ```text
 data:
-  external_account_id?   // Brief "account:…"
+  external_account_id?   // an external service's "account:…"
   mesh_tip?              // peer_id / endpoints[] / entity_kind / capabilities
   posts_tip?             // content hashes + parents, seq — no global PostIndex
 ```
@@ -309,9 +309,9 @@ For `ATTACH_UPSERT_SLOT`: account owner signature is sufficient for `mode=user` 
 
 ---
 
-## 8. Mesh / pp-browser mapping
+## 8. Mesh / consumer mapping
 
-pp-browser (or any consumer) uses ledger as a phone-book backend behind `INameDirectory`:
+A consumer uses ledger as a phone-book backend behind `INameDirectory`:
 
 ```text
 NAME_GET(alice@domain)  →  NameBinding { owner_wallet_id, … }
@@ -334,7 +334,7 @@ Do not treat a non-attested `profiles[P]` as proof that P authored the tip — o
 
 HTTP/Amp directories become projectors/caches once chain tips exist. DHT must not store names.
 
-Public edge remains **pp-node `ledger_gateway`**; terminal `pp-beacon` stays scarce / often private ([platform-integration.md](../architecture/PLATFORM_INTEGRATION.md)).
+Public edge remains **a host's `ledger_gateway`**; terminal `pp-beacon` stays scarce / often private ([platform-integration.md](../architecture/PLATFORM_INTEGRATION.md)).
 
 ---
 
@@ -343,8 +343,8 @@ Public edge remains **pp-node `ledger_gateway`**; terminal `pp-beacon` stays sca
 1. Do not make `local@domain` the ledger account id.  
 2. Do not let users register domains.  
 3. Do not enforce domain/name uniqueness only via free-form account meta — use DomainIndex / NameIndex.  
-4. Do not treat Brief Account ID or PeerId as ledger protocol keywords; keep them in slot `data`.  
-5. Do not imply Amp can dial wallet id or Brief Account ID — dial target is PeerId from consumer data.  
+4. Do not treat an external account ID or PeerId as ledger protocol keywords; keep them in slot `data`.  
+5. Do not imply Amp can dial wallet id or an external account ID — dial target is PeerId from consumer data.  
 6. Do not require multiaddrs on NameBinding (hints belong in attachment / DHT).  
 7. Do not put a global PostIndex in the critical path for v1.  
 8. Do not ship name transfer in v1.  
@@ -364,5 +364,5 @@ Public edge remains **pp-node `ledger_gateway`**; terminal `pp-beacon` stays sca
 ## 10. Implementation posture
 
 **Now:** envelope validate on write + ad-hoc hydrate on read; reserved tx/RPC ids.  
-**Later:** DomainIndex / NameIndex + grant validation + name/attach RPC; attested crypto + DomainIndex check; slot upsert txs; optional attachment tip index for gateways; browser chain provider.  
+**Later:** DomainIndex / NameIndex + grant validation + name/attach RPC; attested crypto + DomainIndex check; slot upsert txs; optional attachment tip index for gateways; a consumer's chain provider.  
 **Not blocking:** PostIndex, name transfer, requiring attestation for all apps, vanity encoding.

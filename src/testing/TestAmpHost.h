@@ -25,7 +25,7 @@ inline network::LedgerAmpConfig freshAmpIdentity() {
 }
 
 /**
- * pp-node's part in tests (platform-integration): an Amp stack on an in-memory hub that it owns and
+ * A host's part in tests (platform-integration): an Amp stack on an in-memory hub that it owns and
  * drives from a thread of its own, advertising a protocol of its own; it hands pp-ledger its
  * runtime's guest view only.
  */

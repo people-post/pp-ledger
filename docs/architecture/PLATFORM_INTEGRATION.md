@@ -1,16 +1,15 @@
 # PP platform integration — cross-repo architecture
 
-How pp-ledger relates to the other PP repositories today. Planned integration (ledger roles in
-pp-node / pp-browser): [projects/platform-integration](../../projects/platform-integration/DESIGN.md).
+How pp-ledger relates to the repositories it depends on, and what a program embedding it gets. Planned integration
+(a ledger role on a host's Amp runtime): [projects/platform-integration](../../projects/platform-integration/DESIGN.md).
 
 | Repo | Role |
 |------|------|
 | [pp-cpp-common](https://github.com/people-post/pp-cpp-common) | `Value` / `Object` / `FiFoMap`, JSON, `Logger`, `Module`, `Roe`, binary serialization |
 | [pp-cpp-crypto](https://github.com/people-post/pp-cpp-crypto) | libsodium, ML-DSA, ML-KEM |
 | [pp-cpp-amp](https://github.com/people-post/pp-cpp-amp) | Amp transport: ADP (UDP), MSH handshake, channel mux, link manager |
-| [pp-cpp-core](https://github.com/people-post/pp-cpp-core) | pp-client only: the card and shared files (`pp_core_people_card`, through its `cmake/PpCoreCard.cmake`: no pp-cpp-mesh, curl or OpenSSL). The libraries never link it |
+| [pp-cpp-core](https://github.com/people-post/pp-cpp-core) | pp-client only: the card and shared files (`pp_core_people_card`, through its `cmake/PpCoreCard.cmake`: no mesh code, curl or OpenSSL). The libraries never link it |
 | **pp-ledger** (this repo) | Standalone ledger: `pp-beacon`, `pp-relay`, `pp-miner`, `pp-client`, optional `pp-http` |
-| pp-browser | Desktop / mobile client and `pp-node` (mesh circuit + media relay). **Does not consume pp-ledger** |
 
 ---
 
@@ -19,7 +18,6 @@ pp-node / pp-browser): [projects/platform-integration](../../projects/platform-i
 | Repo | Depends on |
 |------|------------|
 | pp-ledger | pp-cpp-amp, pp-cpp-crypto, pp-cpp-common |
-| pp-browser | pp-cpp-ui, pp-cpp-amp, pp-cpp-crypto, pp-cpp-common |
 | pp-cpp-amp | pp-cpp-crypto, pp-cpp-common |
 | pp-cpp-crypto | pp-cpp-common |
 
@@ -31,8 +29,8 @@ pp-ledger includes, in order (`CMakeLists.txt`):
 | pp-cpp-crypto | `cmake/PpCppCrypto.cmake` | `PP_CPP_CRYPTO_SOURCE_DIR` | `pp_crypto` and `sodium` already defined |
 | pp-cpp-amp | `cmake/PpCppAmp.cmake` | `PP_CPP_AMP_SOURCE_DIR`; else a sibling `../pp-cpp-amp` when present; else the pinned tag | `pp_amp_l1` already defined |
 
-Each pin is a release tag on the dependency's `main`. pp-browser pins the same libraries in its
-own `cmake/`; the two repos may sit on different tags.
+Each pin is a release tag on the dependency's `main`. An embedder that pins the same libraries in its
+own `cmake/` may sit on other tags; its targets are reused (the last column).
 
 ---
 
@@ -62,24 +60,24 @@ view (`pp::amp::AmpGuest`; [§ Networking](#networking)); a beacon runs standalo
 host runs it on a thread of its own and joins it after `stop()`, before stopping its runtime.
 `Options::onListening` tells the host, on the role's thread, when the ledger's protocols are bound
 (`true`) and when they are about to be unbound (`false`, at each stop — a restart binds them again):
-the host advertises `AmpLedgerServer::protocolIds()` in between. Its mesh refuses opens for
-protocols nothing serves, so advertising earlier only earns peers refusals.
+the host advertises `AmpLedgerServer::protocolIds()` in between. It refuses opens for protocols
+nothing serves, so advertising earlier only earns peers refusals.
 
 ```cpp
 pp::RoleRunner::Options options;
 options.role = pp::RoleRunner::Role::Relay;          // or Miner
 options.workDir = nodeDataDir + "/ledger";
-options.host = pp::network::HostedAmpRuntime::Host{mesh.AmpGuest(),
-                                                  [&mesh] { return mesh.AmpListenMultiaddr(); }};
-options.onListening = [&mesh](bool listening) {     // pp::mesh::MeshHost (pp-cpp-mesh)
-  mesh.SetAppProtocols(listening ? pp::network::AmpLedgerServer::protocolIds()
+options.host = pp::network::HostedAmpRuntime::Host{host.AmpGuest(),
+                                                  [&host] { return host.AmpListenMultiaddr(); }};
+options.onListening = [&host](bool listening) {     // host: the program's own runtime owner
+  host.SetAppProtocols(listening ? pp::network::AmpLedgerServer::protocolIds()
                                  : std::vector<std::string>{});
 };
 pp::RoleRunner runner(std::move(options));
 std::thread ledger([&runner] { runner.run(); });
 // … at shutdown:
 runner.stop();
-ledger.join();   // then MeshHost::Stop()
+ledger.join();   // then stop the host's runtime
 ```
 
 The role reads `PP_LEDGER_*` environment variables as a standalone node does.
@@ -106,7 +104,7 @@ UDP → ADP → MSH (ML-DSA identity) → channel /pp-ledger/rpc/1.0.0 → binar
   [LEDGER_TOPOLOGY.md](LEDGER_TOPOLOGY.md).
 - Client side: `ILedgerTransport` (unframed request / response bytes) with `AmpLedgerTransport`
   (threaded over an `AmpHost`, or caller-driven for tests).
-- **Amp's guest view only** (pp-dude capability-repos CR031 step 6; library 2.0.0): pp-ledger reaches
+- **Amp's guest view only** ([PI007](../../projects/platform-integration/DECISIONS.md#pi007--pp-ledger-reaches-amp-through-its-guest-view-only); library 2.0.0): pp-ledger reaches
   Amp through `pp::amp::AmpGuest` (`AmpHost::guest()`) on a host's runtime and on its own alike —
   ports for its two protocols (`AmpLedgerServer` serves them, `AmpLedgerTransport` opens one channel
   per request by the peer's dial key), the io lane, the Amp clock, dial registration, counts. It
@@ -114,23 +112,22 @@ UDP → ADP → MSH (ML-DSA identity) → channel /pp-ledger/rpc/1.0.0 → binar
   off a consumer's include path). A node of its own
   (`LedgerAmpRuntime`) does the host's part itself through `AmpRuntime`'s verbs — the socket and
   driver, accepting inbound associations, refusing opens nothing serves, its listen address,
-  advertising `AmpLedgerServer::protocolIds()` once served, a serving node's budgets (as pp-node's
-  mesh sets for a hosted ledger; `ampBudgets`) — then hands its servers and clients its runtime's
+  advertising `AmpLedgerServer::protocolIds()` once served, a serving node's budgets (as a host
+  sets them for a hosted ledger; `ampBudgets`) — then hands its servers and clients its runtime's
   guest.
 - **On a host's runtime** (`Server::runOnHost`, `network::HostedAmpRuntime`): a node serves and
-  calls on another program's Amp runtime — pp-node's mesh, which hands over its guest
-  (pp-cpp-mesh `MeshHost::AmpGuest()`) — with its socket, identity and listen address; the
-  configured `port`, identity key and `ampBudgets` go unused. The host keeps the runtime-wide settings: it
-  drives the runtime, advertises `AmpLedgerServer::protocolIds()` with its own protocols while the
-  node's ports serve them (`Server::setOnListening`), sets listen addresses, link limits and
+  calls on another program's Amp runtime, which hands over its guest view, with its socket,
+  identity and listen address; the configured `port`, identity key and `ampBudgets` go unused. The
+  host keeps the runtime-wide settings: it drives the runtime, advertises
+  `AmpLedgerServer::protocolIds()` with its own protocols while the node's ports serve them (`Server::setOnListening`), sets listen addresses, link limits and
   refusing unhandled opens. A guest cannot touch them; pp-ledger only serves its protocols and
   stops, and no io-lane call reaches a stopped node ([THREADING.md](THREADING.md) rule 6).
   `InProcessLedgerTransport` exists but nothing uses it yet.
 - Peers are curated ADP multiaddrs (`/ip4/…/udp/…/adp/2/p2p/<PeerId>`); there is no DHT or
   open discovery.
-- pp-ledger contains no libp2p; a node's PeerId is the mesh PeerId of its ML-DSA-65 key, derived by
-  pp-cpp-crypto (`pp::PeerIdFromMlDsaPublicKey`, shared with pp-cpp-amp's links and pp-browser), so a
-  pp-node relay's peer id is the same in both.
+- pp-ledger contains no libp2p; a node's PeerId is the PeerId of its ML-DSA-65 key, derived by
+  pp-cpp-crypto (`pp::PeerIdFromMlDsaPublicKey`, shared with pp-cpp-amp's links), so a relay on a
+  host has the host's peer id for the ledger as for everything else the host runs.
 
 ---
 
@@ -144,8 +141,3 @@ UDP → ADP → MSH (ML-DSA identity) → channel /pp-ledger/rpc/1.0.0 → binar
 Packaging: one image `ghcr.io/people-post/pp-ledger` with all binaries; `deploy/compose.yml` runs
 beacon, relay, miner and http ([deploy/README.md](../../deploy/README.md)). CI builds on
 ubuntu-24.04, macos-15 and windows-2022 (`scripts/ci-build.sh`).
-
-**pp-browser / pp-node:** no ledger code. pp-node's link allowlist
-(`cmake/PpBrowserNoUiDeps.cmake` in pp-browser) admits no pp-ledger target. The only ledger
-touchpoint is the `ledger_gateway` mesh capability flag — directory and config only, unused by
-any dial path.

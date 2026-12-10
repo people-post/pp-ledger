@@ -1,7 +1,6 @@
 # Documentation map
 
-pp-ledger docs are split by **stability and blast radius**, similar in spirit to
-pp-browser’s `docs/` tiers.
+pp-ledger docs are split by **stability and blast radius**.
 
 | Tier | Folder | Change bar | Purpose |
 |------|--------|------------|---------|
@@ -24,7 +23,7 @@ Work in progress (design, decisions, phases): [`projects/`](../projects/README.m
 | Doc | Topic |
 |-----|--------|
 | [architecture/LEDGER_TOPOLOGY.md](architecture/LEDGER_TOPOLOGY.md) | Beacon / relay / miner topology, RPC, sync, STATUS |
-| [architecture/PLATFORM_INTEGRATION.md](architecture/PLATFORM_INTEGRATION.md) | Cross-repo dependencies, library shape, relation to pp-browser / pp-node |
+| [architecture/PLATFORM_INTEGRATION.md](architecture/PLATFORM_INTEGRATION.md) | Cross-repo dependencies, library shape, a ledger role on a host |
 | [architecture/SERVER.md](architecture/SERVER.md) | Server components, APIs, usage |
 | [architecture/LOAD_RESILIENCE.md](architecture/LOAD_RESILIENCE.md) | Behaviour under load: every limit on a request's path, overload answers and retries, deadlines, chain work first, restart and startup sync |
 | [architecture/FOLDER_DEPENDENCY.md](architecture/FOLDER_DEPENDENCY.md) | Source folder dependency graph |

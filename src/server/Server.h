@@ -48,16 +48,16 @@ public:
 
   virtual Service::Roe<void> run(const std::string& workDir);
   /**
-   * Before run: serve on a host's Amp runtime — pp-node's mesh — instead of a socket of its own
-   * (platform-integration pi1). The node then has the host's identity and listen address; its
-   * configured port and identity key are not used, and the host keeps the runtime-wide settings.
+   * Before run: serve on a host's Amp runtime instead of a socket of its own (platform-integration
+   * pi1). The node then has the host's identity and listen address; its configured port and
+   * identity key are not used, and the host keeps the runtime-wide settings.
    */
   void runOnHost(network::HostedAmpRuntime::Host host) { hostAmp_ = std::move(host); }
   bool onHost() const { return hostAmp_.has_value(); }
   /**
    * Before run: told on the node's thread when its ledger protocols are bound (true — opens are
    * served from now on: when a host advertises AmpLedgerServer::protocolIds()) and when they are
-   * about to be unbound (false, at stop — a host withdraws them first). A host's mesh refuses opens
+   * about to be unbound (false, at stop — a host withdraws them first). A host refuses opens
    * for protocols nothing serves, so advertising before `true` only earns peers refusals.
    */
   void setOnListening(std::function<void(bool listening)> onListening) { onListening_ = std::move(onListening); }

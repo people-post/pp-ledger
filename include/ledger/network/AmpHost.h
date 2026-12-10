@@ -20,11 +20,11 @@ namespace network {
 /**
  * The Amp runtime pp-ledger's servers and clients run on (platform-integration pi1): their own
  * (LedgerAmpRuntime: a standalone node's socket, identity and pump thread) or a host's
- * (HostedAmpRuntime: pp-node's mesh, one socket and identity for everything the node runs).
+ * (HostedAmpRuntime: one socket and identity for everything the host runs).
  *
  * pp-ledger never drives the runtime and reaches it only through its guest view (pp::amp::AmpGuest;
- * pp-dude capability-repos CR031 step 6), the same in both: ports for its protocols, the io lane,
- * dial registration. Calls from the io lane into pp-ledger code go through guard(), so once close()
+ * platform-integration PI007), the same in both: ports for its protocols, the io lane, dial
+ * registration. Calls from the io lane into pp-ledger code go through guard(), so once close()
  * returns none is running or will run — the host's runtime may outlive pp-ledger's servers.
  */
 class AmpHost {

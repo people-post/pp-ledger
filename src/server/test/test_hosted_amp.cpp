@@ -26,9 +26,9 @@ using namespace pp;
 using namespace pp::ledger;
 using namespace std::chrono_literals;
 
-// platform-integration pi1: a ledger node runs on a host's Amp runtime — pp-node's mesh — with the
-// host's socket and identity; the host keeps its runtime-wide settings, and once the node stops
-// nothing calls back into it while the host runs on.
+// platform-integration pi1: a ledger node runs on a host's Amp runtime with the host's socket and
+// identity; the host keeps its runtime-wide settings, and once the node stops nothing calls back
+// into it while the host runs on.
 
 namespace {
 
@@ -269,7 +269,7 @@ TEST(LedgerAmpRuntimeTest, ThePumpIsTheOnlyDriver) {
   runtime.Stop();
 }
 
-// CR031 step 6: a node of its own does the host's part itself — it advertises the ledger's protocols
+// PI007: a node of its own does the host's part itself — it advertises the ledger's protocols
 // once they are served — and serves them through its runtime's guest, as on a host.
 TEST(LedgerAmpRuntimeTest, AStandaloneNodeAdvertisesTheLedgerProtocols) {
   network::ServerAmpSupport node;

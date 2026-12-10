@@ -19,7 +19,7 @@ using namespace pp::ledger;
 using namespace std::chrono_literals;
 
 // platform-integration pi2: one ledger role run on its work directory until asked to stop — a
-// fresh server after each restart (a rewind, B022) — by the apps and by a host (pp-node).
+// fresh server after each restart (a rewind, B022) — by the apps and by a host.
 
 namespace {
 
@@ -143,7 +143,7 @@ TEST(RoleRunnerNamesTest, RolesByName) {
   EXPECT_EQ(RoleRunner::nameOf(RoleRunner::Role::Miner), "miner");
 }
 
-// pp-node's use: a relay role on the node's runtime, from its own work directory, stopped from the
+// A host's use: a relay role on the node's runtime, from its own work directory, stopped from the
 // node's thread while its startup still waits for an upstream that never answers. The node is told
 // when to advertise the ledger's protocols (bound) and when to withdraw them (before they go).
 TEST_F(RoleRunnerTest, ARelayRoleOnAHostTakesItsAddressAndStopsPromptly) {

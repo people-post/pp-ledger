@@ -12,9 +12,8 @@ mark the entry **superseded by** that doc.
 **Status:** Accepted (Hongwei, 2026-11-29, as node-services NS003 and NS004)  
 **Decision:** A service that needs the ledger's order or time does its work off the ledger (a community's sequencer,
 a bank's books, a meter) and puts a commitment on it: a Merkle root per batch, one transaction per batch, by an
-ordinary account. An anchor proves "no later than" and that one history was committed, nothing more (as pp-browser
-social-posts S006 already says for posts). How an anchor is carried (a transaction
-of its own, or an existing field) is to be designed.  
+ordinary account. An anchor proves "no later than" and that one history was committed, nothing more. How an anchor is
+carried (a transaction of its own, or an existing field) is to be designed.  
 **Rationale:** The ledger is slow, public and charges per transaction; services are fast, often private and many. An
 anchor gives accountability (a sequencer can't match two orders to one root) at one fee per batch.  
 **Alternatives rejected:** services running on the ledger per event (fees, latency, privacy); no anchor (a node would
@@ -114,7 +113,7 @@ no timer reclaims an expired name. A local's optional `expires`
 
 **Date:** 2026-11-29  
 **Status:** Accepted (Hongwei, 2026-11-29)  
-**Decision:** Each ledger feature here is a feature of whichever ledger a network's card chooses (pp-browser
-profile-model PM013), never of our network's ledger in particular. A service names the network its anchors, bonds and
+**Decision:** Each ledger feature here is a feature of whichever ledger a network's card chooses, never of our
+network's ledger in particular. A service names the network its anchors, bonds and
 deadlines are on.  
 **Rationale:** Ledger-first must not make the org's network a dependency.
