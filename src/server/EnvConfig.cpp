@@ -160,7 +160,12 @@ std::vector<Field> commonFields() {
           {"PP_LEDGER_ALLOWED_PEERS", "allowedPeers", Kind::List, ""},
           {"PP_LEDGER_MAX_LINKS", "maxLinks", Kind::UInt, ""},
           {"PP_LEDGER_HANDSHAKE_BACKLOG", "handshakeBacklog", Kind::UInt, ""},
-          {"PP_LEDGER_UDP_BUFFER_BYTES", "udpBufferBytes", Kind::UInt, ""}};
+          {"PP_LEDGER_UDP_BUFFER_BYTES", "udpBufferBytes", Kind::UInt, ""},
+          {"PP_LEDGER_AMP_PER_SOURCE", "perSource", Kind::UInt, "ampBudgets"},
+          {"PP_LEDGER_AMP_MAX_SOURCES", "maxSources", Kind::UInt, "ampBudgets"},
+          {"PP_LEDGER_AMP_PER_ASSOCIATION", "perAssociation", Kind::UInt, "ampBudgets"},
+          {"PP_LEDGER_AMP_OPENS", "opens", Kind::UInt, "ampBudgets"},
+          {"PP_LEDGER_AMP_MIN_REKEY_INTERVAL_MS", "minRekeyIntervalMs", Kind::UInt, "ampBudgets"}};
 }
 
 std::vector<Field> anchorFields() {

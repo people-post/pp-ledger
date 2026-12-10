@@ -352,11 +352,12 @@ void FollowerServer::replyUpstreamError(const RequestQueue::Reply& reply, const 
     const bool busy = error.code == Client::E_BUSY || error.code == Client::E_RATE_LIMITED;
     reply(packError(static_cast<uint16_t>(error.code), prefix + error.message,
                     error.retryAfterMs == 0 && busy ? kBusyRetryAfterMs : error.retryAfterMs));
-  } else if (Client::isTransportError(error.code) && error.message.find("response timeout") != std::string::npos) {
+  } else if (Client::timedOut(error)) { // written, no answer in time: by the transport's word, not its text
     reply(packError(Client::E_UPSTREAM_TIMEOUT,
                     prefix + "The upstream did not answer in time: it may have taken the request; sending the same "
                              "bytes again is safe"));
   } else if (Client::isTransportError(error.code)) {
+    // Never sent, or cut off after the write (a dropped link): busy, as these were always answered.
     reply(packError(Client::E_BUSY, prefix + "Upstream unreachable: " + error.message, kBusyRetryAfterMs));
   } else {
     reply(packResponse(1, prefix + error.message));

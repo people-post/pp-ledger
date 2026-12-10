@@ -43,15 +43,32 @@ TEST(LoadGeneratorTest, ClassifiesReplies) {
   EXPECT_EQ(classify(Kind::TxAdd, Client::Roe<std::string>(Client::Error(Client::E_REQUEST_FAILED,
                                                                          "Request failed: amp link: dial in backoff"))),
             Outcome::Unsent);
-  auto transport = [](const char* message) {
-    return Client::Roe<std::string>(Client::Error(Client::E_REQUEST_FAILED, message));
+  auto transport = [](const char* message, RequestDelivery delivery) {
+    Client::Error error(Client::E_REQUEST_FAILED, message);
+    error.delivery = delivery;
+    return Client::Roe<std::string>(error);
   };
-  EXPECT_EQ(classify(Kind::Status, transport("Request failed: AmpLedgerTransport: response timeout")), Outcome::Timeout)
+  EXPECT_EQ(classify(Kind::Status,
+                     transport("Request failed: AmpLedgerTransport: response timeout", RequestDelivery::TimedOut)),
+            Outcome::Timeout)
       << "sent, and not answered";
-  EXPECT_EQ(classify(Kind::Status, transport("Request failed: amp link manager: dial timeout")), Outcome::Unsent)
+  EXPECT_EQ(
+      classify(Kind::Status, transport("Request failed: amp link manager: dial timeout", RequestDelivery::NotSent)),
+      Outcome::Unsent)
       << "never sent: no link";
-  EXPECT_EQ(classify(Kind::Status, transport("Request failed: AmpLedgerTransport: channel open timeout")),
+  EXPECT_EQ(classify(Kind::Status,
+                     transport("Request failed: AmpLedgerTransport: channel open timeout", RequestDelivery::NotSent)),
             Outcome::Unsent);
+  // By the transport's word, not its text.
+  EXPECT_EQ(classify(Kind::Status, transport("Request failed: AmpLedgerTransport: channel closed before the reply "
+                                             "(link-dropped)",
+                                             RequestDelivery::CutOff)),
+            Outcome::Unsent)
+      << "written, then the link went: counted with the unsent, as it always was";
+  EXPECT_EQ(classify(Kind::Status,
+                     transport("Request failed: AmpLedgerTransport: response timeout", RequestDelivery::NotSent)),
+            Outcome::Unsent)
+      << "the text says nothing";
   EXPECT_EQ(classify(Kind::TxAdd, serverError("Failed to deserialize transaction")), Outcome::Refused);
 }
 

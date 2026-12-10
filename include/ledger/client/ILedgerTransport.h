@@ -3,13 +3,39 @@
 #include "common/ResultOrError.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 
 namespace pp::ledger {
 
+/**
+ * How far a request got when its transport failed: whether the peer may have it. Callers decide by
+ * this, never by the message (a relay answers E_UPSTREAM_TIMEOUT for TimedOut and E_BUSY for the
+ * others; a load test counts a timeout or an unsent request).
+ */
+enum class RequestDelivery : uint8_t {
+  /**
+   * It never left this node: no address or link, the channel not opened (refused, or not in time), no
+   * free place to the peer, the write refused. The peer has nothing. A transport that does not say.
+   */
+  NotSent = 0,
+  /** It was written and no reply came in time. The peer may have it (the same bytes may go again). */
+  TimedOut,
+  /**
+   * It was written, then the channel or its link ended before a reply (the peer reset or closed it,
+   * the link dropped). The peer may have it (the same bytes may go again).
+   */
+  CutOff,
+};
+
 struct LedgerTransportError : RoeErrorBase {
   using RoeErrorBase::RoeErrorBase;
+  LedgerTransportError(int32_t code, std::string message, RequestDelivery delivery)
+      : RoeErrorBase(code, std::move(message)), delivery(delivery) {}
+
+  RequestDelivery delivery{RequestDelivery::NotSent};
 };
 
 /**

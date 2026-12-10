@@ -564,6 +564,34 @@ TEST(ServerThreadTest, FollowerConfigReadsTheSameFieldsForEveryFollower) {
   ASSERT_TRUE(buffers) << buffers.error().message;
   EXPECT_EQ(buffers.value().udpBufferBytes, 0u);
   EXPECT_FALSE(parse(R"({"beacon": ")" + a + R"(", "udpBufferBytes": 2147483648})").isOk());
+
+  // Amp's budgets: a serving node's (as on a host) unless the config says otherwise, key by key.
+  const auto serving = network::ServingNodeLinkBudgets();
+  const auto& standard = one.value().ampBudgets;
+  EXPECT_EQ(standard.pre_session.per_source, 256u);
+  EXPECT_EQ(standard.pre_session.max_sources, 16384u);
+  EXPECT_EQ(standard.pre_session.per_association, 256u);
+  EXPECT_EQ(standard.opens.per_window, 2048u);
+  EXPECT_EQ(standard.min_rekey_interval, std::chrono::seconds(10));
+  auto budgets = parse(R"({"beacon": ")" + a + R"(", "ampBudgets": {"perSource": 1024, "opens": 0}})");
+  ASSERT_TRUE(budgets) << budgets.error().message;
+  EXPECT_EQ(budgets.value().ampBudgets.pre_session.per_source, 1024u);
+  EXPECT_EQ(budgets.value().ampBudgets.opens.per_window, 0u) << "0: that limit off";
+  EXPECT_EQ(budgets.value().ampBudgets.pre_session.max_sources, serving.pre_session.max_sources) << "the rest stay";
+  pp::common::Object written;
+  budgets.value().toJson(written, "");
+  const pp::common::Object* json = written.getObject("ampBudgets");
+  ASSERT_NE(json, nullptr);
+  EXPECT_EQ(json->size(), 2u) << "only what differs from the serving node's";
+  pp::common::Object plain;
+  one.value().toJson(plain, "");
+  EXPECT_FALSE(plain.contains("ampBudgets"));
+  EXPECT_FALSE(parse(R"({"beacon": ")" + a + R"(", "ampBudgets": 5})").isOk());
+  EXPECT_FALSE(parse(R"({"beacon": ")" + a + R"(", "ampBudgets": {"opens": -1}})").isOk());
+  EXPECT_FALSE(parse(R"({"beacon": ")" + a + R"(", "ampBudgets": {"minRekeyIntervalMs": 3600001}})").isOk());
+  EXPECT_FALSE(parse(R"({"beacon": ")" + a + R"(", "ampBudgets": {"maxSources": 0}})").isOk())
+      << "a source budget counts in a window of sources";
+  EXPECT_TRUE(parse(R"({"beacon": ")" + a + R"(", "ampBudgets": {"perSource": 0, "maxSources": 0}})").isOk());
 }
 
 // load-resilience lr1: every request is counted once, by what became of it.

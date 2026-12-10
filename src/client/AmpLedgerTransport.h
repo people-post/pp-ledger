@@ -2,7 +2,9 @@
 
 #include "ledger/client/ILedgerTransport.h"
 #include "ledger/network/InFlightLimit.h"
+#include "amp/L3/Types.h"
 #include "amp/link/AmpGuest.h"
+#include "amp/link/ProtocolPort.h"
 #include "common/Module.h"
 
 #include <functional>
@@ -47,6 +49,14 @@ public:
 
   /** `done` runs on the io lane. Safe to call from the pump thread. */
   void roundTripAsync(const std::string& requestBody, std::chrono::milliseconds timeout, Done done) override;
+
+  /** Whether the peer may have a request whose channel did not open: never (it is written once open). */
+  static RequestDelivery deliveryOf(pp::amp::PortOpenErr err);
+  /**
+   * Whether the peer may have a request whose channel ended before the reply: when it was `written`
+   * (Send took it) and the peer had taken the channel, it may (CutOff); else NotSent.
+   */
+  static RequestDelivery deliveryAtEnd(const pp::amp::ChannelEnd& end, bool written);
 
 private:
   /** Run `task` on the io lane (posts; wakes the pump thread in threaded mode). */

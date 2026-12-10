@@ -6,7 +6,7 @@
 # pp-cpp-crypto / pp-cpp-amp / pp-cpp-core, whose card pp-client links), a header the build writes ("generated/…": cmake/PpLedgerBuildInfo.cmake), or a file
 # beside its includer (an app's or a test's own header). A
 # public header includes public headers and dependencies only. pp-cpp-amp's internal headers
-# (its docs/HOST_API.md) are included nowhere: pp-ledger uses Amp's supported surface, its guest view
+# (its docs/HOST_API.md; off a consumer's include path since v8) are included nowhere: pp-ledger uses Amp's supported surface, its guest view
 # (pp-dude capability-repos CR031 step 6). The vendored CLI11 and cpp-httplib (src/cli, src/http)
 # are not checked.
 set -euo pipefail
@@ -20,13 +20,14 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 external = ("common/", "crypto/", "amp/", "core/", "generated/")
-# pp-cpp-amp's internal headers (docs/HOST_API.md § The headers).
+# pp-cpp-amp's internal headers (docs/HOST_API.md § The headers; since v8 not on a consumer's include path), and
+# the ones v8 removed (MeshPump.h, MeshRuntime.h).
 amp_internal = {
     "amp/link/" + h
-    for h in ("PeerLink.h", "PeerLinkManager.h", "EndpointPump.h", "MeshPump.h", "DriverThread.h", "DialBook.h",
-              "LinkTable.h", "DualDialElector.h", "CarrierLane.h", "AmpAdpCarrier.h", "HostResolver.h",
-              "MshAdpHandshake.h")
-} | {"amp/L3/" + h for h in ("ChannelMux.h", "ChannelWire.h", "MessageReassembly.h")} | {
+    for h in ("PeerLink.h", "PeerLinkManager.h", "RuntimeCore.h", "RuntimeAccess.h", "EndpointPump.h", "MeshPump.h",
+              "MeshRuntime.h", "DriverThread.h", "DialBook.h", "LinkTable.h", "DualDialElector.h", "CarrierLane.h",
+              "AmpAdpCarrier.h", "HostResolver.h", "MshAdpHandshake.h")
+} | {"amp/L3/" + h for h in ("ChannelMux.h", "ChannelSessionAccess.h", "ChannelWire.h", "MessageReassembly.h")} | {
     "amp/L1/" + h
     for h in ("Connection.h", "Endpoint.h", "HmacBinder.h", "PacketProtection.h", "ReplayWindow.h", "WireCodec.h")
 }

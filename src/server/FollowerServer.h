@@ -122,8 +122,10 @@ protected:
   static std::optional<std::chrono::milliseconds> forwardOrExpire(const Client::Request& request,
                                                                   const RequestQueue::Reply& reply);
   /**
-   * Reply with an upstream's error (LR007): its overload code passed on; no answer in time as
-   * E_UPSTREAM_TIMEOUT (it may have taken the request); unreachable as E_BUSY; else the message.
+   * Reply with an upstream's error (LR007): its overload code passed on; written and not answered in
+   * time (Client::timedOut) as E_UPSTREAM_TIMEOUT (it may have taken the request); any other transport
+   * failure — never sent, or cut off by a dropped link — as E_BUSY; else the message. By the
+   * transport's code, not its text; the replies are what they were when the text decided.
    */
   static void replyUpstreamError(const RequestQueue::Reply& reply, const Client::Error& error,
                                  const std::string& prefix = "");

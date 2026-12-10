@@ -2,6 +2,9 @@
 #include "ledger/network/amp/AmpIdentity.h"
 
 #include <algorithm>
+#include <chrono>
+#include <string>
+#include <type_traits>
 
 namespace pp::ledger {
 
@@ -9,6 +12,52 @@ using pp::common::Array;
 using pp::common::asString;
 using pp::common::Object;
 using pp::common::Value;
+
+namespace {
+
+constexpr uint64_t kMaxBudget = 1u << 30;
+constexpr uint64_t kMaxRekeyIntervalMs = 3600 * 1000;
+
+/** `ampBudgets` over `budgets`: each key present replaces its value. */
+pp::Roe<void> readAmpBudgets(const Object& jd, pp::amp::PeerLinkBudgets& budgets) {
+  if (!jd.contains("ampBudgets")) {
+    return {};
+  }
+  const Object* json = jd.getObject("ampBudgets");
+  if (!json) {
+    return pp::Error("Field 'ampBudgets' must be an object");
+  }
+  auto read = [json](const char* key, const uint64_t max, auto& out) -> pp::Roe<void> {
+    if (!json->contains(key)) {
+      return {};
+    }
+    auto value = json->getNonNegInt(key);
+    if (!value || *value > max) {
+      return pp::Error(std::string("Field 'ampBudgets.") + key + "' must be between 0 and " + std::to_string(max));
+    }
+    out = static_cast<std::remove_reference_t<decltype(out)>>(*value);
+    return {};
+  };
+  uint64_t rekeyMs = static_cast<uint64_t>(budgets.min_rekey_interval.count());
+  for (auto result : {read("perSource", kMaxBudget, budgets.pre_session.per_source),
+                      read("maxSources", kMaxBudget, budgets.pre_session.max_sources),
+                      read("perAssociation", kMaxBudget, budgets.pre_session.per_association),
+                      read("opens", kMaxBudget, budgets.opens.per_window),
+                      read("minRekeyIntervalMs", kMaxRekeyIntervalMs, rekeyMs)}) {
+    if (!result) {
+      return result;
+    }
+  }
+  budgets.min_rekey_interval = std::chrono::milliseconds(rekeyMs);
+  if (budgets.pre_session.per_source > 0 && budgets.pre_session.max_sources == 0) {
+    return pp::Error("Field 'ampBudgets.maxSources' must be at least 1 while 'perSource' is on");
+  }
+  return {};
+}
+
+} // namespace
+
+NodeConfig::NodeConfig(uint16_t defaultPort) : port(defaultPort), ampBudgets(network::ServingNodeLinkBudgets()) {}
 
 pp::Roe<void> NodeConfig::fromJson(const Object& jd) {
   if (jd.contains("port")) {
@@ -47,7 +96,7 @@ pp::Roe<void> NodeConfig::fromJson(const Object& jd) {
   if (handshakeBacklog > maxLinks) {
     return pp::Error("Field 'handshakeBacklog' may not exceed 'maxLinks'");
   }
-  return {};
+  return readAmpBudgets(jd, ampBudgets);
 }
 
 void NodeConfig::toJson(Object& j) const {
@@ -64,6 +113,23 @@ void NodeConfig::toJson(Object& j) const {
   }
   if (udpBufferBytes != kDefaultUdpBufferBytes) {
     j.setJsonUInt("udpBufferBytes", udpBufferBytes);
+  }
+  // Only the budgets that differ from the serving node's.
+  const auto serving = network::ServingNodeLinkBudgets();
+  Object budgets;
+  auto put = [&budgets](const char* key, const uint64_t value, const uint64_t standard) {
+    if (value != standard) {
+      budgets.setJsonUInt(key, value);
+    }
+  };
+  put("perSource", ampBudgets.pre_session.per_source, serving.pre_session.per_source);
+  put("maxSources", ampBudgets.pre_session.max_sources, serving.pre_session.max_sources);
+  put("perAssociation", ampBudgets.pre_session.per_association, serving.pre_session.per_association);
+  put("opens", ampBudgets.opens.per_window, serving.opens.per_window);
+  put("minRekeyIntervalMs", static_cast<uint64_t>(ampBudgets.min_rekey_interval.count()),
+      static_cast<uint64_t>(serving.min_rekey_interval.count()));
+  if (!budgets.empty()) {
+    j.set("ampBudgets", budgets);
   }
 }
 

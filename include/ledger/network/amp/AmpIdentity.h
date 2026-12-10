@@ -10,8 +10,22 @@
 namespace pp::ledger {
 namespace network {
 
-/** Build link config with fleet-compatible PeerId derivation. */
+/**
+ * Build link config with fleet-compatible PeerId derivation. Amp's own budgets (v8: on, at a
+ * desktop's values): what a client process (pp-client, its load generator, pp-http) runs with. A
+ * node serving clients sets ServingNodeLinkBudgets() (NodeConfig `ampBudgets`).
+ */
 pp::amp::PeerLinkConfig DefaultLedgerLinkConfig();
+
+/**
+ * Amp's budgets for a node that serves many peers (a standalone beacon, relay or miner): pp-cpp-mesh's
+ * serving-node preset (MeshRole::ServingNode), which a ledger hosted in pp-node runs under, so a
+ * standalone node and a hosted one take the same from a stranger or a peer. A source's datagrams
+ * before a session 256 a second (16,384 sources counted a window), an association's plain datagrams
+ * before its keys 256, a peer's channel opens 2,048 a second (each ledger request opens one), a peer's
+ * rekeys at most every 10 s.
+ */
+pp::amp::PeerLinkBudgets ServingNodeLinkBudgets();
 
 /** ML-DSA identity + peer id from a raw ML-DSA-65 secret key (4032 bytes). */
 pp::Roe<LedgerAmpConfig> LedgerAmpConfigFromPrivateKey(const std::string& private_key_raw, uint16_t udp_port);

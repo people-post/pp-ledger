@@ -13,6 +13,7 @@
 #include "ledger/network/NetworkTuning.h"
 #include "server/EnvConfig.h"
 #include "server/NodeConfig.h"
+#include "ledger/network/amp/AmpIdentity.h"
 
 #include <atomic>
 #include <chrono>
@@ -298,11 +299,15 @@ protected:
    */
   Service::Roe<std::optional<std::string>> loadIdentityKeyIfGiven();
 
-  /** Before startAmpServer: the link table, handshake backlog (LR005) and socket buffers from the role's config. */
+  /**
+   * Before startAmpServer: the link table, handshake backlog (LR005), socket buffers and Amp's budgets
+   * from the role's config. A node of its own only: on a host, the host's apply.
+   */
   void setTransportLimits(const NodeConfig& config) {
     maxLinks_ = config.maxLinks;
     handshakeBacklog_ = config.handshakeBacklog;
     udpBufferBytes_ = config.udpBufferBytes;
+    ampBudgets_ = config.ampBudgets;
   }
   /** This node's network identity key (a role's own choice: loadOrCreateIdentityKey, a miner's account key). */
   using IdentityKeyFn = std::function<Service::Roe<std::string>()>;
@@ -367,6 +372,8 @@ private:
   std::optional<network::HostedAmpRuntime::Host> hostAmp_;
   std::function<void(bool listening)> onListening_;
   uint32_t maxLinks_{NodeConfig::kDefaultMaxLinks};
+  /** A serving node's, as on a host (network::ServingNodeLinkBudgets), unless the config says otherwise. */
+  pp::amp::PeerLinkBudgets ampBudgets_{network::ServingNodeLinkBudgets()};
   uint32_t handshakeBacklog_{NodeConfig::kDefaultHandshakeBacklog};
   uint32_t udpBufferBytes_{NodeConfig::kDefaultUdpBufferBytes};
   network::NetworkTuning tuning_;

@@ -1122,12 +1122,17 @@ Service::Roe<void> Server::startOwnAmp(const uint16_t port, const IdentityKeyFn&
   tuning_.applyTo(tuned.link_config);
   tuned.link_config.max_links = maxLinks_;
   tuned.link_config.max_pending_inbound = handshakeBacklog_;
+  tuned.link_config.budgets = ampBudgets_;
   tuned.udp_buffer_bytes = udpBufferBytes_;
   tuned.rpc_read_timeout = tuning_.channelReadTimeout();
   if (auto started = ampSupport_->Start(std::move(tuned), std::move(dispatch), std::move(ingress)); !started) {
     return started;
   }
   auto* runtime = ampSupport_->ownRuntime();
+  log().info << "Amp budgets (ampBudgets): per source " << ampBudgets_.pre_session.per_source << "/s of "
+             << ampBudgets_.pre_session.max_sources << " sources, per association "
+             << ampBudgets_.pre_session.per_association << ", opens " << ampBudgets_.opens.per_window
+             << "/s per peer, rekey every " << ampBudgets_.min_rekey_interval.count() << " ms at most (0: off)";
   if (const auto socket = runtime->socketStats()) {
     log().info << "UDP socket buffers: receive " << socket->receive_buffer_bytes << " B, send "
                << socket->send_buffer_bytes << " B";
