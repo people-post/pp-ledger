@@ -22,6 +22,10 @@ Order only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DESIG
       itself (accept, refuse unhandled opens, listen address, advertising); `AmpLedgerServer` serves on
       ports, `AmpLedgerTransport` opens one channel per request on a port; no internal Amp header (the
       include check holds it). No wire change
+- [x] **pi3c** Amp v8, the hard cut (pp-ledger, PI008; pp-dude capability-repos CR031 step 9.3; library
+      2.1.0, on pp-cpp-amp v8.0.0): `ChannelSession::Send`, the closed callback's `ChannelEnd`; whether
+      a failed request may have reached the peer is a code (`RequestDelivery`), not the message text; a
+      node of its own runs a serving node's Amp budgets (`ampBudgets`), as a hosted one. No wire change
 - [ ] **pi4** pp-node ledger role (in pp-browser): `cmake/PpLedger.cmake`; config (role, ledger work
       directory); run it on the mesh's guest view (`MeshHost::AmpGuest()`), advertising on `onListening`; shutdown before
       `MeshHost::Stop`; smoke: a pp-node relay between a standalone beacon and miner, a pp-node miner

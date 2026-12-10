@@ -90,3 +90,25 @@ wire change: one channel per request, the same protocol ids, policies and limits
 A port per request (one allocation).
 **Alternatives:** Keep the host's `MeshRuntime*` until v8; hand over a pair of ports instead of a guest
 (dial registration and the lane would then need another way in).
+
+## PI008 — On Amp v8, "not sent" is a code, and a node of its own serves as a hosted one
+
+**Date:** 2026-12-09
+**Decided at:** pp-dude capability-repos CR031 step 9 (Hongwei, 2026-12-09: the hard cut; the cleanups found on the
+way: "the client keeps 'not sent' by the `PortOpenErr` code, not the message text; the standalone node runs the same
+budgets as a hosted one").
+**Decision:** pp-ledger moves to pp-cpp-amp v8.0.0 in one change. A transport error carries whether the peer may
+have the request (`RequestDelivery`: `NotSent` / `MaybeSent`), decided by Amp's codes — a failed open (any
+`PortOpenErr`) sent nothing; after the write, any `ChannelEnd` but an open refused may have delivered it — and the
+relay (`E_UPSTREAM_TIMEOUT` / `E_BUSY`) and the load generator read that, not the text. A standalone beacon, relay
+or miner runs pp-cpp-mesh's serving-node budgets (`ServingNodeLinkBudgets`: 256 per source a second, 16,384
+sources, 256 per association, 2,048 opens a peer a second, rekeys 10 s apart), overridable in `ampBudgets`; client
+processes keep Amp's defaults. Library 2.1.0: its API only grew (no public signature named a form v8 removed).
+**Rationale:**
+- **Text drifts, codes do not:** a reworded message silently turned "maybe taken" into "unreachable".
+- **Conservative after the write:** a node also resets a request it took and could not answer in time, so an end
+  after the write cannot prove the request unread; resending the same bytes is safe either way (LR007).
+- **One behaviour hosted or not:** each request opens a channel, so Amp v8's desktop default (64 opens a second from
+  a peer) would refuse a busy client or a relay's forwards at a standalone node and not at the same node in pp-node.
+**Cons:** A request cut off by a dropped link after its write is now answered `E_UPSTREAM_TIMEOUT` (no retry-after)
+where it was `E_BUSY`. Budgets are one more thing an operator may have to raise (many clients behind one address).

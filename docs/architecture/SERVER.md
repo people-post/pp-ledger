@@ -221,7 +221,8 @@ answers `E_BUSY`, a full pool (or payer's share) `E_POOL_FULL`, each with when t
 whose client's deadline passed in the queue is not served (`E_EXPIRED`); a request that waited its
 turn on its client leaves with what is left of its deadline; a relay forwards with what
 remains of the client's deadline and passes the upstream's answer on — `E_UPSTREAM_TIMEOUT` when the
-upstream did not answer in time (it may have taken the request). `Client::submitTransaction` (used
+upstream did not answer after the request was written (it may have taken it; the transport says so by
+code, `Client::maybeSent`), `E_BUSY` when it was never sent. `Client::submitTransaction` (used
 by pp-client) sends the same signed bytes again after any of these, never a re-signed transaction:
 the pool keeps one copy, the chain one transaction per payer and idempotent id.
 

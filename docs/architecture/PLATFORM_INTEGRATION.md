@@ -110,15 +110,17 @@ UDP → ADP → MSH (ML-DSA identity) → channel /pp-ledger/rpc/1.0.0 → binar
   Amp through `pp::amp::AmpGuest` (`AmpHost::guest()`) on a host's runtime and on its own alike —
   ports for its two protocols (`AmpLedgerServer` serves them, `AmpLedgerTransport` opens one channel
   per request by the peer's dial key), the io lane, the Amp clock, dial registration, counts. It
-  includes none of Amp's internal headers (`scripts/check/check_includes.sh`). A node of its own
+  includes none of Amp's internal headers (`scripts/check/check_includes.sh`; since Amp v8 they are
+  off a consumer's include path). A node of its own
   (`LedgerAmpRuntime`) does the host's part itself through `AmpRuntime`'s verbs — the socket and
   driver, accepting inbound associations, refusing opens nothing serves, its listen address,
-  advertising `AmpLedgerServer::protocolIds()` once served — then hands its servers and clients its
-  runtime's guest.
+  advertising `AmpLedgerServer::protocolIds()` once served, a serving node's budgets (as pp-node's
+  mesh sets for a hosted ledger; `ampBudgets`) — then hands its servers and clients its runtime's
+  guest.
 - **On a host's runtime** (`Server::runOnHost`, `network::HostedAmpRuntime`): a node serves and
   calls on another program's Amp runtime — pp-node's mesh, which hands over its guest
   (pp-cpp-mesh `MeshHost::AmpGuest()`) — with its socket, identity and listen address; the
-  configured `port` and identity key go unused. The host keeps the runtime-wide settings: it
+  configured `port`, identity key and `ampBudgets` go unused. The host keeps the runtime-wide settings: it
   drives the runtime, advertises `AmpLedgerServer::protocolIds()` with its own protocols while the
   node's ports serve them (`Server::setOnListening`), sets listen addresses, link limits and
   refusing unhandled opens. A guest cannot touch them; pp-ledger only serves its protocols and
