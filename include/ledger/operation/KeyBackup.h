@@ -1,6 +1,6 @@
 #pragma once
 // Key backups (docs/contracts/KEY_BACKUP.md): one ML-DSA-65 key in a file of its own, encrypted under a
-// passphrase — what wallets (pp-ledger-apps' wallet, pp-browser's wallet plugins) export to and import
+// passphrase — what wallets (desktop wallets, apps' wallet plugins) export to and import
 // from, so a person can always take their key from one to another. No network code.
 
 #include "common/Error.h"

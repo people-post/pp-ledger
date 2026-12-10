@@ -5,8 +5,7 @@
 How we design for testability and choose where coverage lives. **Ops inventory**
 (purpose IDs, CI ladder, scripts) lives in [TEST_STRATEGY.md](../ops/TEST_STRATEGY.md).
 
-This follows the same risk-accounting approach as pp-browser
-(`docs/architecture/TESTING.md` there): cover **risk-weighted behaviors** at the
+The approach is risk accounting: cover **risk-weighted behaviors** at the
 **cheapest sufficient tier**, not line-coverage at every tier.
 
 ---

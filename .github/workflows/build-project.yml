@@ -26,7 +26,7 @@ jobs:
       - name: Dashboard (the generator's output; series in NODE_METRICS.md)
         run: ./scripts/check/check_dashboard.sh
 
-  # What a change needs built (as pp-dude): docs alone build nothing (format still runs); a draft PR to main, or a PR to
+  # What a change needs built: docs alone build nothing (format still runs); a draft PR to main, or a PR to
   # main that changes nothing a platform could build differently (scripts, deploy files, other workflows), builds on
   # Linux alone; a push, a PR to a release branch (a backport) and a manual run (the backport bot's) build every system.
   changes:
@@ -177,7 +177,7 @@ jobs:
 
   # The one check branch protection requires: every job passed or was skipped as planned. A build the changes job skips
   # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
-  # asks for this one instead of each build, as in pp-dude.
+  # asks for this one instead of each build.
   required:
     needs: [format, changes, build]
     if: always()

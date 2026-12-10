@@ -39,7 +39,8 @@ struct LedgerAmpConfig {
  * A standalone node's AmpHost: owns the AMP stack, its UDP socket and its single driver thread
  * (the pump thread), and does the host's part itself — accepting inbound associations, refusing
  * opens nothing serves, its listen address, advertising — through AmpRuntime's verbs. pp-ledger's
- * servers and clients then take its runtime's guest view, as on a host's (CR031 step 6).
+ * servers and clients then take its runtime's guest view, as on a host's (platform-integration
+ * PI007).
  *
  * Only the pump thread drives the stack (Drive/Pump/Tick). Other threads never
  * touch links or channel sessions directly: they post() work onto the io lane

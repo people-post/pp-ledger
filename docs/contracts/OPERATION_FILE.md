@@ -3,8 +3,7 @@
 A transaction that several people sign, carried between them as a file: what it does, who must sign
 it, the signatures collected so far. Normative. The record it carries and its signing message are
 [WIRE_SCHEMA.md](WIRE_SCHEMA.md)'s; the library is `pp_operation` (`include/ledger/operation/Operation.h`),
-the commands `pp-client op …` (§ Commands). The desktop apps (pp-ledger-apps) read and write the same
-files.
+the commands `pp-client op …` (§ Commands). The desktop apps read and write the same files.
 
 An operation file is one of the shared files (pp-specs [contracts/sharing/FILES.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md)):
 saved as `.ppop` (one saved before as `.json` still reads), it never holds a secret, so it may travel by any channel.
@@ -86,7 +85,7 @@ a signature in the file is exactly a signature the node checks.
 
 ## Batch
 
-Several transfers from one account, reviewed and signed together (pp-ledger-apps' fee app pays a
+Several transfers from one account, reviewed and signed together (the desktop fee app pays a
 round's recipients this way).
 
 - `record` is the first transfer, `moreRecords` the others: 2 to 1,000 (`kMaxBatchTransfers`), each

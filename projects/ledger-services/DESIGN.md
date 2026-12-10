@@ -25,7 +25,7 @@ What services need, whether the ledger has it, and who needs it first.
 
 | Feature | Used for | Today | Decision |
 |---|---|---|---|
-| **Anchored commitments** (a Merkle root per batch, "no later than") | community logs, social posts, metering batches, tallies, proof of reserves | designed for social posts (pp-browser social-posts S006); no dedicated transaction | LS001 |
+| **Anchored commitments** (a Merkle root per batch, "no later than") | community logs, social posts, metering batches, tallies, proof of reserves | designed for social posts; no dedicated transaction | LS001 |
 | **Lazy expiry** against ledger time | invites, grants, credentials, listings, any validity | `validationTsMin/Max` on transactions; no shared rule for reads | LS002 |
 | **Ledger timers** | account renewals, recovery takeovers, miner liveness; later bond release | built for the three named | LS003 |
 | **Multi-signature** | k-of-n custody, arbiters, shared accounts | built ([product DESIGN § 6](../../docs/product/DESIGN.md#6-user-accounts--holding-and-doing)) | — |
@@ -53,8 +53,8 @@ first:
    No transaction.
 2. **Claimable after T** by the beneficiary.
 3. **Bounty keepers:** the contract carries a small fee for anyone who triggers it after the deadline. A keeper is an
-   ordinary account (a pp-node-plus service), not a ledger role
-   ([platform-integration PI003](../platform-integration/DECISIONS.md#pi003--one-ledger-role-per-pp-node-keys-from-files)).
+   ordinary account (a node's service), not a ledger role
+   ([platform-integration PI003](../platform-integration/DECISIONS.md#pi003--one-ledger-role-per-host-keys-from-files)).
 4. **Ledger timers,** applied by block producers, a short list ([LS003](DECISIONS.md#ls003--ledger-timers-are-a-short-list-new-ones-paid-when-created)).
 
 ## 4. Banks

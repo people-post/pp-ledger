@@ -21,7 +21,7 @@ use `pp-client` (e.g. `pp-client --host-file <work dir>/listen.multiaddr health`
 capability = a new RPC request type + (if needed) a pp-http route. See
 [`docs/architecture/SERVER.md` § RPC requests](docs/architecture/SERVER.md#rpc-requests).
 
-**Cross-repo work** (pp-cpp-* dependencies, pp-browser / pp-node relation, role matrix): see [`docs/architecture/PLATFORM_INTEGRATION.md`](docs/architecture/PLATFORM_INTEGRATION.md).
+**Cross-repo work** (pp-cpp-* dependencies, a host embedding a ledger role, role matrix): see [`docs/architecture/PLATFORM_INTEGRATION.md`](docs/architecture/PLATFORM_INTEGRATION.md).
 
 **Name directory / domains** (memorable `local@domain`, reserved-account domain ownership — design only): see [`docs/product/NAME_DIRECTORY.md`](docs/product/NAME_DIRECTORY.md).
 
@@ -53,7 +53,7 @@ make -j$(nproc)
 
 ### Lint
 
-**Formatting:** the whole tree is clang-formatted with the root `.clang-format` (the style pp-browser and the pp-cpp-* libraries share) by exactly **clang-format 23.1.5** (`pip install clang-format==23.1.5`; other versions format differently). Run `./scripts/check/check_format.sh --fix` before committing C/C++ (`CLANG_FORMAT=<binary>` picks the binary); CI's `format` job fails on any unformatted first-party file. Vendored code (`third_party/`, `src/{cli,http}`) is left as it came.
+**Formatting:** the whole tree is clang-formatted with the root `.clang-format` (the style the pp-cpp-* libraries share) by exactly **clang-format 23.1.5** (`pip install clang-format==23.1.5`; other versions format differently). Run `./scripts/check/check_format.sh --fix` before committing C/C++ (`CLANG_FORMAT=<binary>` picks the binary); CI's `format` job fails on any unformatted first-party file. Vendored code (`third_party/`, `src/{cli,http}`) is left as it came.
 
 Run clang-tidy against project source files (requires `compile_commands.json` from the build):
 

@@ -6,14 +6,14 @@ Rationale for [DESIGN.md](DESIGN.md). When behaviour ships, promote it into `doc
 ## RL001 — pp-ledger releases as a product: release branches and candidates
 
 **Date:** 2026-11-24
-**Status:** Accepted (Hongwei, 2026-11-24). Supersedes, for pp-ledger, pp-browser's "the libraries (pp-cpp-*) and
-pp-ledger have only `main`" (pp-browser release-compatibility RC023).
+**Status:** Accepted (Hongwei, 2026-11-24). Supersedes, for pp-ledger, the earlier rule "the libraries (pp-cpp-*) and
+pp-ledger have only `main`".
 **Superseded by:** [docs/ops/RELEASE.md](../../docs/ops/RELEASE.md) (the process; this entry keeps the why).
-**Decision:** pp-ledger has `main` and one `release/X.Y` per minor release, with pp-browser's backport bot, its
-release-branch PR check and a release issue per branch, as pp-browser's pp-node train.
+**Decision:** pp-ledger has `main` and one `release/X.Y` per minor release, with a backport bot, a release-branch PR
+check and a release issue per branch, as the project's release train.
 **Rationale:** pp-ledger is a network's software, not only a library compiled into a product: operators run its
 nodes and need a fix without taking main's features, and a chain's format is frozen once a network runs. The
-machinery exists and works in pp-browser; copying it keeps one way of releasing across the repos.
+machinery already exists and works elsewhere in the project; copying it keeps one way of releasing across the repos.
 **Alternatives:** Main plus tags, as the pp-cpp-* libraries (a fix to a running network would carry everything since
 its release); a branch cut only when needed (the first fix is the worst moment to set it up).
 
@@ -23,8 +23,8 @@ its release); a branch cut only when needed (the first fix is the worst moment t
 **Status:** Accepted (Hongwei, 2026-11-24).
 **Decision:** Candidates `vX.Y.Z-rc.<n>` and releases `vX.Y.Z`, on `release/X.Y` only. The `release/vX.Y.Z` form is
 retired; its tags stay (immutable) and the release workflow no longer takes it.
-**Rationale:** `release/…` names a branch in pp-browser and here from now on; a tag of the same shape is a trap. The
-form matches pp-browser's app and pp-relay-apis.
+**Rationale:** `release/…` names a branch here from now on, as elsewhere in the project; a tag of the same shape is a
+trap. The form matches the project's other release tags.
 **Alternatives:** Keep `release/vX.Y.Z` (clashes with the branch names).
 
 ## RL003 — Built once: a release promotes its candidate
@@ -57,9 +57,8 @@ the consumers' pins would seem to go backwards. 2.0.0 is past all of them.
 **Date:** 2026-11-24
 **Status:** Accepted (Hongwei, 2026-11-24). Superseded in part by [RL013](#rl013--the-library-has-its-own-tags-lib-vxyz-consumers-pin-those)
 (what consumers pin); the guarantee it keeps, that a consumer's release ships only tested ledger code, stands.
-**Decision:** pp-browser's and pp-ledger-apps' `main` may pin a pp-ledger candidate or release; their release
-branches pin releases only. A pp-node release branch that needs a ledger fix takes a pp-ledger patch release from the
-branch it pins.
+**Decision:** Consumers' `main` may pin a pp-ledger candidate or release; their release branches pin releases only.
+A consumer's release branch that needs a ledger fix takes a pp-ledger patch release from the branch it pins.
 **Rationale:** Release tags now come only from release branches, so a consumer needing a ledger change on main would
 otherwise wait for a release. Candidates are immutable tags too, so a pin on one is reproducible; a product release
 still ships only on a tested pp-ledger release.
@@ -99,8 +98,7 @@ them would make every release look like a launch, or hide the launch's steps in 
 **Date:** 2026-11-24
 **Status:** Accepted (Hongwei, 2026-11-24).
 **Decision:** Hongwei (`@yhw1630`, the repo variable `RELEASE_OWNER`) owns pp-ledger's releases: cuts `release/X.Y`,
-pushes the candidate and release tags, reviews backport PRs and records the go / no-go in the release issue. As in
-pp-browser, where he is the release owner too.
+pushes the candidate and release tags, reviews backport PRs and records the go / no-go in the release issue.
 **Rationale:** One person answers for what a network runs; the backport bot asks the release owner to review.
 
 ## RL009 — Three networks: devnet, testnet, then mainnet long after
@@ -124,8 +122,8 @@ A client chooses its ledger network itself, by network card (network id and gene
 it is configured for: during the soak the only public chain is the testnet, so a product's production setup runs on
 it. Our app ships our networks' cards (mainnet the default, the testnet beside it) and lets a user add any other; no
 network is mandatory and there is no signed list of networks. A successor of our mainnet after a re-genesis reaches
-users as the app's new default, with our announcement. pp-browser records what this means for the app (its
-profile-model PM013: a tester build opens only our test networks; keys per network; the network always shown).
+users as the app's new default, with our announcement. For the app this means a tester build opens only our test
+networks, keys are per network and the network is always shown.
 **Rationale:** Users and operators need a chain to try with nothing at stake, and the release process needs a place
 where every release runs before it touches value; we need a third we can break. A long testnet run before mainnet
 finds what only time and strangers find, and exercises the upgrade path (rule activation) before it matters.
@@ -177,10 +175,11 @@ few, and the custody practice is the one mainnet will use.
 **Date:** 2026-12-03
 **Status:** Accepted (Hongwei, 2026-12-03).
 **Decision:** pp-ledger has two version lines on one `main`:
-- **The library** (the headers under `include/ledger/`, the CMake targets and the `pp::ledger` namespace that pp-node
-  and pp-ledger-apps build against) is tagged `lib-vX.Y.Z` on `main`, at any time, once main's build passed. Its
-  version is semver on that API (a namespace or header change that breaks a consumer is a major). It publishes
-  nothing: no image, no GitHub release.
+- **The library** (the headers under `include/ledger/`, the CMake targets and the `pp::ledger` namespace that
+  consumers build against) is tagged `lib-vX.Y.Z` on `main`. A library release bumps the version in the feature PR
+  (its last commit), not in a PR of its own; the merge commit is tagged (annotated) once every check of the PR
+  passed. Its version is semver on that API (a namespace or header change that breaks a consumer is a major). It
+  publishes nothing: no image, no GitHub release.
 - **The product** (the nodes' image and binaries) keeps RL001–RL003: `release/X.Y`, `vX.Y.Z-rc.N`, `vX.Y.Z`.
 
 The two numbers are independent; the library starts at `lib-v1.0.0`, the commit `v2.0.0-rc.1` was cut from.
@@ -192,5 +191,4 @@ only, which `lib-v*` does not match; a ruleset keeps `lib-v*` tags from being mo
 product candidate: images and a release issue for an API change. And a product release is about the network
 (protocol, activation epochs, operator notes), which a library version does not describe.
 **Alternatives:** One version line (library users wait for product releases, every library change forces one); a
-repo for the library (it shares its code and tests with the nodes, and a repo is born only for a second user, pp-dude
-capability-repos CR027).
+repo for the library (it shares its code and tests with the nodes, and a repo is born only for a second user).

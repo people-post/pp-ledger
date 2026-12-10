@@ -10,7 +10,7 @@ Two kinds of thread own everything; other threads hand them work.
 
 | Thread | Owns | Does |
 |--------|------|------|
-| **Network (pump) thread** — `LedgerAmpRuntime`'s, or a host's driver (`HostedAmpRuntime`: pp-node's mesh) | The AMP stack: links, channels, channel sessions | Receives and sends datagrams, runs posted io work, fires amp timers |
+| **Network (pump) thread** — `LedgerAmpRuntime`'s, or a host's driver (`HostedAmpRuntime`) | The AMP stack: links, channels, channel sessions | Receives and sends datagrams, runs posted io work, fires amp timers |
 | **Server thread** — the role's `runLoop` thread | Chain / ledger / role state | Runs role duties (refresh, sync, block production) and handles requests one at a time in between |
 
 Messages flow through queues between them:
@@ -58,8 +58,8 @@ peer ◄── pump thread ◄──(reply: PostToIo)── server thread
    thread inside its `RunAndWait` (holding the io lock).
 2. **No off-thread channel work.** Other threads do not open channels or touch
    sessions per request. They use `AmpHost::post()` and wait. pp-ledger reaches
-   the runtime only through its guest view (`AmpHost::guest()`, CR031 step 6):
-   serving its ports is setup; opens, sends and closes run on the io lane.
+   the runtime only through its guest view (`AmpHost::guest()`, platform-integration
+   PI007): serving its ports is setup; opens, sends and closes run on the io lane.
 3. **Never block the pump thread.** A blocking `roundTrip` from the pump thread
    would wait on itself; it returns an error instead.
 4. **Io-lane callbacks own their state.** Amp callbacks can fire after a caller

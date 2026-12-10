@@ -3,13 +3,12 @@
 **Tier:** ops
 
 A release is the nodes' image and binaries (`pp-beacon`, `pp-relay`, `pp-miner`, `pp-client`, `pp-http`). What
-pp-node (its ledger role) and pp-ledger-apps build against is the library, which has its own tags, `lib-vX.Y.Z`
+consumers (a host's ledger role, the desktop apps) build against is the library, which has its own tags, `lib-vX.Y.Z`
 ([§ Library tags](#library-tags), [RL013](../../projects/release/DECISIONS.md#rl013--the-library-has-its-own-tags-lib-vxyz-consumers-pin-those)). The first is **2.0.0**
 ([RL004](../../projects/release/DECISIONS.md#rl004--the-first-release-is-200)). The `release/v1.0.0` … `release/v1.8.1`
 tags before it were development pins, cut on `main`, and are no longer taken by the release workflow.
 
-The design and its decisions: [projects/release](../../projects/release/DESIGN.md). The same model as pp-browser's
-pp-node train ([pp-browser RELEASE.md](https://github.com/people-post/pp-dude/blob/main/docs/ops/RELEASE.md)).
+The design and its decisions: [projects/release](../../projects/release/DESIGN.md).
 
 ## Branches
 
@@ -53,14 +52,15 @@ release.yml passes them into the image build.
 
 | Tag | On | What happens |
 |-----|----|--------------|
-| `lib-vX.Y.Z` | `main` (or a release branch, for a fix a consumer's release branch needs) | Nothing runs and nothing is published: a pin for pp-node and pp-ledger-apps. Semver on the library's API (`include/ledger/`, the CMake targets, `pp::ledger`) |
+| `lib-vX.Y.Z` | `main` (or a release branch, for a fix a consumer's release branch needs) | Nothing runs and nothing is published: a pin for consumers. Semver on the library's API (`include/ledger/`, the CMake targets, `pp::ledger`) |
 
-Tag it once main's build passed: `git tag -a lib-vX.Y.Z <commit> -m "pp-ledger library X.Y.Z" && git push origin
-lib-vX.Y.Z`. A ruleset keeps `lib-v*` tags from being moved or deleted.
+A library release bumps the version in the feature PR (its last commit), not in a PR of its own. Once every check of
+that PR passed, tag its merge commit (annotated): `git tag -a lib-vX.Y.Z <merge commit> -m "pp-ledger library X.Y.Z"
+&& git push origin lib-vX.Y.Z`. A ruleset keeps `lib-v*` tags from being moved or deleted.
 
 **Pins** ([RL013](../../projects/release/DECISIONS.md#rl013--the-library-has-its-own-tags-lib-vxyz-consumers-pin-those)):
-pp-node's and pp-ledger-apps' `main` pin any `lib-v*` tag; their release branches pin only one whose commit a released
-`vX.Y.Z` contains (`git merge-base --is-ancestor lib-vA.B.C vX.Y.Z`), which their CI checks. When a release changes the
+a consumer's `main` pins any `lib-v*` tag; its release branches pin only one whose commit a released
+`vX.Y.Z` contains (`git merge-base --is-ancestor lib-vA.B.C vX.Y.Z`), which its CI checks. When a release changes the
 library, its commit gets a `lib-v*` tag too.
 
 ## Maintainer flow
@@ -85,7 +85,7 @@ library, its commit gets a `lib-v*` tag too.
    git tag -a v2.0.0 <commit of v2.0.0-rc.N> -m "pp-ledger 2.0.0" && git push origin v2.0.0
    ```
 
-6. Move the pins in pp-browser and pp-ledger-apps to `v2.0.0`; tell operators (the release notes: what changed, the
+6. Move the consumers' pins to `v2.0.0`; tell operators (the release notes: what changed, the
    upgrade order, any activation epoch).
 
 A hotfix is the same from the affected branch: backport to `release/2.0`, `v2.0.1-rc.1`, then `v2.0.1` on its
@@ -139,9 +139,7 @@ listed.)
 
 ## Release branches and backports
 
-The same rules and bots as pp-browser's ([its RELEASE.md § Release branches and
-backports](https://github.com/people-post/pp-dude/blob/main/docs/ops/RELEASE.md#release-branches-and-backports)),
-for `release/X.Y`:
+The rules and bots for `release/X.Y`:
 
 - **What a branch takes:** fixes only. No features and no format changes; an additive change only where a fix needs
   it. The newest branch takes every fix; an older branch a network still runs takes security fixes and fixes for

@@ -1,8 +1,7 @@
 # Monitoring
 
 A Grafana dashboard for pp-ledger networks: `grafana-dashboard.json`, made by `gen_grafana_dashboard.py` from the
-series in [NODE_METRICS.md](../../docs/contracts/NODE_METRICS.md). As pp-node's (people-post/pp-node,
-`packaging/pp-node/monitoring`), whose layout and options it follows.
+series in [NODE_METRICS.md](../../docs/contracts/NODE_METRICS.md).
 
 ## How the series get there
 
@@ -14,7 +13,7 @@ pp-http --metrics-only --bind 127.0.0.1 --port 18520 \
 ```
 
 The collector (an OpenTelemetry Collector's Prometheus receiver, or Prometheus) scrapes `127.0.0.1:18520/metrics` and
-adds two labels to every series, as it does for pp-node: `host_name` (the node) and `deployment_environment` (its
+adds two labels to every series: `host_name` (the node) and `deployment_environment` (its
 network: `devnet`, `testnet`, `mainnet`). The dashboard selects by both.
 
 ## Panels

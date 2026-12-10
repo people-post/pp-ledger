@@ -29,7 +29,7 @@ Do not put phase status in `AGENTS.md`.
 | [epoch-seed](epoch-seed/) | The beacon seed chain that replaced the grindable epoch seed, and the committee lag — implemented ([CURRENT_STATE.md](epoch-seed/CURRENT_STATE.md)) |
 | [beacon-authority](beacon-authority/) | Verifiable beacon (part 1 shipped: [BEACON_AUTHORITY.md](../docs/contracts/BEACON_AUTHORITY.md)) and promotion after loss or a move (part 2) — open item E |
 | [development-budget](development-budget/PLAN.md) | Deliverables, phased roadmap, team and budget plan |
-| [platform-integration](platform-integration/DESIGN.md) | A ledger role (relay or miner) in pp-node on its mesh runtime; later pp-browser's client and optional miner (pi1 built: `Server::runOnHost`) |
+| [platform-integration](platform-integration/DESIGN.md) | A ledger role (relay or miner) on a host's mesh runtime; later a client app's client and optional miner (pi1 built: `Server::runOnHost`) |
 | [ledger-topology](ledger-topology/DESIGN.md) | Planned topology work: reorg repair, upstream cross-checks, range sync, watermarks, re-calibration |
 | [account-recovery](account-recovery/DESIGN.md) | A way back for every user and issued account: an opt-in recovery set above the account's keys names new keys, the account frozen until they take over (built in 1.4.0: [WIRE_SCHEMA § Account recovery](../docs/contracts/WIRE_SCHEMA.md#account-recovery)) |
 | [release](release/DESIGN.md) | How pp-ledger is released (release branches, candidates built once, the version table) and what a release may change once a network runs on it; the first is 2.0.0 ([CURRENT_STATE.md](release/CURRENT_STATE.md)) |

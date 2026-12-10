@@ -5,8 +5,8 @@
 What pp-http serves at `GET /metrics`: the Prometheus text exposition format 0.0.4, one series per node it watches.
 Nodes serve no HTTP ([SERVER.md](../architecture/SERVER.md#rpc-requests)): pp-http asks each node for its `HEALTH`
 over the ledger RPC, in parallel, and renders the answers (`client/HealthMetrics.cpp`). The `HEALTH` fields:
-[CONFIGURATION.md § Health and metrics](../ops/CONFIGURATION.md#health-and-metrics). The same rules as pp-node's
-metrics (pp-dude `docs/contracts/NODE_METRICS.md`), under the prefix `pp_ledger_`.
+[CONFIGURATION.md § Health and metrics](../ops/CONFIGURATION.md#health-and-metrics). Every series is under the prefix
+`pp_ledger_`.
 
 ## Rules
 
@@ -37,7 +37,7 @@ The image build has no `.git`: release.yml passes them (`PP_LEDGER_RELEASE_VERSI
 
 `pp-http --metrics-only --metrics-target NAME=MULTIADDR …` (or `PP_HTTP_METRICS_ONLY=1`) serves only `/metrics`, for
 the targets given, and needs no `--beacon` or `--miner`: one beside each node, on `127.0.0.1`, scraped by the host's
-collector, which adds the host's labels (host, environment, region) as it does for pp-node. `HEALTH` is answered to
+collector, which adds the host's labels (host, environment, region). `HEALTH` is answered to
 any peer, so the exporter needs no `allowedPeers` entry.
 
 ## Series

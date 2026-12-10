@@ -118,7 +118,7 @@ TEST(NodeHealthTest, LoadCountersRoundTripAndRender) {
 }
 
 // NODE_METRICS § Build identity, process and transport: what the node runs, its process and its Amp traffic travel
-// on HEALTH and render as pp-node's series do (pp_ledger_build_info, pp_ledger_process_*, pp_ledger_amp_*).
+// on HEALTH and render as series (pp_ledger_build_info, pp_ledger_process_*, pp_ledger_amp_*).
 TEST(NodeHealthTest, BuildProcessAndTransportRoundTripAndRender) {
   auto h = relayHealth(true);
   h.version = "2.0.0";

@@ -326,9 +326,9 @@ whether the buffer is large enough.
 
 What a stranger or a peer may make the node do: pp-cpp-amp's budgets (`PeerLinkBudgets`, its
 [TUNING.md § Budgets](https://github.com/people-post/pp-cpp-amp/blob/main/docs/TUNING.md#budgets-peerlinkconfigbudgets)).
-Amp v8 turns them on everywhere; a standalone node runs a **serving node's** values — those
-pp-cpp-mesh gives a node serving many (`MeshRole::ServingNode`), which a ledger hosted in pp-node
-runs under — so a standalone node and a hosted one behave alike. An object; each key absent keeps
+Amp v8 turns them on everywhere; a standalone node runs a **serving node's** values — those a
+host gives a node serving many, which a hosted ledger runs under — so a standalone node and a
+hosted one behave alike. An object; each key absent keeps
 its default, `0` turns that limit off:
 
 | Key | Default | Limits |
@@ -342,7 +342,7 @@ its default, `0` turns that limit off:
 Raise `perSource` when many clients reach the node from one address (a NAT, a load generator on one
 host); `opens` bounds one peer's request rate (a relay forwarding for many clients is one peer to its
 upstream). The node logs the budgets in force at start; `HEALTH` does not report them. On a host
-(pp-node) the host's budgets apply and `ampBudgets` is not read. Client processes (`pp-client`, its
+the host's budgets apply and `ampBudgets` is not read. Client processes (`pp-client`, its
 `load`, `pp-http`) keep Amp's own defaults (a desktop's: 64 a second per source and per peer's
 opens), which bound what others can make them do; they serve no one.
 
@@ -449,7 +449,7 @@ a block (4 MiB) plus 64 KiB ([AMP_TRANSPORT.md](../contracts/AMP_TRANSPORT.md#pr
 A key card (`.ppcard`, pp-specs [contracts/sharing/CARD.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/CARD.md))
 is how a key holder hands over a public key: named, with its role, and signed by the key itself, so nobody can hand
 in a key they do not hold or put another name on someone's key. It never holds a secret. The desktop apps
-(pp-ledger-apps) read and write the same files.
+read and write the same files.
 
 ```bash
 pp-client keygen -o kim --card-name "Kim, admin" --role admin        # a new key and its card (kim.ppcard)

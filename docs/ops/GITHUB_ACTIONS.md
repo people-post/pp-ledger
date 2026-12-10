@@ -6,7 +6,7 @@ This document describes how to set up and use GitHub Actions for the pp-ledger p
 
 The project uses GitHub Actions for continuous integration and Docker image releases.
 
-**Build matrix** (same runner images as pp-browser `build.yml`):
+**Build matrix:**
 
 | Runner | Status |
 |--------|--------|

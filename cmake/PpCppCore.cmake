@@ -1,6 +1,6 @@
 # Fetch people-post/pp-cpp-core's card (pp-specs programs/cards SC010): pp-client writes and reads `.ppcard` and
 # `.ppcert` files with pp_core_people_card. Only its sources are fetched; its cmake/PpCoreCard.cmake adds the card and
-# what it links on top of pp-cpp-common and pp-cpp-crypto, with no pp-cpp-amp or pp-cpp-mesh code, curl or OpenSSL.
+# what it links on top of pp-cpp-common and pp-cpp-crypto, with no pp-cpp-amp or mesh code, curl or OpenSSL.
 # Apps only (the root includes it with PP_LEDGER_BUILD_APPS): the libraries an embedder takes never link it.
 #
 # Prefer a local sibling checkout when present. Override with PP_CPP_CORE_SOURCE_DIR.

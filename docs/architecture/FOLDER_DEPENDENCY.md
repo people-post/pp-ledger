@@ -2,7 +2,7 @@
 
 This document describes how the main source folders in **pp-ledger** depend on each other (build and `#include` dependencies). The diagram omits test subfolders; see **Tests** below.
 
-For integration with **pp-cpp-common**, **pp-browser**, and **pp-node**, see [`platform-integration.md`](PLATFORM_INTEGRATION.md).
+For integration with **pp-cpp-common** and with a host that embeds a ledger role, see [`platform-integration.md`](PLATFORM_INTEGRATION.md).
 
 ## Diagram (Mermaid)
 
@@ -87,15 +87,15 @@ The library layout, as in the other pp-cpp libraries:
 Sources and unit tests (`test/`) are in `src/<folder>/`. Targets export only `include/`; `src/` is
 an include directory of this repo's targets (a directory property, not a usage requirement), so an
 embedder cannot reach a private header. A public header includes public headers and dependencies
-only. Public is what an embedder needs: the headers pp-browser (pp-node's ledger role) and
-pp-ledger-apps include, and what those include — 49 of 109 headers. Make a header public when an
+only. Public is what an embedder needs: the headers its consumers (a host's ledger role, the
+desktop apps) include, and what those include — 49 of 109 headers. Make a header public when an
 embedder needs it, and keep internals out of public headers instead of hiding them (the restart
 loop is private `server/RoleLoop.h`, so `RoleRunner.h` needs no server).
 
 Other quoted includes are a dependency's (`common/…` pp-cpp-common, `crypto/…` pp-cpp-crypto,
 `amp/…` pp-cpp-amp, `core/…` pp-cpp-core's card, which only pp-client's `app/ClientCards` links) or a file beside its
 includer (an app's, a test fixture). Of pp-cpp-amp, only its supported headers (its
-`docs/HOST_API.md`): none of its internal ones, tests included (pp-dude capability-repos CR031 step 6). The vendored CLI11
+`docs/HOST_API.md`): none of its internal ones, tests included. The vendored CLI11
 and cpp-httplib keep their own (`<CLI/CLI.hpp>`, `<httplib.h>`). `scripts/check/check_includes.sh`
 (CI) holds the line.
 

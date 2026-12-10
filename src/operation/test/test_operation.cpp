@@ -64,7 +64,7 @@ TEST(OperationTest, AFileReadsBackAsItWasWritten) {
   EXPECT_EQ(check(back.value()).signedBy.size(), 1u);
 }
 
-// AD002: signers sign their own copies, in parallel; any copy merges them.
+// Signers sign their own copies, in parallel; any copy merges them.
 TEST(OperationTest, CopiesSignedApartMergeIntoACompleteOperation) {
   Keys keys(3);
   auto op = mint(common(keys, 2, std::nullopt), 1'000'000, 0);
@@ -102,8 +102,8 @@ TEST(OperationTest, OnlyTheSignersSignAndEachOnce) {
   EXPECT_EQ(op.value().signatures.size(), 1u);
 }
 
-// AD007: a file changed after signing shows: its signatures no longer hold; a claimed kind must
-// be the record's.
+// A file changed after signing shows: its signatures no longer hold; a claimed kind must be the
+// record's.
 TEST(OperationTest, ATamperedFileLosesItsSignatures) {
   Keys keys(1);
   auto op = transfer(common(keys, 1, AccountIds::ID_RESERVE), AccountIds::ID_REGISTRAR, 100, 1);

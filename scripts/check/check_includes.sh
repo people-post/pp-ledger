@@ -7,7 +7,7 @@
 # beside its includer (an app's or a test's own header). A
 # public header includes public headers and dependencies only. pp-cpp-amp's internal headers
 # (its docs/HOST_API.md; off a consumer's include path since v8) are included nowhere: pp-ledger uses Amp's supported surface, its guest view
-# (pp-dude capability-repos CR031 step 6). The vendored CLI11 and cpp-httplib (src/cli, src/http)
+# (platform-integration PI007). The vendored CLI11 and cpp-httplib (src/cli, src/http)
 # are not checked.
 set -euo pipefail
 

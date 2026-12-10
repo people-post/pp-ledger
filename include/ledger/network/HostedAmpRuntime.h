@@ -11,11 +11,11 @@ namespace pp::ledger {
 namespace network {
 
 /**
- * An AmpHost over a runtime someone else owns and drives — pp-node's mesh (platform-integration
- * pi1): one socket and one identity for the node and its ledger role. The host hands over its
- * runtime's guest view only (pp-cpp-mesh `MeshHost::AmpGuest()`; CR031 step 6) and keeps the
- * runtime-wide settings (advertisement, listen addresses, link limits) and its driver thread;
- * pp-ledger posts onto its io lane and serves its own protocols on ports.
+ * An AmpHost over a runtime someone else owns and drives — a host's (platform-integration pi1):
+ * one socket and one identity for the node and its ledger role. The host hands over its runtime's
+ * guest view only (platform-integration PI007) and keeps the runtime-wide settings (advertisement,
+ * listen addresses, link limits) and its driver thread; pp-ledger posts onto its io lane and serves
+ * its own protocols on ports.
  *
  * Open from construction to close(): close it (from a thread other than the host's driver) before
  * the pp-ledger objects using it go away, while the host's runtime still runs or after it stopped.

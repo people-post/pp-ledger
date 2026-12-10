@@ -18,7 +18,7 @@ namespace pp::ledger {
  * each app's main() did. A rewind is a restart (beacon-authority B022), so it runs a fresh server
  * on the same directory for as long as the last one asks to be restarted.
  *
- * The apps run it on their main thread; a host — pp-node — on a thread of its own, on its Amp
+ * The apps run it on their main thread; a host on a thread of its own, on its Amp
  * runtime (Options::host). It installs no signal handler and sets no log level: those are the
  * process's.
  */

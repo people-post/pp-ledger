@@ -1,6 +1,6 @@
 # Domains — symbols for system and issuer accounts
 
-**Status:** built: the rules and pp-client here (dn1–dn2, normative in [WIRE_SCHEMA § Domains](../../docs/contracts/WIRE_SCHEMA.md#domains)), the apps in pp-ledger-apps (dn3), docs (dn4). Phases: [PHASES.md](PHASES.md) · decisions: [DECISIONS.md](DECISIONS.md) ·
+**Status:** built: the rules and pp-client here (dn1–dn2, normative in [WIRE_SCHEMA § Domains](../../docs/contracts/WIRE_SCHEMA.md#domains)), the desktop apps (dn3), docs (dn4). Phases: [PHASES.md](PHASES.md) · decisions: [DECISIONS.md](DECISIONS.md) ·
 status: [CURRENT_STATE.md](CURRENT_STATE.md).
 
 Accounts are numbers today: a token is "token 1,048,626", and a wallet cannot tell a real issuer from
@@ -71,7 +71,7 @@ proven absent.
 
 These domains are this chain's namespace. They are not internet top-level domains — three letters
 collide with `COM`, `ORG`, `UK`, and four to seven with newer ones — so DNS service will serve them
-under a suffix this project owns, or natively in pp-browser; the choice is open (no DNS in this
+under a suffix this project owns, or natively in a client app; the choice is open (no DNS in this
 project).
 
 ## Wire
@@ -84,7 +84,7 @@ project).
 - `pp-client`: `domain <NAME>` and `verified-domain <NAME> --genesis-hash`; `op new-account
   --domain`; `op assign-domain --account A --domain NAME`; genesis init config: the system names.
 
-## In pp-ledger-apps
+## In the desktop apps
 
 - **Registrar:** a domain for each issued account it creates; assigning one to an existing account.
 - **Wallet, token app:** symbols shown with amounts (`1,000 ACME`), proven; send by symbol; an account

@@ -18,12 +18,11 @@ namespace network {
 pp::amp::PeerLinkConfig DefaultLedgerLinkConfig();
 
 /**
- * Amp's budgets for a node that serves many peers (a standalone beacon, relay or miner): pp-cpp-mesh's
- * serving-node preset (MeshRole::ServingNode), which a ledger hosted in pp-node runs under, so a
- * standalone node and a hosted one take the same from a stranger or a peer. A source's datagrams
- * before a session 256 a second (16,384 sources counted a window), an association's plain datagrams
- * before its keys 256, a peer's channel opens 2,048 a second (each ledger request opens one), a peer's
- * rekeys at most every 10 s.
+ * Amp's budgets for a node that serves many peers (a standalone beacon, relay or miner): a host's
+ * serving-node preset, which a hosted ledger runs under, so a standalone node and a hosted one
+ * take the same from a stranger or a peer. A source's datagrams before a session 256 a second
+ * (16,384 sources counted a window), an association's plain datagrams before its keys 256, a peer's
+ * channel opens 2,048 a second (each ledger request opens one), a peer's rekeys at most every 10 s.
  */
 pp::amp::PeerLinkBudgets ServingNodeLinkBudgets();
 

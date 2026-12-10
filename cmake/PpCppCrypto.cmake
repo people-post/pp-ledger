@@ -1,6 +1,6 @@
 # Fetch people-post/pp-cpp-crypto (sodium + ML-KEM/ML-DSA + pp_crypto).
 #
-# Pin a release tag (PP_CPP_CRYPTO_GIT_TAG). When embedded (e.g. pp-browser
+# Pin a release tag (PP_CPP_CRYPTO_GIT_TAG). When embedded (the embedder
 # already defined pp_crypto), this is a no-op.
 #
 # Optional override: PP_CPP_CRYPTO_SOURCE_DIR (local checkout path).

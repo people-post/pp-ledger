@@ -4,10 +4,9 @@
 Usage: python3 deploy/monitoring/gen_grafana_dashboard.py > deploy/monitoring/grafana-dashboard.json
 
 The series come from pp-http in --metrics-only mode beside each node, scraped by the host's OpenTelemetry Collector,
-which adds host_name and deployment_environment (README.md). As pp-node's generator (people-post/pp-node,
-packaging/pp-node/monitoring), whose layout and options this follows. The committed file uses the defaults: a data
-source variable, environments and nodes read from the series. A deployment that provisions the dashboard passes its
-own values instead:
+which adds host_name and deployment_environment (README.md). The committed file uses the defaults: a data source
+variable, environments and nodes read from the series. A deployment that provisions the dashboard passes its own
+values instead:
 
   --datasource UID     a fixed Prometheus data source; twice or more: every query runs on each (Grafana's Mixed
                        data source), for networks that write to different stores

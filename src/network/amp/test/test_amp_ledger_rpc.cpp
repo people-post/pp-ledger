@@ -391,7 +391,7 @@ TEST_F(AmpLedgerRpcTest, ALargeRequestHoldsItsPlaceUntilAnswered) {
   EXPECT_FALSE(third) << "not refused";
 }
 
-// CR031 step 6: a session a port opened stays safe when its link goes under it. The call ends with
+// PI007: a session a port opened stays safe when its link goes under it. The call ends with
 // the channel's end, not a timeout; its session is let go after the link (no mux left to touch); a
 // late reply on the server's side goes nowhere; the next call dials again.
 TEST_F(AmpLedgerRpcTest, ALinkDroppingUnderALiveCallEndsIt) {

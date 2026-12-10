@@ -1223,7 +1223,7 @@ run_verified_account_scenario() {
   echo -e "${GREEN}✓ Verified: account ${carol} proven to block 0's hash (balance ${balance}); an absent one proven absent; a wrong hash refused${NC}"
 }
 
-# Token issuers (pp-ledger-apps's token app): the reserve funds the registrar, the registrar
+# Token issuers (as the desktop token app does it): the reserve funds the registrar, the registrar
 # creates an issued account, which issues its own token (a transfer of the token whose id is its
 # own: its balance of it goes negative) to a user account, then replaces its keys. Needs carol's
 # account (run_operation_file_scenario).
