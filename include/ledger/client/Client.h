@@ -35,6 +35,8 @@ public:
     using RoeErrorBase::RoeErrorBase;
     /** When the node said when to try again (Response::retryAfterMs); 0: it did not. */
     uint32_t retryAfterMs{0};
+    /** A transport error's (isTransportError): whether the peer may have the request (maybeSent). */
+    RequestDelivery delivery{RequestDelivery::NotSent};
   };
 
   template <typename T>
@@ -821,6 +823,13 @@ public:
 
   /** True when the call failed before a server answered (worth retrying later). */
   static bool isTransportError(int32_t code) { return code == E_NOT_CONNECTED || code == E_REQUEST_FAILED; }
+  /**
+   * A transport error after the request was written (RequestDelivery::MaybeSent): no reply in time, or the
+   * channel or link ended first — the peer may have taken it. Any other transport error: it never left.
+   */
+  static bool maybeSent(const Error& error) {
+    return isTransportError(error.code) && error.delivery == RequestDelivery::MaybeSent;
+  }
 
 private:
   static Roe<BeaconState> parseBeaconState(const std::string& payload);

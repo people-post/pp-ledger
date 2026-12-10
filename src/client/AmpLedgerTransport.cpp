@@ -24,8 +24,8 @@ using TransportRoe = ILedgerTransport::Roe<std::string>;
 /** Extra wall time a threaded waiter allows past the io-lane timeout before giving up. */
 constexpr std::chrono::milliseconds kWaiterGrace{1000};
 
-TransportRoe TransportError(const std::string& message) {
-  return LedgerTransportError(-1, message);
+TransportRoe TransportError(const std::string& message, const RequestDelivery delivery = RequestDelivery::NotSent) {
+  return LedgerTransportError(-1, message, delivery);
 }
 
 /** One-shot result slot shared by the io lane (producer) and the waiting caller. */
@@ -66,6 +66,20 @@ private:
   std::optional<T> value_;
 };
 
+const char* SendErrName(const pp::amp::ChannelSendErr err) {
+  switch (err) {
+    case pp::amp::ChannelSendErr::Ok:
+      return "ok";
+    case pp::amp::ChannelSendErr::Closed:
+      return "closed";
+    case pp::amp::ChannelSendErr::TooLarge:
+      return "too large";
+    case pp::amp::ChannelSendErr::Failed:
+      return "failed";
+  }
+  return "failed";
+}
+
 /** What a port's failed open means to a caller: none was sent, so the same request may go again. */
 std::string OpenFailureMessage(const pp::amp::PortOpenFailure& failure, const std::string& protocol) {
   const std::string why = failure.message.empty() ? std::string{} : " (" + failure.message + ")";
@@ -92,6 +106,59 @@ std::string OpenFailureMessage(const pp::amp::PortOpenFailure& failure, const st
   }
   return "AmpLedgerTransport: channel not open" + why;
 }
+
+} // namespace
+
+/*
+ * Whether the peer may have a request, decided by Amp's codes (never by a message's text): the
+ * port's open code before the write, the channel's end after it.
+ */
+
+RequestDelivery AmpLedgerTransport::deliveryOf(const pp::amp::PortOpenErr err) {
+  switch (err) {
+    case pp::amp::PortOpenErr::Ok: // not a failure; nothing was written on it yet either
+    case pp::amp::PortOpenErr::NoAddress:
+    case pp::amp::PortOpenErr::Busy:
+    case pp::amp::PortOpenErr::Unreachable:
+    case pp::amp::PortOpenErr::HandshakeFailed:
+    case pp::amp::PortOpenErr::VersionMismatch:
+    case pp::amp::PortOpenErr::Refused:
+    case pp::amp::PortOpenErr::RefusedNoHandler:
+    case pp::amp::PortOpenErr::LinkGone:
+    case pp::amp::PortOpenErr::Timeout:
+      // The request is written only once the peer took the channel: a failed open sent nothing.
+      return RequestDelivery::NotSent;
+  }
+  return RequestDelivery::NotSent;
+}
+
+RequestDelivery AmpLedgerTransport::deliveryAtEnd(const pp::amp::ChannelEnd& end, const bool written) {
+  if (!written) { // it ended while the request was being written (the write failed): none of it went
+    return RequestDelivery::NotSent;
+  }
+  switch (end.reason) {
+    case pp::amp::ChannelEndReason::OpenRefused:
+    case pp::amp::ChannelEndReason::OpenRefusedNoHandler:
+      return RequestDelivery::NotSent; // the peer never took the channel
+    case pp::amp::ChannelEndReason::Closed:
+    case pp::amp::ChannelEndReason::Reset:
+    case pp::amp::ChannelEndReason::PeerClosed:
+    case pp::amp::ChannelEndReason::PeerReset:
+    case pp::amp::ChannelEndReason::ReadTimeout:
+    case pp::amp::ChannelEndReason::BadMessage:
+    case pp::amp::ChannelEndReason::UnknownFrameType:
+    case pp::amp::ChannelEndReason::WriteFailed:
+    case pp::amp::ChannelEndReason::LinkDropped:
+    case pp::amp::ChannelEndReason::MuxDestroyed:
+    case pp::amp::ChannelEndReason::Other:
+      // After the write the peer may have read it all, and taken it, whoever ended the channel: a node
+      // resets a request it refused, but also one it took and could not answer in its read timeout.
+      return RequestDelivery::MaybeSent;
+  }
+  return RequestDelivery::MaybeSent;
+}
+
+namespace {
 
 /**
  * One ledger RPC round trip, run entirely on the io lane: a port's open by the peer's dial key
@@ -185,12 +252,12 @@ public:
   void expire() {
     timer_ = 0;
     noteLink();
-    finish(TransportError(timeoutMessage()));
+    finish(TransportError(timeoutMessage(), written()));
   }
 
   /** Any thread: the waiter gave up. Resolves the result, then cleans up on the io lane. */
   void abandon(const std::function<void(std::function<void()>)>& post) {
-    if (!resolve(TransportError(timeoutMessage()))) {
+    if (!resolve(TransportError(timeoutMessage(), written()))) {
       return;
     }
     auto self = shared_from_this();
@@ -198,6 +265,9 @@ public:
   }
 
 private:
+  /** Any thread: whether the request was written (Send took it), so the peer may have it. */
+  RequestDelivery written() const { return written_ ? RequestDelivery::MaybeSent : RequestDelivery::NotSent; }
+
   /** io lane: whether the peer's link is up (an open that timed out with none never got past the dial). */
   void noteLink() { linked_ = guest_.IsConnected(peer_key_); }
 
@@ -222,7 +292,8 @@ private:
         noteLink();
         finish(TransportError(failure.GetCode() == pp::amp::PortOpenErr::Timeout
                                   ? std::string(timeoutMessage())
-                                  : OpenFailureMessage(failure, protocol_)));
+                                  : OpenFailureMessage(failure, protocol_),
+                              AmpLedgerTransport::deliveryOf(failure.GetCode())));
       }
       return;
     }
@@ -237,9 +308,13 @@ private:
     }
     stage_ = Stage::Response;
     std::vector<uint8_t> request(body_.begin(), body_.end());
-    if (!session_->Send(std::move(request))) {
-      finish(TransportError("AmpLedgerTransport: failed to enqueue request"));
+    // A write that fails closes the session first: onClosed answers, with nothing written.
+    if (auto sent = session_->Send(std::move(request)); !sent) {
+      finish(TransportError(std::string("AmpLedgerTransport: failed to enqueue request (") +
+                            SendErrName(sent.error().GetCode()) + ")"));
+      return;
     }
+    written_ = true;
   }
 
   bool onFrame(pp::Roe<std::vector<uint8_t>> body) {
@@ -260,7 +335,8 @@ private:
     if (result_.isSet()) {
       return;
     }
-    finish(TransportError(std::string("AmpLedgerTransport: channel closed before the reply (") + end.text + ")"));
+    finish(TransportError(std::string("AmpLedgerTransport: channel closed before the reply (") + end.text + ")",
+                          AmpLedgerTransport::deliveryAtEnd(end, written_)));
   }
 
   /** First result wins: store it for a waiter and hand it to `done_`. */
@@ -322,7 +398,8 @@ private:
   ResultSlot<TransportRoe> result_;
   // io-lane state (stage_ is also read by a waiter building its timeout message).
   std::atomic<Stage> stage_{Stage::Waiting};
-  std::atomic<bool> linked_{false}; ///< the peer's link was up when last looked (noteLink)
+  std::atomic<bool> linked_{false};  ///< the peer's link was up when last looked (noteLink)
+  std::atomic<bool> written_{false}; ///< Send took the request (read by a waiter giving up)
   Clock::time_point queued_at_{};
   bool started_{false};  ///< io lane: holds a place in InFlightLimit
   bool released_{false}; ///< io lane: gave it back

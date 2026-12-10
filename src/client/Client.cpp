@@ -581,10 +581,11 @@ std::string Client::packRequest(uint32_t type, const std::string& payload, std::
 
 Client::Roe<std::string> Client::parseResponse(const ILedgerTransport::Roe<std::string>& result) {
   if (!result.isOk()) {
-    if (isOverloadCode(result.error().code)) { // the way to the peer is full (InFlightLimit): busy, not failed
-      return Error(result.error().code, result.error().message);
-    }
-    return Error(E_REQUEST_FAILED, getErrorMessage(E_REQUEST_FAILED) + ": " + result.error().message);
+    Error error = isOverloadCode(result.error().code) // the way to the peer is full (InFlightLimit): busy, not failed
+                      ? Error(result.error().code, result.error().message)
+                      : Error(E_REQUEST_FAILED, getErrorMessage(E_REQUEST_FAILED) + ": " + result.error().message);
+    error.delivery = result.error().delivery; // whether the peer may have it: the transport's word, not its text
+    return error;
   }
   auto respResult = utl::binaryUnpack<Response>(result.value());
   if (!respResult) {
@@ -633,7 +634,7 @@ Client::Roe<Ledger::ChainNode> Client::fetchBlock(uint64_t blockId) {
   std::string payload = utl::binaryPack(blockId);
   auto result = sendRequest(T_REQ_BLOCK_GET, payload, dataTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   return parseBlock(result.value());
 }
@@ -641,7 +642,7 @@ Client::Roe<Ledger::ChainNode> Client::fetchBlock(uint64_t blockId) {
 Client::Roe<Client::AuthorityProof> Client::fetchAuthorityProof(uint64_t upToBlockId) {
   auto result = sendRequest(T_REQ_AUTHORITY_PROOF, utl::binaryPack(upToBlockId), dataTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   auto proof = utl::binaryUnpack<AuthorityProof>(result.value());
   if (!proof) {
@@ -661,8 +662,7 @@ Client::Roe<Ledger::ChainNode> Client::parseBlock(const std::string& payload) {
 void Client::fetchBlockAsync(uint64_t blockId, Done<Ledger::ChainNode> done) {
   sendRequestAsync(T_REQ_BLOCK_GET, utl::binaryPack(blockId), dataTimeout(),
                    [done = std::move(done)](Roe<std::string> result) {
-                     done(result ? parseBlock(result.value())
-                                 : Roe<Ledger::ChainNode>(Error(result.error().code, result.error().message)));
+                     done(result ? parseBlock(result.value()) : Roe<Ledger::ChainNode>(result.error()));
                    });
 }
 
@@ -677,8 +677,7 @@ Client::Roe<Client::TipReply> Client::parseTipReply(const std::string& payload) 
 void Client::waitForBlockAsync(uint64_t knownNextBlockId, Done<TipReply> done) {
   sendRequestAsync(T_REQ_BLOCK_WAIT, utl::binaryPack(knownNextBlockId), fastTimeout(),
                    [done = std::move(done)](Roe<std::string> result) {
-                     done(result ? parseTipReply(result.value())
-                                 : Roe<TipReply>(Error(result.error().code, result.error().message)));
+                     done(result ? parseTipReply(result.value()) : Roe<TipReply>(result.error()));
                    });
 }
 
@@ -688,7 +687,7 @@ Client::Roe<Client::UserAccount> Client::fetchUserAccount(const uint64_t account
   std::string payload = utl::binaryPack(accountId);
   auto result = sendRequest(T_REQ_ACCOUNT_GET, payload, dataTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
 
   UserAccount account;
@@ -701,7 +700,7 @@ Client::Roe<Client::UserAccount> Client::fetchUserAccount(const uint64_t account
 Client::Roe<GenesisAccountMeta> Client::fetchGenesisMeta() {
   auto result = sendRequest(T_REQ_CONFIG_GET, "", dataTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   GenesisAccountMeta meta;
   if (!meta.ltsFromString(result.value())) {
@@ -726,7 +725,7 @@ Client::Roe<Client::BeaconState> Client::parseBeaconState(const std::string& pay
 Client::Roe<Client::NodeHealth> Client::fetchHealth() {
   auto result = sendRequest(T_REQ_HEALTH, "", fastTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   auto meta = utl::binaryUnpack<Meta>(result.value());
   if (!meta) {
@@ -745,7 +744,7 @@ Client::Roe<Client::BeaconState> Client::registerMinerServer(const MinerInfo& mi
   std::string payload = utl::binaryPack(minerInfo.ltsToMeta());
   auto result = sendRequest(T_REQ_REGISTER, payload, fastTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   return parseBeaconState(result.value());
 }
@@ -763,7 +762,7 @@ Client::Roe<Client::BeaconState> Client::fetchBeaconState() {
 
   auto result = sendRequest(T_REQ_STATUS, "", fastTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   return parseBeaconState(result.value());
 }
@@ -791,8 +790,7 @@ Client::Roe<std::string> Client::fetchNetworkId() {
 
 void Client::fetchBeaconStateAsync(Done<BeaconState> done) {
   sendRequestAsync(T_REQ_STATUS, "", fastTimeout(), [done = std::move(done)](Roe<std::string> result) {
-    done(result ? parseBeaconState(result.value())
-                : Roe<BeaconState>(Error(result.error().code, result.error().message)));
+    done(result ? parseBeaconState(result.value()) : Roe<BeaconState>(result.error()));
   });
 }
 
@@ -801,7 +799,7 @@ Client::Roe<Client::CalibrationResponse> Client::fetchCalibration() {
 
   auto result = sendRequest(T_REQ_CALIBRATION, "", fastTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   return parseCalibration(result.value());
 }
@@ -816,8 +814,7 @@ Client::Roe<Client::CalibrationResponse> Client::parseCalibration(const std::str
 
 void Client::fetchCalibrationAsync(Done<CalibrationResponse> done) {
   sendRequestAsync(T_REQ_CALIBRATION, "", fastTimeout(), [done = std::move(done)](Roe<std::string> result) {
-    done(result ? parseCalibration(result.value())
-                : Roe<CalibrationResponse>(Error(result.error().code, result.error().message)));
+    done(result ? parseCalibration(result.value()) : Roe<CalibrationResponse>(result.error()));
   });
 }
 
@@ -844,7 +841,7 @@ Client::Roe<std::vector<Client::MinerInfo>> Client::fetchMinerList() {
 
   auto result = sendRequest(T_REQ_MINER_LIST, "", fastTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   return parseMinerList(result.value());
 }
@@ -860,7 +857,7 @@ Client::Roe<Client::DomainProof> Client::fetchDomainProof(const std::string& dom
   log().debug << "Requesting the proof of domain " << domain;
   auto result = sendRequest(T_REQ_DOMAIN_GET, utl::binaryPack(domain), dataTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   auto proof = utl::binaryUnpack<DomainProof>(result.value());
   if (!proof) {
@@ -873,7 +870,7 @@ Client::Roe<Client::AccountProof> Client::fetchAccountProof(uint64_t accountId) 
   log().debug << "Requesting the proof of account " << accountId;
   auto result = sendRequest(T_REQ_ACCOUNT_PROOF, utl::binaryPack(accountId), dataTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   auto proof = utl::binaryUnpack<AccountProof>(result.value());
   if (!proof) {
@@ -886,7 +883,7 @@ Client::Roe<Client::ProducerStatsResponse> Client::fetchProducerStats(const Prod
   log().debug << "Requesting producer stats: blocks " << request.fromBlockId << " to " << request.toBlockId;
   auto result = sendRequest(T_REQ_PRODUCER_STATS, utl::binaryPack(request), dataTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
   auto response = utl::binaryUnpack<ProducerStatsResponse>(result.value());
   if (!response) {
@@ -902,7 +899,7 @@ Client::Roe<Client::TxGetByWalletResponse> Client::fetchTransactionsByWallet(con
   auto result = sendRequest(T_REQ_TX_GET_BY_WALLET, payload, dataTimeout());
 
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
 
   auto responseResult = utl::binaryUnpack<TxGetByWalletResponse>(result.value());
@@ -920,7 +917,7 @@ Client::Roe<Ledger::Record> Client::fetchTransactionByIndex(const TxGetByIndexRe
   auto result = sendRequest(T_REQ_TX_GET_BY_INDEX, payload, dataTimeout());
 
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
 
   auto responseResult = utl::binaryUnpack<Ledger::Record>(result.value());
@@ -1041,7 +1038,7 @@ Client::Roe<Client::MinerStatus> Client::fetchMinerStatus() {
 
   auto result = sendRequest(T_REQ_STATUS, "", fastTimeout());
   if (!result) {
-    return Error(result.error().code, result.error().message);
+    return result.error();
   }
 
   auto metaResult = utl::binaryUnpack<Meta>(result.value());

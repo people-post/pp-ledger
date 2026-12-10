@@ -428,6 +428,7 @@ TEST_F(AmpLedgerRpcTest, ALinkDroppingUnderALiveCallEndsIt) {
   ASSERT_TRUE(held);
   ASSERT_FALSE(held->isOk());
   EXPECT_NE(held->error().message.find("closed before the reply"), std::string::npos) << held->error().message;
+  EXPECT_EQ(held->error().delivery, pp::ledger::RequestDelivery::MaybeSent) << "written: the node may have it";
   for (size_t i = 0; i < 20; ++i) {
     h->PumpBoth(); // the teardown lane lets the session go
   }
@@ -455,6 +456,63 @@ TEST_F(AmpLedgerRpcTest, ANodeServingNoLedgerProtocolRefusesTheOpen) {
   EXPECT_NE(refused.error().message.find(std::string("does not serve ") + pp::ledger::rpc::kProtocolId),
             std::string::npos)
       << refused.error().message;
+  EXPECT_EQ(refused.error().delivery, pp::ledger::RequestDelivery::NotSent);
+}
+
+// Whether the peer may have a request, by Amp's codes: a failed open sent nothing, whatever the code; a
+// channel that ends after the write may have delivered it, whoever ended it; one ending in the write did not.
+TEST(AmpLedgerTransportTest, WhetherThePeerMayHaveARequestGoesByTheCode) {
+  using pp::amp::ChannelEndReason;
+  using pp::amp::PortOpenErr;
+  using pp::ledger::AmpLedgerTransport;
+  using pp::ledger::RequestDelivery;
+  for (const auto err : {PortOpenErr::NoAddress, PortOpenErr::Busy, PortOpenErr::Unreachable,
+                         PortOpenErr::HandshakeFailed, PortOpenErr::VersionMismatch, PortOpenErr::Refused,
+                         PortOpenErr::RefusedNoHandler, PortOpenErr::LinkGone, PortOpenErr::Timeout}) {
+    EXPECT_EQ(AmpLedgerTransport::deliveryOf(err), RequestDelivery::NotSent) << static_cast<int>(err);
+  }
+  for (const auto reason : {ChannelEndReason::Closed, ChannelEndReason::Reset, ChannelEndReason::PeerClosed,
+                            ChannelEndReason::PeerReset, ChannelEndReason::ReadTimeout, ChannelEndReason::BadMessage,
+                            ChannelEndReason::UnknownFrameType, ChannelEndReason::WriteFailed,
+                            ChannelEndReason::LinkDropped, ChannelEndReason::MuxDestroyed, ChannelEndReason::Other}) {
+    const pp::amp::ChannelEnd end{.reason = reason};
+    EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd(end, true), RequestDelivery::MaybeSent) << static_cast<int>(reason);
+    EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd(end, false), RequestDelivery::NotSent) << static_cast<int>(reason);
+  }
+  for (const auto reason : {ChannelEndReason::OpenRefused, ChannelEndReason::OpenRefusedNoHandler}) {
+    EXPECT_EQ(AmpLedgerTransport::deliveryAtEnd({.reason = reason}, true), RequestDelivery::NotSent)
+        << static_cast<int>(reason);
+  }
+}
+
+// The same, end to end: a request written and not answered in time may have arrived (a relay answers
+// E_UPSTREAM_TIMEOUT for it); one to a peer with no address never left — by the code, not the text.
+TEST_F(AmpLedgerRpcTest, ATimeoutAfterTheWriteMayHaveDeliveredOneBeforeItDidNot) {
+  auto created = RpcHarness::Create();
+  ASSERT_TRUE(created.isOk());
+  auto h = std::move(created.value());
+  ASSERT_TRUE(h->Associate());
+  std::vector<pp::ledger::network::AmpLedgerServer::Reply> pending;
+  auto served = pp::ledger::network::AmpLedgerServer::BindAsync(
+      h->b().Guest(),
+      [&pending](std::string, std::string, pp::ledger::network::AmpLedgerServer::Reply reply) {
+        pending.push_back(std::move(reply)); // never answered in time
+      },
+      pp::ledger::network::AmpLedgerServer::Options{});
+  ASSERT_TRUE(served.isOk());
+  pp::ledger::AmpLedgerTransport transport(h->a().Guest(), "b", [&h]() { h->PumpBoth(); });
+
+  auto slow = transport.roundTrip("slow", std::chrono::milliseconds(300));
+  ASSERT_FALSE(slow.isOk());
+  EXPECT_EQ(pending.size(), 1u) << "it arrived";
+  EXPECT_EQ(slow.error().delivery, pp::ledger::RequestDelivery::MaybeSent) << slow.error().message;
+  EXPECT_NE(slow.error().message.find("response timeout"), std::string::npos) << "the message stays";
+
+  pp::ledger::AmpLedgerTransport nowhere(h->a().Guest(), "nobody", [&h]() { h->PumpBoth(); });
+  auto unsent = nowhere.roundTrip("lost", std::chrono::milliseconds(300));
+  ASSERT_FALSE(unsent.isOk());
+  EXPECT_EQ(unsent.error().delivery, pp::ledger::RequestDelivery::NotSent) << unsent.error().message;
+  pending.clear();
 }
 
 // lr8 (LR009): past the requests in flight and those allowed to wait, one more is answered busy at

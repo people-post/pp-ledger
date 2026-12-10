@@ -202,9 +202,10 @@ Outcome classify(Kind kind, const Client::Roe<std::string>& reply) {
   }
   const std::string& message = reply.error().message;
   if (Client::isTransportError(reply.error().code)) {
-    // Sent and not answered in time, or never sent: no link (a dial that timed out or backs off), no
-    // channel, no free place to the peer.
-    return contains(message, "response timeout") ? Outcome::Timeout : Outcome::Unsent;
+    // Written and not answered (in time, or before the channel or link ended), or never sent: no link
+    // (a dial that timed out or backs off), no channel, no free place to the peer. By the transport's
+    // word (RequestDelivery), not its text.
+    return Client::maybeSent(reply.error()) ? Outcome::Timeout : Outcome::Unsent;
   }
   if (contains(message, "timeout") || contains(message, "timed out")) {
     return Outcome::Timeout;
