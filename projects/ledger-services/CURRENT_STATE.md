@@ -1,6 +1,6 @@
 # Ledger services — current state
 
-**As of:** 2026-12-10
+**As of:** 2026-12-11
 
 Design only, written with pp-specs [programs/node-services](https://github.com/people-post/pp-specs/tree/main/programs/node-services)
 on 2026-11-29. Nothing here is built for it yet.
@@ -12,8 +12,8 @@ on 2026-11-29. Nothing here is built for it yet.
   (LS010).
 - **Open:** smart contracts, zero-knowledge proofs and credentials (LS008).
 - **Proposed:** bonds and slashing (LS004, designed 2026-12-10 in DESIGN § 4.1, for pp-specs
-  [programs/bank](https://github.com/people-post/pp-specs/tree/main/programs/bank)), locks and timeouts for channels
-  and escrow (LS006).
+  [programs/bank](https://github.com/people-post/pp-specs/tree/main/programs/bank); revised 2026-12-11 as generic
+  programs, [programs](../programs/DESIGN.md)), locks and timeouts for channels and escrow (LS006).
 
 ## Next
 

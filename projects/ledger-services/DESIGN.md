@@ -67,6 +67,9 @@ The bank's own interface is pp-specs [programs/bank](https://github.com/people-p
 
 ### 4.1 The bond (LS004, proposed)
 
+> Revised by [programs](../programs/DESIGN.md) (proposed 2026-12-11): the checks below are built as generic programs
+> (a series, a bond, a challenge, a distribution) behind two transactions, not as the seven types named at the end.
+
 A bond is money a bank locks on the ledger as its guarantee: the ledger takes it when anyone proves the bank cheated.
 Proof of reserves makes cheating visible; the bond makes it cost
 ([LS004](DECISIONS.md#ls004--bonds-and-slashing-for-services)). Everything below the ledger checks by itself, with no

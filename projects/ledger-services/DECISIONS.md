@@ -49,7 +49,10 @@ transaction that creates it pays for it. Anything else is lazy (LS002), claimabl
 ## LS004 — Bonds and slashing for services
 
 **Date:** 2026-11-29; the design 2026-12-10  
-**Status:** Proposed (2026-12-10; was Open; needed by node-services NS008 and pp-specs bank BA010)  
+**Status:** Proposed (2026-12-10; was Open; needed by node-services NS008 and pp-specs bank BA010). Its design is
+revised by [programs](../programs/DESIGN.md) (proposed 2026-12-11): the same checks as generic programs behind two
+transactions instead of the seven types below (point 6), and a pay-out that lives as long as its rent is paid instead of
+"nothing is swept" (point 4).  
 **Decision:** The ledger lets an account lock a bond that a stated proof of misbehaviour slashes: first for a custodial
 bank (LS005), later for community sequencers and keepers. As designed in [§ 4.1](DESIGN.md#41-the-bond-ls004-proposed):
 1. **Every proof is checked by the ledger alone** (signatures, Merkle paths, heights, amounts), no judge. For a bank:
@@ -118,6 +121,8 @@ would trust the beacon more than the ledger does.
 zero-knowledge proofs ([ENCRYPTED_TOKEN.md](../../docs/product/ENCRYPTED_TOKEN.md)) and credentials with revocation
 (NAME_DIRECTORY § 6.2's attestations) are ledger work. What the services need from them first: private tallies, a
 credential shown selectively, revocation checked lazily (LS002). Their scope is decided when a tier needs them.
+[Programs](../programs/DESIGN.md) (proposed 2026-12-11) fixes the slot contracts would take (program accounts, two
+transactions, host functions); the engine stays open here.
 
 ## LS009 — Names need no reclaim timer
 
