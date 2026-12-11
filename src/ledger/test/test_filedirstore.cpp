@@ -640,7 +640,7 @@ TEST_F(FileDirStoreTest, ACrashAfterARolloverKeepsBlockIdsContiguous) {
 
   const std::string crashed = snapshotDir(testDir, "-crashed");
   {
-    pp::FileDirStore restarted;
+    pp::ledger::FileDirStore restarted;
     restarted.redirectLogger("filedirstore2");
     ASSERT_TRUE(restarted.mount(crashed).isOk());
     for (uint64_t i = restarted.getBlockCount(); i < 4; ++i) { // what a node syncs again
@@ -671,7 +671,7 @@ TEST_F(FileDirStoreTest, AMountNumbersEachFileFromTheBlocksBeforeIt) {
   replaceLastStartId(testDir + "/idx.dat", 3, 8); // as the old rollover left it after a crash
 
   {
-    pp::FileDirStore remounted;
+    pp::ledger::FileDirStore remounted;
     remounted.redirectLogger("filedirstore2");
     ASSERT_TRUE(remounted.mount(testDir).isOk());
     EXPECT_EQ(remounted.getBlockCount(), 5u);

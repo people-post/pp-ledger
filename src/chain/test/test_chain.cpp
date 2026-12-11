@@ -7064,7 +7064,7 @@ TEST(ChainTest, LoadFromLedger_FailsOnAnUnreadableBlockBeforeTheEnd) {
   consensusConfig.slotDuration = 5;
   consensusConfig.slotsPerEpoch = 10;
 
-  std::filesystem::path tempDir = pp::test::uniqueTempPath("pp-ledger-chain-test-replay-unreadable");
+  std::filesystem::path tempDir = pp::ledger::test::uniqueTempPath("pp-ledger-chain-test-replay-unreadable");
   std::error_code ec;
   std::filesystem::remove_all(tempDir, ec);
   {

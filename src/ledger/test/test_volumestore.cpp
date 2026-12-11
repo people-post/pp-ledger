@@ -239,7 +239,7 @@ TEST_F(VolumeStoreTest, ACrashAfterANewVolumeKeepsBlockIdsContiguous) {
 
   const std::string crashed = snapshotDir(testDir, "-crashed");
   {
-    pp::VolumeStore restarted;
+    pp::ledger::VolumeStore restarted;
     restarted.redirectLogger("volumestore2");
     ASSERT_TRUE(restarted.mount({crashed}).isOk());
     for (uint64_t i = restarted.getBlockCount(); i < count; ++i) { // what a node syncs again
@@ -275,7 +275,7 @@ TEST_F(VolumeStoreTest, AMountNumbersEachVolumeFromTheBlocksBeforeIt) {
   setLastStartId(indexPath, start + 5); // as the old rollover left it after a crash
 
   {
-    pp::VolumeStore remounted;
+    pp::ledger::VolumeStore remounted;
     remounted.redirectLogger("volumestore2");
     ASSERT_TRUE(remounted.mount({testDir}).isOk());
     EXPECT_EQ(remounted.getBlockCount(), count);
