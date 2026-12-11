@@ -86,9 +86,14 @@ included (`scripts/check/check_includes.sh`).
   "port": 8517,
   "ampKey": "keys/amp-identity.txt",
   "networkId": "pp-testnet-1",
-  "whitelist": []
+  "allowedPeers": ["12D3KooW…"]
 }
 ```
+
+`allowedPeers` is the PeerIds this node serves, besides its own upstreams; leave it out to serve anyone. A peer outside
+the list is refused before its request is queued (HEALTH is answered to anyone). The environment's
+`PP_LEDGER_ALLOWED_PEERS` sets the same list. The older `whitelist` key (IP addresses, from the TCP transport) is no
+longer read: a config that still has it gets a warning at start, and no filtering from it.
 
 `port` is the **UDP** listen port. `amp-identity.txt` is created on `pp-beacon --init`.
 
