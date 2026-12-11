@@ -68,6 +68,8 @@ if [[ -n "$DO_BUILD" ]]; then
   if [[ -n "$WITH_TESTS" ]]; then
     CMAKE_ARGS+=(-DPP_LEDGER_BUILD_TESTS=ON)
   fi
+  # pp-http too: CI builds every binary a release ships (pp-cpp-core's pp::http on each system).
+  CMAKE_ARGS+=(-DPP_LEDGER_BUILD_HTTP=ON)
 
   # Note: avoid empty "${arr[@]}" under `set -u` — bash < 4.4 (macOS) treats it
   # as unbound. Fold optional flags into always-nonempty argument lists.

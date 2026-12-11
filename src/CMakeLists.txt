@@ -20,7 +20,15 @@ if(PP_LEDGER_BUILD_TESTS)
   add_subdirectory(testing)
 endif()
 
-add_subdirectory(cli)
+# CLI11: the apps' only (pp-http included). A build that already has it keeps its own (pp-specs cpp-source-layout
+# CS015).
+if(PP_LEDGER_BUILD_APPS)
+  if(NOT TARGET CLI11::CLI11 AND NOT TARGET CLI11)
+    add_subdirectory(cli)
+  elseif(NOT TARGET CLI11::CLI11)
+    add_library(CLI11::CLI11 ALIAS CLI11)
+  endif()
+endif()
 add_subdirectory(common)
 add_subdirectory(consensus)
 add_subdirectory(network)
@@ -29,11 +37,6 @@ add_subdirectory(ledger)
 add_subdirectory(chain)
 add_subdirectory(operation)
 add_subdirectory(server)
-
-# cpp-httplib: pp-http only. Nodes never link an HTTP library (docs/architecture/SERVER.md).
-if(PP_LEDGER_BUILD_HTTP)
-  add_subdirectory(http)
-endif()
 
 if(PP_LEDGER_BUILD_APPS)
   add_subdirectory(app)

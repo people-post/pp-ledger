@@ -68,7 +68,7 @@ target_link_libraries(pp-miner PRIVATE
 )
 set_target_properties(pp-miner PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PP_APP_OUTPUT_DIR}")
 
-# HTTP API server (client interfaces over HTTP, using cpp-httplib)
+# HTTP API server (client interfaces over HTTP): pp-cpp-core's pp::http, cmake/PpCppCore.cmake
 if(PP_LEDGER_BUILD_HTTP)
   add_executable(pp-http
       http.cpp
@@ -81,7 +81,7 @@ if(PP_LEDGER_BUILD_HTTP)
       pp_client
       pp_ledger
       pp_chain
-      pp_http
+      pp::http
       CLI11::CLI11
   )
   set_target_properties(pp-http PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PP_APP_OUTPUT_DIR}")

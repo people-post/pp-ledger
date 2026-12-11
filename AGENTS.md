@@ -14,7 +14,7 @@ Optional Docker packaging uses `ubuntu:24.04` (same OS as CI) — see `Dockerfil
 (design, decisions, phases; status only in each project's `CURRENT_STATE.md`).
 
 **Nodes never serve or link HTTP.** `pp-beacon` / `pp-relay` / `pp-miner` speak only the ledger
-RPC (`include/ledger/client/Client.h` request types); cpp-httplib (`src/http`) is built only for `pp-http`
+RPC (`include/ledger/client/Client.h` request types); cpp-httplib (pp-cpp-core's `pp::http`) is built only for `pp-http`
 and must never be linked into `pp_server`. Anything wanted over HTTP (REST, health, Prometheus
 `/metrics`) is a pp-http route that calls the node through `pp::Client`; host or container probes
 use `pp-client` (e.g. `pp-client --host-file <work dir>/listen.multiaddr health`). A new node
@@ -34,7 +34,7 @@ The following **system packages** must be present (pre-installed in the VM snaps
 - `libstdc++-14-dev` (required for Clang to link against libstdc++)
 - `clang-tidy` (linter)
 
-Value/Meta JSON IO lives in **pp-cpp-common** (`common/Value.h`, `common/io/Json.h`). Shared foundation and crypto come from **pp-cpp-common** and **pp-cpp-crypto** via CMake FetchContent (release tags pinned in `cmake/PpCppCommon.cmake` / `cmake/PpCppCrypto.cmake`). **pp-cpp-amp** (pinned in `cmake/PpCppAmp.cmake`; a sibling `../pp-cpp-amp` checkout wins when present) is required for fleet networking — see [docs/contracts/AMP_TRANSPORT.md](docs/contracts/AMP_TRANSPORT.md). Amp is transport-only; ledger RPC/sync stay in this repo. Optional override: `-DPP_CPP_COMMON_SOURCE_DIR=` / `-DPP_CPP_CRYPTO_SOURCE_DIR=` / `-DPP_CPP_AMP_SOURCE_DIR=`. Do not install `nlohmann-json3-dev` or `libsodium-dev` for this project. GoogleTest is vendored under `third_party/googletest`.
+Value/Meta JSON IO lives in **pp-cpp-common** (`common/Value.h`, `common/io/Json.h`). Shared foundation, crypto and networking come from **pp-cpp-common**, **pp-cpp-crypto** and **pp-cpp-amp** via CMake FetchContent, each pinned to a release tag in `cmake/PpPins.cmake` (with **pp-cpp-core** for the apps and **pp-cpp-third-party**'s googletest for the tests). Amp is required for fleet networking — see [docs/contracts/AMP_TRANSPORT.md](docs/contracts/AMP_TRANSPORT.md); it is transport-only, ledger RPC/sync stay in this repo. Overrides: `-DPP_CPP_AMP_SOURCE_DIR=…` (one repository from a checkout), `-DPP_CPP_AMP_GIT_TAG=…` (one tag), `-DPP_SIBLINGS_DIR=..` (all from sibling checkouts); [docs/architecture/PLATFORM_INTEGRATION.md § Dependencies](docs/architecture/PLATFORM_INTEGRATION.md#dependencies). Do not install `nlohmann-json3-dev` or `libsodium-dev` for this project.
 
 ### Build
 
@@ -48,12 +48,13 @@ make -j$(nproc)
 ```
 
 - `PP_LEDGER_BUILD_HTTP` (default OFF): Build the HTTP API server (pp-http).
-- `PP_LEDGER_BUILD_APPS` (default ON): Build `pp-beacon`, `pp-relay`, `pp-miner`, `pp-client`.
-- `PP_LEDGER_BUILD_TESTS` (default OFF): Build and enable ctest.
+- `PP_LEDGER_BUILD_APPS` (ON at top level): Build `pp-beacon`, `pp-relay`, `pp-miner`, `pp-client`.
+- `PP_LEDGER_BUILD_TESTS` (ON at top level): Build and enable ctest.
+- `PP_LEDGER_WARNINGS_AS_ERRORS` (ON at top level): `-Werror` / `/WX` on pp-ledger's own targets.
 
 ### Lint
 
-**Formatting:** the whole tree is clang-formatted with the root `.clang-format` (the style the pp-cpp-* libraries share) by exactly **clang-format 23.1.5** (`pip install clang-format==23.1.5`; other versions format differently). Run `./scripts/check/check_format.sh --fix` before committing C/C++ (`CLANG_FORMAT=<binary>` picks the binary); CI's `format` job fails on any unformatted first-party file. Vendored code (`third_party/`, `src/{cli,http}`) is left as it came.
+**Formatting:** the whole tree is clang-formatted with the root `.clang-format` (the style the pp-cpp-* libraries share) by exactly **clang-format 23.1.5** (`pip install clang-format==23.1.5`; other versions format differently). Run `./scripts/check/check_format.sh --fix` before committing C/C++ (`CLANG_FORMAT=<binary>` picks the binary); CI's `format` job fails on any unformatted first-party file. Vendored code (`src/cli`) is left as it came.
 
 Run clang-tidy against project source files (requires `compile_commands.json` from the build):
 

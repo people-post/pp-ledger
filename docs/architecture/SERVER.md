@@ -176,8 +176,8 @@ Every role speaks the same binary ledger RPC (`/pp-ledger/rpc/1.0.0` over AMP:
 There is no JSON API on the servers; pp-http offers REST on top of this RPC.
 
 **Nodes never serve or link HTTP.** pp-beacon, pp-relay and pp-miner speak only this RPC; no HTTP
-library (cpp-httplib, `src/http`) is linked into `pp_server` or the node binaries, and the
-library is built only for pp-http (`PP_LEDGER_BUILD_HTTP`). Anything an operator or a web client
+library (cpp-httplib, pp-cpp-core's `pp::http`) is linked into `pp_server` or the node binaries, and the
+library is fetched and built only for pp-http (`PP_LEDGER_BUILD_HTTP`). Anything an operator or a web client
 wants over HTTP — the REST API, health, Prometheus `/metrics` — is pp-http talking to the nodes
 through `pp::Client`; a container or host probe uses `pp-client` (e.g. `pp-client health`). A new
 node capability is a new request type here plus, when HTTP is wanted, a pp-http route.

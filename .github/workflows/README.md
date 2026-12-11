@@ -83,5 +83,5 @@ Fetched at configure time via CMake FetchContent (pp-cpp-common, pp-cpp-crypto).
 
 ## Troubleshooting
 
-- **FetchContent failures:** Check tag pins in `cmake/PpCppCommon.cmake` / `cmake/PpCppCrypto.cmake`.
+- **FetchContent failures:** Check the tags in `cmake/PpPins.cmake`.
 - **Local repro:** `./scripts/ci-build.sh --test`

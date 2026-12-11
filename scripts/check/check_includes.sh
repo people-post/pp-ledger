@@ -7,8 +7,8 @@
 # beside its includer (an app's or a test's own header). A
 # public header includes public headers and dependencies only. pp-cpp-amp's internal headers
 # (its docs/HOST_API.md; off a consumer's include path since v8) are included nowhere: pp-ledger uses Amp's supported surface, its guest view
-# (platform-integration PI007). The vendored CLI11 and cpp-httplib (src/cli, src/http)
-# are not checked.
+# (platform-integration PI007). The vendored CLI11 (src/cli) is not checked; cpp-httplib is pp-cpp-core's
+# (pp::http, `<httplib.h>`).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -37,7 +37,7 @@ for base in (root / "include", root / "src"):
         if path.suffix not in (".h", ".hpp", ".cpp", ".cc"):
             continue
         rel = path.relative_to(root).as_posix()
-        if rel.startswith(("src/cli/", "src/http/")):
+        if rel.startswith("src/cli/"):
             continue
         public = rel.startswith("include/")
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):

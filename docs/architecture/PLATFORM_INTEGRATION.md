@@ -21,16 +21,20 @@ How pp-ledger relates to the repositories it depends on, and what a program embe
 | pp-cpp-amp | pp-cpp-crypto, pp-cpp-common |
 | pp-cpp-crypto | pp-cpp-common |
 
-pp-ledger includes, in order (`CMakeLists.txt`):
+Every pin is one line in `cmake/PpPins.cmake` (a release tag on the dependency's `main`), read through
+`cmake/PpFetchPin.cmake`, a byte copy of pp-cpp-common's (`scripts/check/check_common_cmake_copies.sh`
+checks it). `cmake/PpLedgerDeps.cmake` adds them in order:
 
-| Module | Pin file | Override | Skipped when |
-|--------|----------|----------|--------------|
-| pp-cpp-common | `cmake/PpCppCommon.cmake` | `PP_CPP_COMMON_SOURCE_DIR` | `pp_common` already defined |
-| pp-cpp-crypto | `cmake/PpCppCrypto.cmake` | `PP_CPP_CRYPTO_SOURCE_DIR` | `pp_crypto` and `sodium` already defined |
-| pp-cpp-amp | `cmake/PpCppAmp.cmake` | `PP_CPP_AMP_SOURCE_DIR`; else a sibling `../pp-cpp-amp` when present; else the pinned tag | `pp_amp_l1` already defined |
+| Repository | Used for | Skipped when |
+|------------|----------|--------------|
+| pp-cpp-common | everything | `pp_common` already defined |
+| pp-cpp-crypto | everything | `pp_crypto` already defined |
+| pp-cpp-amp | everything | `pp_amp_l1` already defined |
+| pp-cpp-core | the apps (`PP_LEDGER_BUILD_APPS`): `pp-client`'s card alone, and `pp-http`'s `pp::http` (`PP_LEDGER_BUILD_HTTP`) | its targets already defined |
+| pp-cpp-third-party | googletest (`PP_LEDGER_BUILD_TESTS`) | `GTest::gtest` already defined |
 
-Each pin is a release tag on the dependency's `main`. An embedder that pins the same libraries in its
-own `cmake/` may sit on other tags; its targets are reused (the last column).
+`-D<PREFIX>_GIT_TAG=…` moves one tag, `-D<PREFIX>_SOURCE_DIR=…` builds one repository from a checkout
+(`PP_CPP_AMP_SOURCE_DIR`, …), and `-DPP_SIBLINGS_DIR=..` builds every one from sibling checkouts.
 
 ---
 
@@ -42,16 +46,20 @@ own `cmake/` may sit on other tags; its targets are reused (the last column).
 `pp::ledger_common`: an app that must not reach the network links it alone. `pp_ledger_amp` (static,
 no alias) holds the Amp binding and is linked by `pp_client` and `pp_server`.
 
-**Options:** `PP_LEDGER_BUILD_APPS` (ON at top level, OFF when embedded), `PP_LEDGER_BUILD_HTTP`
-(OFF), `PP_LEDGER_BUILD_TESTS` (OFF).
+**Options:** `PP_LEDGER_BUILD_APPS` and `PP_LEDGER_BUILD_TESTS` (ON at top level, OFF when
+embedded), `PP_LEDGER_BUILD_HTTP` (OFF), `PP_LEDGER_WARNINGS_AS_ERRORS` (ON at top level; when
+embedded, the parent's `PP_WARNINGS_AS_ERRORS`, else OFF).
 
-**Embedding:** another project takes pp-ledger with `FetchContent` or `add_subdirectory`; paths are
-the project's own (`PROJECT_SOURCE_DIR`), and pp-cpp-common / pp-cpp-crypto / googletest already
-defined by the parent are reused. Public headers are under `include/ledger/` and every target exports
+**Embedding** (pp-specs cpp-source-layout § 8): another project takes pp-ledger with `FetchContent` or
+`add_subdirectory` and links the targets above. pp-ledger sets none of its dependencies' options and
+adds no tests, tools or apps of its own by default. A pin the parent made first wins: its pp-cpp-common,
+pp-cpp-crypto, pp-cpp-amp and googletest are reused (pp-ledger's `cmake/PpPins.cmake` tags are then
+ignored), and so is its CLI11 when it builds the apps. `cmake/consumers/library/` is such a project, and
+CI configures and builds it. Paths are the project's own (`PROJECT_SOURCE_DIR`). Public headers are under `include/ledger/` and every target exports
 only `include/`: include them with the prefix (`#include "ledger/operation/Operation.h"`); the rest
 are private ([FOLDER_DEPENDENCY.md § Includes](FOLDER_DEPENDENCY.md#includes)).
 
-**Running a role** (`ledger/server/RoleRunner.h`, `pp::RoleRunner`): what each app's `main()` does — run a
+**Running a role** (`ledger/server/RoleRunner.h`, `pp::ledger::RoleRunner`): what each app's `main()` does — run a
 beacon, relay or miner on its work directory (its own `config.json`, keys and data) until stopped,
 with a fresh server after each restart (a rewind). `run()` blocks; `stop()` is one atomic store,
 safe from any thread or a signal handler, and also holds when it comes between two servers. With
@@ -64,8 +72,8 @@ the host advertises `AmpLedgerServer::protocolIds()` in between. It refuses open
 nothing serves, so advertising earlier only earns peers refusals.
 
 ```cpp
-pp::RoleRunner::Options options;
-options.role = pp::RoleRunner::Role::Relay;          // or Miner
+pp::ledger::RoleRunner::Options options;
+options.role = pp::ledger::RoleRunner::Role::Relay;          // or Miner
 options.workDir = nodeDataDir + "/ledger";
 options.host = pp::network::HostedAmpRuntime::Host{host.AmpGuest(),
                                                   [&host] { return host.AmpListenMultiaddr(); }};
@@ -73,7 +81,7 @@ options.onListening = [&host](bool listening) {     // host: the program's own r
   host.SetAppProtocols(listening ? pp::network::AmpLedgerServer::protocolIds()
                                  : std::vector<std::string>{});
 };
-pp::RoleRunner runner(std::move(options));
+pp::ledger::RoleRunner runner(std::move(options));
 std::thread ledger([&runner] { runner.run(); });
 // … at shutdown:
 runner.stop();

@@ -51,10 +51,10 @@ Topology: [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md).
 
 ## Dependency
 
-pp-cpp-amp comes in via CMake (`cmake/PpCppAmp.cmake`), pinned to a release tag there (v8.0.0:
+pp-cpp-amp comes in via CMake, pinned to a release tag in `cmake/PpPins.cmake` (v8.0.0 or later:
 the guest view, its internal headers off a consumer's include path, `ChannelSession::Send` and a
-closed callback that is told a `ChannelEnd`, budgets on by default); a sibling `../pp-cpp-amp`
-checkout or `PP_CPP_AMP_SOURCE_DIR` overrides the pin. pp-ledger uses Amp's guest view only (`pp::amp::AmpGuest`,
+closed callback that is told a `ChannelEnd`, budgets on by default); `PP_CPP_AMP_SOURCE_DIR` or
+`PP_SIBLINGS_DIR` overrides the pin ([PLATFORM_INTEGRATION.md § Dependencies](../architecture/PLATFORM_INTEGRATION.md#dependencies)). pp-ledger uses Amp's guest view only (`pp::amp::AmpGuest`,
 [PI007](../../projects/platform-integration/DECISIONS.md#pi007--pp-ledger-reaches-amp-through-its-guest-view-only)), standalone or on a host: a port per protocol (`ProtocolPort`). The server serves each, every
 inbound channel arriving bound with its protocol's inbound policy, the peer's authenticated PeerId
 beside it; the client opens one channel per request by the peer's dial key (`RegisterEndpoint`),

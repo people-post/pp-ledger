@@ -8,27 +8,35 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Embedded in another project (FetchContent / add_subdirectory): libraries only, by default.
+# Added by another project (FetchContent / add_subdirectory / pp_pin_make_available): the libraries only, by default.
+# Apps, tests and warnings as errors are this repository's own CI's (pp-specs cpp-source-layout CS013, CS014):
+# docs/architecture/PLATFORM_INTEGRATION.md § pp-ledger library shape.
 option(PP_LEDGER_BUILD_APPS "Build pp-beacon, pp-miner, pp-client, pp-relay" ${PROJECT_IS_TOP_LEVEL})
 option(PP_LEDGER_BUILD_HTTP "Build HTTP API server (pp-http)" OFF)
-option(PP_LEDGER_BUILD_TESTS "Build the testing tree" OFF)
-# Compiler warnings fail the build by default (CI). An embedder or an older compiler with false positives (GCC 12 on
-# Debian 12, for one) turns it off; an embedder passes its own switch down.
-option(PP_LEDGER_WARNINGS_AS_ERRORS "Treat compiler warnings as errors for pp-ledger's targets" ON)
-
-if(PP_LEDGER_BUILD_TESTS)
-  set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-  if(NOT TARGET gtest)
-    add_subdirectory(third_party/googletest EXCLUDE_FROM_ALL)
-  endif()
-  enable_testing()
+option(PP_LEDGER_BUILD_TESTS "Build the testing tree" ${PROJECT_IS_TOP_LEVEL})
+# Compiler warnings fail the build at the top level (CI), and inside another project only when its root asks for it
+# with the shared PP_WARNINGS_AS_ERRORS. An older compiler with false positives (GCC 12 on Debian 12, for one) turns it
+# off.
+if(DEFINED PP_WARNINGS_AS_ERRORS)
+  set(_pp_ledger_werror_default ${PP_WARNINGS_AS_ERRORS})
+else()
+  set(_pp_ledger_werror_default ${PROJECT_IS_TOP_LEVEL})
 endif()
+option(PP_LEDGER_WARNINGS_AS_ERRORS "Treat compiler warnings as errors for pp-ledger's targets"
+       ${_pp_ledger_werror_default})
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
-include(PpCppCommon)
-include(PpCppCrypto)
-include(PpCppAmp)
+set(PP_LEDGER_SOURCE_ROOT "${PROJECT_SOURCE_DIR}")
+include(PpLedgerDeps)
+
+if(PP_LEDGER_BUILD_TESTS)
+  enable_testing()
+  # googletest is pp-cpp-third-party's (CS020); a build that already has one keeps it (CS015).
+  if(NOT TARGET GTest::gtest)
+    pp_pin_make_available(pp-cpp-third-party)
+  endif()
+endif()
+
 # pp-client's cards (.ppcard, .ppcert): pp-cpp-core's card alone, apps only.
 if(PP_LEDGER_BUILD_APPS)
   include(PpCppCore)
