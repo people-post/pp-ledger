@@ -1,6 +1,6 @@
 # Ledger services — current state
 
-**As of:** 2026-11-29
+**As of:** 2026-12-10
 
 Design only, written with pp-specs [programs/node-services](https://github.com/people-post/pp-specs/tree/main/programs/node-services)
 on 2026-11-29. Nothing here is built for it yet.
@@ -10,8 +10,10 @@ on 2026-11-29. Nothing here is built for it yet.
 - **Accepted direction, not designed:** anchors (LS001), lazy expiry at a stated height (LS002), proof of reserves
   (LS005), no randomness for value from the epoch seed (LS007), names without a reclaim timer (LS009), per network
   (LS010).
-- **Open:** bonds and slashing (LS004), smart contracts, zero-knowledge proofs and credentials (LS008).
-- **Proposed:** locks and timeouts for channels and escrow (LS006).
+- **Open:** smart contracts, zero-knowledge proofs and credentials (LS008).
+- **Proposed:** bonds and slashing (LS004, designed 2026-12-10 in DESIGN § 4.1, for pp-specs
+  [programs/bank](https://github.com/people-post/pp-specs/tree/main/programs/bank)), locks and timeouts for channels
+  and escrow (LS006).
 
 ## Next
 

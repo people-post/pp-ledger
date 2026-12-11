@@ -63,6 +63,61 @@ Banks start custodial (NS008): balances on the bank's books, deposits and withdr
 the books only at finality. What the ledger adds for them: proof of reserves anchored per period, each customer able to
 check their own inclusion (LS005); a bond slashed when a proof fails (LS004); and later the locks and timeouts that
 non-custodial channels need (LS006). The unit question (`pp_credit` against the ledger token) is the program's NS009.
+The bank's own interface is pp-specs [programs/bank](https://github.com/people-post/pp-specs/tree/main/programs/bank).
+
+### 4.1 The bond (LS004, proposed)
+
+A bond is money a bank locks on the ledger as its guarantee: the ledger takes it when anyone proves the bank cheated.
+Proof of reserves makes cheating visible; the bond makes it cost
+([LS004](DECISIONS.md#ls004--bonds-and-slashing-for-services)). Everything below the ledger checks by itself, with no
+judge: signatures, Merkle paths, heights and amounts.
+
+**Locking.** `bond_lock` moves tokens from the bank's account into a bond the ledger holds, naming the bank's anchor
+account (the one its LS001 anchors come from). Neither the bank nor anyone else can spend a locked bond; `describe` and
+every anchor name it, so its size is public.
+
+**The anchor is checked when it is written.** A bank's anchor (LS001, LS005) carries the period, the journal's last
+entry and hash, the root of a Merkle tree over the period's entries, and the root and total of the sum tree of balances.
+The ledger refuses an anchor whose total exceeds the bank's reserve accounts at that block, or a set multiple of its
+bond (the ratio, below), and a second anchor for the same period. So a bank that is short can't anchor at all, and a
+missing anchor is itself a proof.
+
+**What counts as proof.** Each is a transaction anyone may send; the ledger checks it and slashes:
+
+| Proof | What it carries | What the ledger checks |
+|---|---|---|
+| **No anchor** | the bank, the period | the period's deadline has passed (read lazily at the finalized height, LS002) and no anchor for it exists |
+| **Two receipts for one entry** | two receipts the bank signed | both signatures, the same journal number, different hashes |
+| **A receipt left out** | a receipt the bank signed, for an anchored period | a challenge (below) the bank did not answer in time |
+| **A balance left out** | the account's last receipt before an anchor (it carries the balance after the entry) | a challenge the bank did not answer in time |
+
+**Challenges.** Proving that something is *not* in the books needs the bank's answer, so it is a challenge with a
+deadline:
+
+1. The challenger posts the receipt and a small deposit (spam costs something).
+2. The bank answers with a Merkle path: the entry in the period's entry tree, or the account's leaf, with the receipt's
+   balance, in the sum tree. The path is short (logarithmic in the period's entries), so an answer costs little.
+3. An answer that verifies ends the challenge; the challenger's deposit goes to the bank (its fee for answering).
+4. Past the deadline with no valid answer, anyone may claim the slash (the deadline is read lazily, LS002; a claim is the
+   "claimable after T" of § 3, no timer).
+
+**Where slashed money goes.** A share to whoever proved it (a bounty, so people bother to check); the rest to the
+bank's customers, in proportion to their balances in the **last good anchor** (the newest one the proof isn't about).
+Each customer claims their share with their own inclusion proof in that anchor, which the bank already gave them
+(LS005). Nothing is swept: a share stays claimable, read lazily. The bank gets none of it.
+
+**Getting it back.** A bank that stops asks for its bond with `bond_release`. It becomes claimable by the bank only after
+a cooling-off period past its last anchor, and only with no challenge open, long enough for anyone holding a receipt to
+use it. A claim, not a ledger timer (LS003).
+
+**Size.** A bond deters more than it insures: it covers the customers in full only if it equals what they hold, which no
+one will lock. The ratio bounds the rest: an anchor's total may not exceed `ratio × bond` (say 10×; a parameter per
+network, LS010). A bank with 1,000 tokens bonded holds at most 10,000 of its customers' money, and the small bank's
+per-account caps keep each customer's share small.
+
+**Native transactions, not contracts.** `bond_lock`, `anchor`, `challenge`, `answer`, `slash`, `claim_share` and
+`bond_release` are a short list of transaction types with fixed checks, not general smart contracts (LS008): simpler to
+audit, and enough for banks. Community sequencers and keepers reuse them later with their own proofs.
 
 ## 5. What this project does not change
 
