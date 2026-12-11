@@ -235,7 +235,8 @@ protected:
    * Before start: serve only these peers (and this node's upstreams). Unset =
    * anyone. Refused before queueing, so a peer outside the list never takes
    * queue space; a large request when its channel opens, before its body
-   * arrives. Config: `allowedPeers` (NodeConfig).
+   * arrives. Config: `allowedPeers` (NodeConfig). Read without a lock on the pump thread (isAllowedPeer), so set it
+   * before startAmpServer and never after.
    */
   void setAllowedPeers(std::optional<std::set<std::string>> peerIds) { allowedPeers_ = std::move(peerIds); }
   bool isAllowedPeer(const std::string& peerId) const;

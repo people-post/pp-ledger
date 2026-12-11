@@ -517,6 +517,15 @@ TEST(ServerThreadTest, ParseAllowedPeers) {
   EXPECT_FALSE(parse(R"({"allowedPeers": [""]})").isOk());
 }
 
+// The TCP transport's `whitelist` (IP addresses) is no longer read: a config that kept it still loads, filters no one,
+// and says so at start (a warning), rather than failing a node whose old config.json still carries it.
+TEST(ServerThreadTest, AnOldWhitelistKeyLoadsAndFiltersNoOne) {
+  auto value = pp::common::io::valueFromJsonString(R"({"port": 8517, "whitelist": ["10.0.0.1"]})");
+  NodeConfig config(8517);
+  ASSERT_TRUE(config.fromJson(*pp::common::asObject(value.value())).isOk());
+  EXPECT_FALSE(config.allowedPeers.has_value()) << "no PeerId list: the node serves any peer";
+}
+
 // One parser for every follower (relay, miner): `beacon` and/or `beacons`, in order and without
 // repeats; the whole network anchor; the common fields.
 TEST(ServerThreadTest, FollowerConfigReadsTheSameFieldsForEveryFollower) {
