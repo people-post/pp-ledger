@@ -1,5 +1,6 @@
 #include "server/NodeConfig.h"
 #include "ledger/network/amp/AmpIdentity.h"
+#include "common/Logger.h"
 
 #include <algorithm>
 #include <chrono>
@@ -72,6 +73,12 @@ pp::Roe<void> NodeConfig::fromJson(const Object& jd) {
     return allowed.error();
   }
   allowedPeers = std::move(allowed.value());
+  if (jd.contains("whitelist")) {
+    // The TCP transport's IP list: nothing reads it, so a config that kept it would filter no one without saying so.
+    pp::logging::getLogger("NodeConfig").warning
+        << "Config field 'whitelist' is no longer read (an IP list from the TCP transport): list the PeerIds to serve "
+           "in 'allowedPeers' (or PP_LEDGER_ALLOWED_PEERS); without it this node serves any peer";
+  }
   if (jd.contains("maxLinks")) {
     auto value = jd.getNonNegInt("maxLinks");
     if (!value || *value == 0 || *value > 65535) {
