@@ -22,7 +22,6 @@ pp-ledger/
 │   ├── chain/        # Chain, AccountBuffer, tx helpers
 │   ├── server/       # Beacon + Relay + Miner server logic
 │   ├── client/       # Ledger RPC client library
-│   ├── lib/http/     # Vendored cpp-httplib (used by pp-http), built with -DPP_LEDGER_BUILD_HTTP=ON
 │   └── app/          # Entrypoints: pp-beacon, pp-relay, pp-miner, pp-client, pp-http
 ├── scripts/      # Helper scripts
 ├── docs/         # architecture / contracts / product / ops / print — see docs/README.md

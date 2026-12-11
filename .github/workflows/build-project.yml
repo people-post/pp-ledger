@@ -25,6 +25,8 @@ jobs:
           ./scripts/check/check_format.sh
       - name: Dashboard (the generator's output; series in NODE_METRICS.md)
         run: ./scripts/check/check_dashboard.sh
+      - name: PpFetchPin is pp-cpp-common's (at the pin)
+        run: ./scripts/check/check_common_cmake_copies.sh
 
   # What a change needs built: docs alone build nothing (format still runs); a draft PR to main, or a PR to
   # main that changes nothing a platform could build differently (scripts, deploy files, other workflows), builds on
@@ -178,11 +180,31 @@ jobs:
           fi
           ./scripts/ci-build.sh --run-tests
 
+  # Another project adds this repository the documented way (docs/architecture/PLATFORM_INTEGRATION.md; pp-specs
+  # cpp-source-layout CS019): no tests, apps or dependency options of pp-ledger's, and its googletest is reused.
+  consumer:
+    needs: changes
+    if: needs.changes.outputs.build_os != '[]'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build
+      - name: Configure and build the consumer
+        run: |
+          cmake -S cmake/consumers/library -B build-consumer -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-consumer -j 4 --target pp_ledger_consumer
+          ./build-consumer/pp_ledger_consumer
+      - name: Configure it with this repository's tests on
+        run: cmake -S cmake/consumers/library -B build-consumer-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DPP_LEDGER_BUILD_TESTS=ON
+
   # The one check branch protection requires: every job passed or was skipped as planned. A build the changes job skips
   # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
   # asks for this one instead of each build.
   required:
-    needs: [format, changes, build]
+    needs: [format, changes, build, consumer]
     if: always()
     runs-on: ubuntu-24.04
     steps:

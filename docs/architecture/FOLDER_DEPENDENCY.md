@@ -137,7 +137,7 @@ Other component tests remain under their folders (e.g. `src/common/test`, `src/l
 
 The root `CMakeLists.txt` adds `src/`, and `src/CMakeLists.txt` adds subdirectories in dependency order:
 
-1. `src/cli`, `src/common` (`src/http` only when `PP_LEDGER_BUILD_HTTP`)
+1. `src/cli` (only with `PP_LEDGER_BUILD_APPS`), `src/common`
 2. `src/consensus`
 3. `src/network`
 4. `src/client`

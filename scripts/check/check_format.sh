@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # C and C++ formatting: every first-party source is clang-formatted with the repo's .clang-format, by exactly
 # clang-format 23.1.5 (other versions format differently): `pip install clang-format==23.1.5`, or set CLANG_FORMAT
-# to that binary. Vendored code is left as it came: third_party/ and the CLI11 and cpp-httplib copies
-# (src/cli, src/http).
+# to that binary. Vendored code is left as it came: third_party/ and the CLI11 copy (src/cli).
 #
 #   check_format.sh          check: list the files that are not formatted, exit 1 if any (CI)
 #   check_format.sh --fix    format them in place
@@ -19,7 +18,7 @@ fi
 
 files() {
   git ls-files -z -- '*.h' '*.hpp' '*.hh' '*.c' '*.cc' '*.cpp' '*.cxx' '*.inl' |
-    tr '\0' '\n' | grep -vE '(^|/)third_party/|^src/(cli|http)/' || true
+    tr '\0' '\n' | grep -vE '(^|/)third_party/|^src/cli/' || true
 }
 
 if [[ "${1:-}" == "--fix" ]]; then

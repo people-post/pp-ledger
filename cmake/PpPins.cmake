@@ -1,0 +1,12 @@
+# pp-ledger's pin list: the repositories it builds against, at one release tag each (pp-specs cpp-source-layout
+# CS016). A build that pinned one of these first keeps its own tag; -D<PREFIX>_GIT_TAG=… overrides one tag,
+# -D<PREFIX>_SOURCE_DIR=… one repository's source, -DPP_SIBLINGS_DIR=.. all of them.
+
+include(PpFetchPin)
+
+#      repo                 tag             used by
+pp_pin(pp-cpp-common        TAG v1.10.0)    # the runtime, Value / Meta / JSON, logging, Roe, serialization
+pp_pin(pp-cpp-crypto        TAG v2.1.0)     # sodium, ML-KEM / ML-DSA, SHA-256
+pp_pin(pp-cpp-amp           TAG v9.5.0)     # the Amp links the RPC runs on (docs/contracts/AMP_TRANSPORT.md)
+pp_pin(pp-cpp-core          TAG v5.2.0)     # apps: the card alone, and pp-http's HTTP (cmake/PpCppCore.cmake)
+pp_pin(pp-cpp-third-party   TAG v1.0.0)     # tests: googletest

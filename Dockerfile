@@ -26,6 +26,7 @@ ARG PP_BUILD_TAG=""
 RUN cmake -S . -B build \
       -DCMAKE_BUILD_TYPE=Release \
       -DPP_LEDGER_BUILD_HTTP=ON \
+      -DPP_LEDGER_BUILD_TESTS=OFF \
     && cmake --build build -j"$(nproc)" \
     && strip \
         build/app/pp-beacon \
