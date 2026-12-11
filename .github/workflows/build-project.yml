@@ -130,6 +130,9 @@ jobs:
         shell: pwsh
         run: |
           choco install ninja --no-progress -y
+          # ccache on PATH before the action, which then uses it: the action unpacks its own download with `unzip`,
+          # which Git for Windows no longer ships (hendrikmuhs/ccache-action#487). Drop this once a release fixes it.
+          choco install ccache --no-progress -y
 
       # ccache (MSVC included): objects whose sources and flags did not change are reused. The
       # key names the commit; any earlier cache of the OS is restored when it is new.
