@@ -48,14 +48,33 @@ transaction that creates it pays for it. Anything else is lazy (LS002), claimabl
 
 ## LS004 — Bonds and slashing for services
 
-**Date:** 2026-11-29  
-**Status:** Open (needed by node-services NS008: a custodial bank's bond)  
-**Decision:** The ledger will let an account lock a bond that a stated proof of misbehaviour slashes: first for a
-custodial bank whose proof of reserves fails (LS005), later for community sequencers and keepers. To design: what
-counts as proof (a failed inclusion check, two roots for one period), who receives the slashed amount, and how a bond
-is released (a ledger timer under LS003, or a claim). Miners are not affected: their penalty stays the cool-down.  
+**Date:** 2026-11-29; the design 2026-12-10  
+**Status:** Proposed (2026-12-10; was Open; needed by node-services NS008 and pp-specs bank BA010)  
+**Decision:** The ledger lets an account lock a bond that a stated proof of misbehaviour slashes: first for a custodial
+bank (LS005), later for community sequencers and keepers. As designed in [§ 4.1](DESIGN.md#41-the-bond-ls004-proposed):
+1. **Every proof is checked by the ledger alone** (signatures, Merkle paths, heights, amounts), no judge. For a bank:
+   a missing anchor past its period's deadline; two receipts the bank signed for one journal entry; a receipt, or an
+   account's balance, the bank could not show in its anchored trees when challenged.
+2. **The anchor is checked when written:** refused above the reserve accounts' balance, above `ratio × bond`, or a
+   second time for one period. A bank that is short can't anchor, and a missing anchor is a proof.
+3. **Absence is a challenge:** the challenger posts a signed receipt and a small deposit; the bank answers with a short
+   Merkle path; unanswered past the deadline, anyone claims the slash. Deadlines are read lazily (LS002), never timers.
+4. **The slashed bond** pays a bounty to the prover and the rest to the customers, in proportion to their balances in
+   the last good anchor, each claiming with their own inclusion proof. Nothing is swept.
+5. **Release is a claim** after a cooling-off period past the bank's last anchor, with no challenge open (not a ledger
+   timer, LS003).
+6. **A short list of native transaction types** (`bond_lock`, `anchor`, `challenge`, `answer`, `slash`, `claim_share`,
+   `bond_release`), not general contracts (LS008). The ratio and the periods are per network (LS010).
+
+Miners are not affected: their penalty stays the cool-down. Two format needs follow for LS005 and pp-specs bank BA012:
+the anchor carries a Merkle root over the period's journal entries (so an answer is a short path, not the chain of every
+later entry), and a receipt carries the account's balance after its entry (so a balance can be challenged).  
 **Rationale:** Proof of reserves without a cost for failing it is only a statement; a bond makes the custodial tier
-accountable before channels exist.
+accountable before channels exist. Checks the ledger makes alone keep slashing free of judgment, and challenges turn
+"the bank left it out", which can't be proven directly, into "the bank could not show it", which can.  
+**Alternatives rejected:** a bond that covers all customer money (no bank would lock it; the ratio and the caps bound
+the gap instead); a committee that judges disputes (trust where the point is to need none); general smart contracts for
+it (a larger surface to audit than seven fixed transactions).
 
 ## LS005 — Proof of reserves for custodial banks
 
