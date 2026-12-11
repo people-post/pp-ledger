@@ -107,6 +107,31 @@ A program calls another with `call(account, method, args)`
 - **Costs add up** along the chain: each method has a cost in the cost table, the signer pays the sum in advance, and a
   call that would cost more than the fee offered is refused. Metering replaces the table for contracts later.
 
+### Nothing runs by itself
+
+A program runs only when a transaction calls it ([PG014](DECISIONS.md#pg014--nothing-runs-by-itself)). No rule says "at
+time *T*, do *X*"; it says "after *T*, anyone may do *X*", and someone always has a reason to:
+
+| What must happen | Who calls it | Why they do |
+|---|---|---|
+| A series missed its deadline | anyone: `slash` | the prover's share |
+| A challenge went unanswered | the challenger, or anyone: `slash` | the share, and the challenger's deposit back |
+| A bond's release delay passed | the owner: `release` | its money back |
+| A slash's victims are paid | each of them: `claim` | their share |
+| A pay-out's window ended | nobody: renewal ends it, the one ledger timer that already runs | — |
+
+- **State that depends on time is computed when it is read.** "Is this series late?" and "is this bond slashable?" are
+  functions of the state and the height, answered by a read with no transaction
+  ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)). Nothing flips at the
+  deadline; the answer changes.
+- **Waiting costs the party at fault, never the others.** A late series nobody has slashed yet is still provably late,
+  and stays slashable; its bond can't be released while a fault is provable. So no one has to act at the moment.
+- **If an automatic step is ever needed**, the first answer is a keeper fee: terms that set aside a fee for whoever
+  makes a given call after *T*. It is still a call, so it needs nothing new, only someone paid to make it. A call the
+  ledger schedules and a leader runs in the first block after *T* would be a new ledger timer, added only when a keeper
+  can't serve, and paid when created
+  ([LS003](../ledger-services/DECISIONS.md#ls003--ledger-timers-are-a-short-list-new-ones-paid-when-created)).
+
 ### A missing program
 
 | Case | What happens |
@@ -228,7 +253,8 @@ Money locked against faults, in `held`.
   distribution's root is the **last good commitment**: for an unanswered challenge, the newest one before the
   challenged period; otherwise the newest one. A bond is slashed once.
 - **`release`** (the owner): claimable after the release delay past the series' last commitment, with no challenge
-  open against it (the challenges it knows are in its storage). A claim, not a timer.
+  open against it (the challenges it knows are in its storage) and no fault provable (its series not past a deadline).
+  A claim, not a timer.
 
 ### 9.4 Challenge
 

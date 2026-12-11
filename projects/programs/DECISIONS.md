@@ -170,3 +170,19 @@ the bond's terms (at least a network minimum).
 open when the pot is made, and needs no timer.  
 **Alternatives rejected:** "nothing is ever swept" (an account renewal can't keep alive for free); a separate claim
 deadline (a second clock beside the rent).
+
+## PG014 — Nothing runs by itself
+
+**Date:** 2026-12-11  
+**Status:** Proposed  
+**Decision:** A program runs only when a transaction calls it. Every step that must follow a deadline is a call anyone
+may make after it, by someone with a reason to: the prover's share for a slash, the owner's money for a release, each
+claimant's share for a claim. State that depends on time is computed when read. A bond can't be released while a fault
+against it is provable, so waiting costs only the party at fault. Ending stays with renewal. If an automatic step is
+needed later, a keeper fee in an account's terms comes first; a call the ledger schedules is a new timer (LS003).  
+**Rationale:** Every timer is work for every producer, at a moment no one chose
+([LS003](../ledger-services/DECISIONS.md#ls003--ledger-timers-are-a-short-list-new-ones-paid-when-created)). With an
+incentive on each step and state read lazily, nothing needs to happen at the deadline itself, and a step nobody takes
+leaves the state correct.  
+**Alternatives rejected:** scheduled calls run by leaders now (a timer per program, no one asking for it); steps with no
+one rewarded for taking them (they would rely on goodwill).
