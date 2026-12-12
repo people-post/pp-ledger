@@ -51,7 +51,7 @@ Topology: [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md).
 
 ## Dependency
 
-pp-cpp-amp comes in via CMake, pinned to a release tag in `cmake/PpPins.cmake` (v9.8.0 or later:
+pp-cpp-amp comes in via CMake, pinned to a release tag in `cmake/PpPins.cmake` (v9.8.1 or later:
 the guest view, its internal headers off a consumer's include path, `ChannelSession::Send` and a
 closed callback that is told a `ChannelEnd`, budgets on by default, and the request/reply server); `PP_CPP_AMP_SOURCE_DIR` or
 `PP_SIBLINGS_DIR` overrides the pin ([PLATFORM_INTEGRATION.md § Dependencies](../architecture/PLATFORM_INTEGRATION.md#dependencies)). pp-ledger uses Amp's guest view only (`pp::amp::AmpGuest`,
@@ -68,7 +68,7 @@ included (`scripts/check/check_includes.sh`).
 | File | Role |
 |------|------|
 | `network/LedgerRpcProtocol.h` | Protocol id, channel policy factory, limits |
-| `network/AmpLedgerServer.*` | Serves both protocols on a guest's ports with pp-cpp-amp's request/reply server (`pp::amp::RequestServer`, v9.8.0 or later): the ledger's per-lane limits, admission and refusals as its options (`Ports`: serving until unbound) |
+| `network/AmpLedgerServer.*` | Serves both protocols on a guest's ports with pp-cpp-amp's request/reply server (`pp::amp::RequestServer`, v9.8.1 or later): the ledger's per-lane limits, admission and refusals as its options (`Ports`: serving until unbound) |
 | `client/AmpLedgerTransport.*` | `ILedgerTransport` over AMP |
 | `network/AmpHost.*` | The runtime servers and clients run on (its guest view, post, io-thread check, in-flight limits, guarded io-lane calls) |
 | `network/LedgerAmpRuntime.*` | `AmpHost` of a standalone binary: its own `AmpStack`, socket, identity and pump thread, and the host's part (accept, refuse unhandled opens, listen address, advertising) |
