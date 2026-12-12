@@ -66,6 +66,9 @@ pp::Roe<void> LedgerAmpRuntime::StartForTest(std::shared_ptr<pp::adp::DatagramIo
     std::lock_guard<std::mutex> lock(post_mu_);
     lane_ = node.IoExecutor();
   }
+  // Work another thread posts to the lane through Amp (a request server's reply, a port's call) wakes the pump as
+  // post() does, not at its next 5 ms turn. Wake() takes no io lock and doesn't block.
+  node.SetWakeHandler([this]() { Wake(); });
   guest_.emplace(node.Guest());
   open();
   running_ = true;
@@ -91,6 +94,7 @@ void LedgerAmpRuntime::Stop() {
     stack = std::move(stack_);
   }
   if (stack) {
+    stack->Runtime().SetWakeHandler({}); // nothing wakes a pump that has gone
     stack->Stop();
     stack.reset();
   }

@@ -45,9 +45,8 @@ Service::Roe<void> ServerAmpSupport::StartHosted(HostedAmpRuntime::Host host,
 }
 
 Service::Roe<void> ServerAmpSupport::bind(DispatchFn dispatch, AmpLedgerServer::Options ingress) {
-  // Channel sessions are io-thread affine — send replies on the io lane (post() wakes a pump of its
-  // own). Requests reach the server only while the host is open.
-  ingress.post_io = [host = host_.get()](std::function<void()> task) { host->post(std::move(task)); };
+  // Replies go out on the io lane (the request server posts them). Requests reach the server only while
+  // the host is open.
   auto ports = AmpLedgerServer::BindAsync(host_->guest(), host_->guard(std::move(dispatch)), std::move(ingress));
   if (!ports) {
     return Service::Error(-1, ports.error().message);

@@ -182,7 +182,7 @@ TEST_F(AmpLedgerRpcTest, ServerDropsChannelThatNeverSends) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
   auto served = pp::ledger::network::AmpLedgerServer::Bind(
-      h->b().Guest(), [](const std::string& body) { return body; }, {}, {}, std::chrono::milliseconds(2000));
+      h->b().Guest(), [](const std::string& body) { return body; }, {}, std::chrono::milliseconds(2000));
 
   std::optional<uint32_t> channel;
   h->a().OpenChannel("b", pp::ledger::rpc::kProtocolId,
@@ -235,7 +235,7 @@ TEST_F(AmpLedgerRpcTest, APeerHasAFewRequestsArrivingAtOnce) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
   auto served = pp::ledger::network::AmpLedgerServer::Bind(
-      h->b().Guest(), [](const std::string& body) { return body; }, {}, {}, std::chrono::milliseconds(60000));
+      h->b().Guest(), [](const std::string& body) { return body; }, {}, std::chrono::milliseconds(60000));
   std::vector<uint32_t> channels;
   for (size_t i = 0; i <= pp::ledger::rpc::kMaxReceivingPerPeer; ++i) {
     h->a().OpenChannel("b", pp::ledger::rpc::kProtocolId,
@@ -264,7 +264,7 @@ TEST_F(AmpLedgerRpcTest, APeerHasFewerLargeRequestsArrivingAtOnce) {
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
   auto served = pp::ledger::network::AmpLedgerServer::Bind(
-      h->b().Guest(), [](const std::string& body) { return body; }, {}, {}, std::chrono::milliseconds(60000));
+      h->b().Guest(), [](const std::string& body) { return body; }, {}, std::chrono::milliseconds(60000));
   std::vector<uint32_t> channels;
   for (size_t i = 0; i <= pp::ledger::rpc::kMaxBulkReceivingPerPeer; ++i) {
     h->a().OpenChannel("b", pp::ledger::rpc::kBulkProtocolId,
@@ -322,19 +322,52 @@ TEST_F(AmpLedgerRpcTest, ALargeRequestPastTheNodesShareIsAnsweredAtOnce) {
   ASSERT_TRUE(created.isOk());
   auto h = std::move(created.value());
   ASSERT_TRUE(h->Associate());
-  std::atomic<int> handled{0};
+  int handled = 0;
+  std::vector<pp::ledger::network::AmpLedgerServer::Reply> pending;
   pp::ledger::network::AmpLedgerServer::Options options;
-  options.bulkTotal = 0;
-  auto served = BindEcho(h->b().Guest(), std::move(options), handled);
+  options.bulkTotal = 1;
+  options.refusal = RefusalName;
+  auto served = pp::ledger::network::AmpLedgerServer::BindAsync(
+      h->b().Guest(),
+      [&handled, &pending](std::string, std::string body, pp::ledger::network::AmpLedgerServer::Reply reply) {
+        ++handled;
+        if (body.size() > pp::ledger::rpc::kMaxSmallRequestBytes) {
+          pending.push_back(std::move(reply)); // holds the node's one place until answered
+        } else {
+          reply(std::move(body));
+        }
+      },
+      std::move(options));
   pp::ledger::AmpLedgerTransport transport(h->a().Guest(), "b", [&h]() { h->PumpBoth(); });
+  // A block: chain work, so the client sends two at once (forwarded requests keep one place free).
+  pp::ledger::Client::Request block;
+  block.version = pp::ledger::Client::Request::VERSION;
+  block.type = pp::ledger::Client::T_REQ_BLOCK_ADD;
+  block.payload = std::string(1024 * 1024, 'm');
+  const std::string large = pp::ledger::utl::binaryPack(block);
 
-  auto refused = transport.roundTrip(std::string(1024 * 1024, 'm'), std::chrono::seconds(30));
+  std::optional<std::string> first;
+  transport.roundTripAsync(large, std::chrono::seconds(30), [&first](pp::ledger::ILedgerTransport::Roe<std::string> r) {
+    first = r ? r.value() : "error: " + r.error().message;
+  });
+  for (size_t i = 0; i < 2000 && pending.empty(); ++i) {
+    h->PumpBoth();
+  }
+  ASSERT_EQ(pending.size(), 1u) << "the first takes the node's one place";
+
+  auto refused = transport.roundTrip(large, std::chrono::seconds(30));
   ASSERT_TRUE(refused.isOk()) << refused.error().message;
   EXPECT_EQ(refused.value(), "node busy");
   auto small = transport.roundTrip(std::string(1000, 's'), std::chrono::seconds(30));
   ASSERT_TRUE(small.isOk()) << small.error().message;
   EXPECT_EQ(small.value().size(), 1000u) << "small requests are not held up";
-  EXPECT_EQ(handled.load(), 1);
+  EXPECT_EQ(handled, 2) << "the refused one never reached the handler";
+
+  pending.front()("done");
+  for (size_t i = 0; i < 400 && !first; ++i) {
+    h->PumpBoth();
+  }
+  EXPECT_EQ(first, "done");
 }
 
 // lr8 (M14): a large request holds its place until it is answered, so large requests waiting in the
@@ -944,9 +977,7 @@ struct ThreadedPair {
     if (auto r = b.StartForTest(io_b, std::make_shared<pp::adp::WallClock>(), std::move(*cfg_b)); !r) {
       return r;
     }
-    auto echo = pp::ledger::network::AmpLedgerServer::Bind(
-        b.guest(), [](const std::string& body) { return body; }, {},
-        [this](std::function<void()> task) { b.post(std::move(task)); });
+    auto echo = pp::ledger::network::AmpLedgerServer::Bind(b.guest(), [](const std::string& body) { return body; });
     if (!echo) {
       return echo.error();
     }
@@ -1265,9 +1296,7 @@ TEST_F(AmpLedgerRpcTest, OsUdpConcurrentLargeRoundTrips) {
   ASSERT_TRUE(b.StartForTest(std::shared_ptr<pp::adp::DatagramIo>(std::move(*io_b)),
                              std::make_shared<pp::adp::WallClock>(), std::move(cfg_b.value()))
                   .isOk());
-  auto served = pp::ledger::network::AmpLedgerServer::Bind(
-      b.guest(), [](const std::string& body) { return body; }, {},
-      [&b](std::function<void()> task) { b.post(std::move(task)); });
+  auto served = pp::ledger::network::AmpLedgerServer::Bind(b.guest(), [](const std::string& body) { return body; });
   ASSERT_TRUE(served.isOk());
   ASSERT_TRUE(a.StartForTest(std::shared_ptr<pp::adp::DatagramIo>(std::move(*io_a)),
                              std::make_shared<pp::adp::WallClock>(), std::move(cfg_a.value()))

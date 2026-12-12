@@ -3,7 +3,6 @@
 #include "ledger/network/LedgerRpcProtocol.h"
 #include "ledger/network/NetworkTuning.h"
 #include "amp/link/AmpGuest.h"
-#include "amp/link/ProtocolPort.h"
 #include "common/Error.h"
 
 #include <chrono>
@@ -12,17 +11,25 @@
 #include <string>
 #include <vector>
 
+namespace pp::amp {
+class RequestServer;
+}
+
 namespace pp::ledger {
 namespace network {
 
 /**
  * Serves /pp-ledger/rpc/1.0.0 (requests up to kMaxSmallRequestBytes) and /pp-ledger/rpc-bulk/1.0.0
- * (larger ones) on a runtime's guest view: a port each (pp::amp::ProtocolPort).
+ * (larger ones) on a runtime's guest view, with pp-cpp-amp's request/reply server (pp::amp::RequestServer):
+ * a port each, the ledger's limits and refusals as its options.
  * Requests are unframed binaryPack(Client::Request) bytes; replies are unframed response bytes.
  */
 class AmpLedgerServer {
 public:
-  /** Sends the reply for one inbound request. Any thread; only the first call counts. */
+  /**
+   * Sends the reply for one inbound request, then closes its channel. Any thread (the server sends it on the
+   * io lane); only the first call counts. Dropping every copy unsent closes the channel.
+   */
   using Reply = std::function<void(std::string response)>;
   /**
    * Receives a request on the io lane; replies now or later via `reply`.
@@ -32,8 +39,6 @@ public:
 
   using Handler = std::function<std::string(const std::string& requestBody)>;
   using WorkerPost = std::function<void(std::function<void()>)>;
-  /** Queue work onto the Amp IO / pump thread (AmpGuest::PostToIo). */
-  using IoPost = std::function<void(std::function<void()>)>;
 
   /** Default inbound channel read timeout (NetworkTuning::channelReadTimeout at default settings). */
   static constexpr std::chrono::milliseconds kDefaultReadTimeout =
@@ -47,7 +52,6 @@ public:
   };
 
   struct Options {
-    IoPost post_io;
     std::chrono::milliseconds read_timeout{kDefaultReadTimeout};
     /** Whether a peer is served large requests, asked when the channel opens; empty: every peer. */
     std::function<bool(const std::string& remotePeerId)> admit;
@@ -58,31 +62,34 @@ public:
     std::function<bool(const std::string& remotePeerId)> trusted;
     /** The reply to a refused request, sent at once; empty: the channel is reset. */
     std::function<std::string(Refusal)> refusal;
-    /** Large requests in progress at once (arriving, or waiting for their answer), from one peer and from all. */
+    /**
+     * Large requests in progress at once (arriving, or waiting for their answer), from one peer and from all;
+     * 0: no cap (pp::amp::ServedProtocol's meaning).
+     */
     size_t bulkPerPeer{rpc::kMaxBulkReceivingPerPeer};
     size_t bulkTotal{rpc::kMaxBulkReceivingTotal};
   };
 
   /**
    * The protocols served, a port each: served while this lives; unbind() or its end stops serving
-   * (channels already open finish). The guest's runtime must outlive it.
+   * (channels already open finish, answered by whoever holds their Reply). The guest's runtime must outlive it.
    */
   class Ports {
   public:
-    Ports() = default;
-    ~Ports() { unbind(); }
-    Ports(Ports&&) noexcept = default;
+    Ports();
+    ~Ports();
+    Ports(Ports&& other) noexcept;
     Ports& operator=(Ports&& other) noexcept;
     Ports(const Ports&) = delete;
     Ports& operator=(const Ports&) = delete;
 
     /** Stop serving. Idempotent. */
     void unbind();
-    bool isBound() const { return !ports_.empty(); }
+    bool isBound() const { return server_ != nullptr; }
 
   private:
     friend class AmpLedgerServer;
-    std::vector<std::shared_ptr<pp::amp::ProtocolPort>> ports_;
+    std::unique_ptr<pp::amp::RequestServer> server_;
   };
 
   /**
@@ -94,12 +101,10 @@ public:
   /** An error when another port of the runtime serves one of the protocols already (one server per protocol). */
   [[nodiscard]] static pp::Roe<Ports> BindAsync(const pp::amp::AmpGuest& guest, AsyncHandler handler, Options options);
   [[nodiscard]] static pp::Roe<Ports> BindAsync(const pp::amp::AmpGuest& guest, AsyncHandler handler,
-                                                IoPost post_io = {},
                                                 std::chrono::milliseconds read_timeout = kDefaultReadTimeout);
 
   /** Synchronous handler, run inline on the io lane or via `post_worker`. */
   [[nodiscard]] static pp::Roe<Ports> Bind(const pp::amp::AmpGuest& guest, Handler handler, WorkerPost post_worker = {},
-                                           IoPost post_io = {},
                                            std::chrono::milliseconds read_timeout = kDefaultReadTimeout);
 };
 
