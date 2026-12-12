@@ -141,9 +141,7 @@ TEST_F(HostedAmpTest, ANodeServesLedgerRpcOnTheHostsRuntime) {
 }
 
 TEST_F(HostedAmpTest, ANodesClientsCallOutOnTheHostsRuntime) {
-  auto echo = pp::ledger::network::AmpLedgerServer::Bind(
-      peer_.guest(), [](const std::string& body) { return body; }, {},
-      [this](std::function<void()> task) { peer_.post(std::move(task)); });
+  auto echo = pp::ledger::network::AmpLedgerServer::Bind(peer_.guest(), [](const std::string& body) { return body; });
   ASSERT_TRUE(echo.isOk()) << echo.error().message;
   LedgerNode node;
   std::thread thread = runNode(node);
