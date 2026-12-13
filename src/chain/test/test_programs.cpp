@@ -216,6 +216,25 @@ struct Net {
   }
 };
 
+/** Accounts made by hand, for a run of the engine with no chain: users with 500, program accounts of the probe. */
+void fillAccounts(AccountBuffer& bank, const std::vector<uint64_t>& ids) {
+  for (uint64_t id : ids) {
+    Client::UserAccount account;
+    if (id >= kP) {
+      ProgramAccount state;
+      state.program = kProbe;
+      state.capacity = 200;
+      account.meta = state.ltsToString();
+      account.wallet.mBalances[kNative] = 100;
+    } else {
+      account = makeUserAccount("key", 500);
+    }
+    auto made = AccountBuffer::makeAccount(id, 3, account.wallet, account.meta);
+    ASSERT_TRUE(made.isOk());
+    ASSERT_TRUE(bank.add(made.value()).isOk());
+  }
+}
+
 std::string forward(uint64_t account, uint16_t method, std::string args = {}, uint64_t value = 0) {
   return utl::binaryPack(ForwardArgs{account, method, std::move(args), value});
 }
@@ -421,14 +440,33 @@ TEST(ProgramsTest, CreationMakesAnAccountWithNoKeys) {
 }
 
 TEST(ProgramsTest, AProgramClosedToNewAccountsKeepsItsOwnRunning) {
-  // On from the start, an account made, then closed by a config in force: here from genesis.
-  Net open;
-  open.addUser(kAlice, 1000);
-  open.create(kAlice, kP);
+  // Closed from genesis: nobody makes an account of it.
   Net closed([](Chain::BlockChainConfig& config) { config.programs.closed = {kProbe}; });
   closed.addUser(kAlice, 1000);
   const auto create = closed.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, closed.creation(kAlice, kP));
   EXPECT_TRUE(contains(closed.refusal(create), "closed to new accounts")) << closed.refusal(create);
+
+  // Closed after an account was made: that account still takes calls, and makes no account either.
+  Chain::BlockChainConfig config = makeChainConfig(0);
+  config.programs.enabled = {kProbe};
+  config.programs.closed = {kProbe};
+  program::Registry registry;
+  registry.add(kProbe, std::make_shared<Probe>());
+  AccountBuffer bank;
+  fillAccounts(bank, {kAlice, kP});
+  const program::Scope scope{config, registry, bank, nullptr, program::Now{7, 9, 45, 0}};
+  auto put =
+      program::runCall(scope, program::CallInput{kAlice, kP, M_PUT, utl::binaryPack(PutArgs{"k", 0, "v"}), 0, {}});
+  ASSERT_TRUE(put.isOk()) << put.error().message;
+  EXPECT_EQ(bank.getAccount(kP).value().program->storage.at("k"), "v");
+
+  SpawnArgs spawn;
+  spawn.amount = 10;
+  auto spawned =
+      program::runCall(scope, program::CallInput{kAlice, kP, M_SPAWN, utl::binaryPack(spawn), 25, {kP + 10}});
+  ASSERT_FALSE(spawned.isOk());
+  EXPECT_TRUE(contains(spawned.error().message, "closed to new accounts")) << spawned.error().message;
+  EXPECT_FALSE(bank.hasAccount(kP + 10));
 }
 
 TEST(ProgramsTest, ACallIsRecordedWithWhatItDid) {
@@ -759,23 +797,6 @@ TEST(ProgramsTest, RecordedEffectsLeaveHeldAccountsAsTheRunDid) {
   registry.add(kProbe, std::make_shared<Probe>());
   const uint64_t child = kP + 10;
 
-  auto fill = [&](AccountBuffer& bank, const std::vector<uint64_t>& ids) {
-    for (uint64_t id : ids) {
-      Client::UserAccount account;
-      if (id >= kP) {
-        ProgramAccount state;
-        state.program = kProbe;
-        state.capacity = 200;
-        account.meta = state.ltsToString();
-        account.wallet.mBalances[kNative] = 100;
-      } else {
-        account = makeUserAccount("key", 500);
-      }
-      auto made = AccountBuffer::makeAccount(id, 3, account.wallet, account.meta);
-      ASSERT_TRUE(made.isOk());
-      ASSERT_TRUE(bank.add(made.value()).isOk());
-    }
-  };
   // Alice calls kP with 25: it makes a child (funded 10, holding 4), and is asked nothing else. Then
   // she pledges to it and it pays Bob.
   struct Step {
@@ -796,11 +817,11 @@ TEST(ProgramsTest, RecordedEffectsLeaveHeldAccountsAsTheRunDid) {
   };
 
   AccountBuffer full;
-  fill(full, {kAlice, kBob, kP});
+  fillAccounts(full, {kAlice, kBob, kP});
   // Warming up with the program account only, with the others only, and with none of them.
   AccountBuffer programOnly, usersOnly, nothing;
-  fill(programOnly, {kP});
-  fill(usersOnly, {kAlice, kBob});
+  fillAccounts(programOnly, {kP});
+  fillAccounts(usersOnly, {kAlice, kBob});
 
   for (const Step& step : steps) {
     const program::Scope scope{config, registry, full, nullptr, program::Now{7, 9, 45, 0}};
