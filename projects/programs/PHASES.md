@@ -5,11 +5,15 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
 - [ ] **pg0** Design: program accounts, two transactions, host functions, effects, rent, the shared formats, the four
   programs (this folder)
 - [ ] **pg1** The slot: the program account in the attachment, `T_PROGRAM_CREATE`, `T_PROGRAM_CALL` with `outcome` and
-  `effects`, host functions, chained calls, Full recompute and warm-up apply, renewal above `held` and `onEnd`; no
-  program switched on; unit tests with a test-only program
+  `effects`, host functions, chained calls, Full recompute and warm-up apply, ranged writes within `capacity`, renewal
+  above `held` and `onEnd`; no program switched on; unit tests with a test-only program
 - [ ] **pg2** The shared formats (statement, leaf, plain and sum trees) and the series, with its cover check
 - [ ] **pg3** Bond, challenge and distribution: the three faults, slash (shards by subtree), release, claim (from an
   account holding the key, or with the key)
-- [ ] **pg4** Operation files and pp-client: create, call, the proofs and claims; L1 smoke (commit, miss, challenge
-  unanswered, slash, claims)
+- [ ] **pg4** Operation files and pp-client: a command for every operator task (create a series and commit, lock and
+  release a bond, challenge and answer, fund a pot, claim either way), the proofs; L1 smoke (commit, miss, challenge
+  unanswered, slash, claims). An app's path beside them is the app's own
 - [ ] **pg5** Docs: WIRE_SCHEMA sections, this project closed into `docs/contracts/`
+- [ ] **pg6** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
+  it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25
+  are refused, so nodes on mixed versions never fork

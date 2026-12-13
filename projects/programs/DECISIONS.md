@@ -106,11 +106,11 @@ start (the checkpoint design is that they don't).
 **Date:** 2026-12-11  
 **Status:** Proposed  
 **Decision:** Program accounts renew like every account, and pay the same size fee (`a + b·x + c·x²`) on their
-attachment, storage included, with no separate coefficient. Renewal takes its fee only from native balance above
-`held`, and `held` is native only (other tokens later, at a rule epoch); anyone may top an account up (`fund`). An
-account that can't pay ends, and its balances, `held` included, go where its `onEnd` says (recycle, the creator, or a
-named account; recycle by default). No program code runs at renewal. The fee and native-only `held` were agreed in
-review (Hongwei, 2026-12-13).  
+attachment, storage counted at its `capacity` (PG015), with no separate coefficient. Renewal takes its fee only from
+native balance above `held`, and `held` is native only (other tokens later, at a rule epoch); anyone may top an
+account up (`fund`). An account that can't pay ends, and its balances, `held` included, go where its `onEnd` says
+(recycle, the creator, or a named account; recycle by default). No program code runs at renewal. The fee and
+native-only `held` were agreed in review (Hongwei, 2026-12-13).  
 **Rationale:** Renewal bounds the ledger's state and makes every byte pay, contracts included, which most ledgers never
 achieved. What an account holds for others must not shrink to pay its rent, and where it goes at the end must be known
 when the account is made, not decided by code.  
@@ -121,11 +121,14 @@ when the account is made, not decided by code.
 
 **Date:** 2026-12-11  
 **Status:** Proposed  
-**Decision:** A signed statement is `domain`, `sequence`, `contentHash`, signed by one key. A leaf is `key`,
+**Decision:** A signed statement is `domain`, `sequence`, `contentHash`, signed by one key in pp's shared signed
+shape: `"pp-ledger:statement" ‖ 00 ‖ u8 1 ‖ LenUtf8 domain ‖ u64 sequence ‖ Bytes32 contentHash ‖ ext area`, with a
+registry-typed signature. Several keys or a threshold would be a new statement version. A leaf is `key`,
 `contentHash` and an optional `amount`; plain and sum trees are binary Merkle trees over leaves sorted by key, SHA-256
 with domain tags. Services sign and commit in these formats.  
 **Rationale:** The ledger can check a fault only in a format it knows. Two small formats let any service's receipts,
-batches and books be checked without the ledger knowing what they mean.  
+batches and books be checked without the ledger knowing what they mean. The shared signed shape is the one pp's other
+signed records use (pp-specs), so a service has one convention, not a second one for the ledger.  
 **Alternatives rejected:** each service's own formats, checked by its own transaction types (back to PG001's special
 cases).
 
@@ -172,8 +175,8 @@ outside the ledger (a statement no one is bound by).
 **Status:** Proposed  
 **Decision:** A distribution lives as long as its rent is paid, from the pot's surplus above `held` and any top-up; when
 it ends, what is unclaimed goes where its `onEnd` says. A slash pays each new distribution's rent for a window set in
-the bond's terms (at least a network minimum), at the distribution's full size (its bitmap full), so claims don't
-shorten the window.  
+the bond's terms (at least a network minimum), charged on the distribution's `capacity` (its bitmap full, PG015), so
+claims don't shorten the window.  
 **Rationale:** Under renewal nothing lives without paying; making the window the paid rent says how long claims stay
 open when the pot is made, and needs no timer.  
 **Alternatives rejected:** "nothing is ever swept" (an account renewal can't keep alive for free); a separate claim
@@ -200,16 +203,23 @@ one rewarded for taking them (they would rely on goodwill).
 **Date:** 2026-12-13  
 **Status:** Agreed in review (Hongwei, 2026-12-13)  
 **Decision:** A storage write, in `writeStorage` and in a call's effects, is `key`, `offset`, `bytes`; a whole value
-is offset 0, and a write past a value's end or to a new key fills the gap with zeros. A call doesn't move the account's
-`blockId`: its state is its last full record (creation or renewal) plus the writes since, and it renews once a period
-however busy it is.  
+is offset 0, and a write past a value's end or to a new key fills the gap with zeros. A program account has a
+`capacity`, set at creation: a write that would take storage past it fails, and rent is charged as if storage were at
+capacity. A call doesn't move the account's `blockId`: its state is its last full record (creation or renewal) plus the
+writes since, and it renews once a period however busy it is. Checkpoints stay as they are: one forms only after every
+account whose full record is older than it has renewed, and a joiner replays from the previous one, so it sees every
+live account's full record and the writes since.  
 **Rationale:** A record must grow with what a call changed, not with the account: with full values, each claim on a
 pot over 10 million leaves would repeat a 1.25 MB bitmap, three claims to a block. A range is generic, not a bitmap
 special case. Keeping the full record where it is follows what the miner rules already do in place, and keeps the
-renewal the one place an account is whole, which is what a checkpoint needs.  
+renewal the one place an account is whole, which is what a checkpoint needs. Capacity bounds the zero-fill (a 1-byte
+write at offset 2³⁰ would otherwise allocate a gigabyte) and makes rent known when the account is made, which a pot's
+window needs.  
 **Alternatives rejected:** full values per write (records the size of the account); a diff type per data structure (a
 format per program); a call moving `blockId` (a busy account would never renew, and its state would be spread over
-blocks a checkpoint drops).
+blocks a checkpoint drops); checkpoints storing each account materialized (a new checkpoint format, where the current
+rule already keeps what a joiner needs); charging each write on the size after it (rent changing as storage fills, so a
+pot's window could shrink).
 
 ## PG016 — A large distribution is sharded by subtree when it is made
 
@@ -231,11 +241,13 @@ about 2³⁰ leaves, PG010); stating the leaf count (reveals it exactly, where t
 
 **Date:** 2026-12-13  
 **Status:** Agreed in review (Hongwei, 2026-12-13)  
-**Decision:** A claimable leaf's key is `H(tag ‖ salt ‖ keyHash)`, `keyHash` a fixed hash of the claimant's raw public
-key. A claim carries the salt and either names one of the signer's keys that signed the transaction (paid to the
-signer's account), or carries the public key, a destination and a signature by that key (paid to the destination).
-Paid once per leaf, recorded by the leaf's index.  
-**Rationale:** The salt hides who a leaf is and can change per commitment, so leaves don't link. With ML-DSA-65 a
+**Decision:** A claimable leaf's key is `H(tag ‖ salt ‖ accountId)`, `accountId` pp's Account ID of the claimant's
+key (BLAKE2b-256 of the raw ML-DSA-65 public key, pp-specs `contracts/sharing/CARD.md`). A claim carries the salt
+and either names one of the signer's keys that signed the transaction (paid to the signer's account), or carries the
+public key, a destination and a signature by that key (paid to the destination). Paid once per leaf, recorded by the
+leaf's index.  
+**Rationale:** The salt hides who a leaf is and can change per commitment, so leaves don't link. The Account ID,
+not another hash, lets a service that holds only its users' Account IDs make their leaves. With ML-DSA-65 a
 claim that carries the key is ~9.5 KB (key, its signature, and the transaction's); from an account that already holds
 the key it is ~4.3 KB, since the transaction's signature is the proof. At 10 million claims that is ~43 GB against
 ~95 GB. The key-carrying form stays for claimants with no ledger account. Requiring that the named key signed keeps a

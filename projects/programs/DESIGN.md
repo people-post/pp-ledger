@@ -28,6 +28,7 @@ model](../../docs/contracts/WIRE_SCHEMA.md#account--ledger-model)) whose record 
 | `terms` | at creation, never changed | the program's parameters for this account, in the program's own format |
 | `held` | by the program | native balance the account holds for others: renewal never takes it ([§ 7](#7-renewal-and-state)). Native only; other tokens later, at a rule epoch |
 | `storage` | by the program | the account's state, keyed, in the program's own format; written in ranges ([§ 6](#6-effects-in-the-record)) |
+| `capacity` | at creation, never changed | the most bytes `storage` may hold; the account's rent is charged as if it were full ([§ 7](#7-renewal-and-state)) |
 | `onEnd` | at creation, never changed | where the balances go if the account ends: recycle (default), the creator, or a named account |
 
 They live in the account's attachment (`UserAccount.meta`), so the state root covers them through `attachmentHash` as it
@@ -51,7 +52,11 @@ any other, so a light client can check, say, a series' latest root without runni
   id; the old one can be closed to new accounts while the accounts that run it keep running. A consensus bug is fixed
   through a rule epoch, like any rule ([RL006](../release/DECISIONS.md#rl006--a-live-chain-is-read-forever-rules-change-at-a-signed-epoch)).
 - **Each program is switched on at an epoch** the genesis quorum signs, per network
-  ([LS010](../ledger-services/DECISIONS.md#ls010--every-feature-is-per-network)). Before it, its id is unknown.
+  ([LS010](../ledger-services/DECISIONS.md#ls010--every-feature-is-per-network)). Before it, its id is unknown, and
+  until a network switches its first program on, types 24 and 25 are refused there like any unknown record. So the
+  new rules are a rule epoch ([RL006](../release/DECISIONS.md#rl006--a-live-chain-is-read-forever-rules-change-at-a-signed-epoch)):
+  a library release carries them, the hosts that run the network's nodes take it and release, and only then does the
+  network switch a program on ([PHASES](PHASES.md)); a node on an older library never sees a block it can't read.
 - **Methods are a `u16` per program**; arguments are bytes in the program's format. The ledger owns the formats of the
   built-in programs (in [WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md) when built).
 
@@ -158,11 +163,18 @@ record) or ended.
 ([PG015](DECISIONS.md#pg015--storage-is-written-in-ranges-a-call-doesnt-move-the-full-record)). A whole value is
 offset 0 and its full length; a write past a value's end, or to a key not there yet, fills the gap with zeros. So a
 record grows with what a call changed, not with the account: setting one bit of a 128 KiB bitmap is a 1-byte write.
+A write that would take `storage` past the account's `capacity` fails the call, so a 1-byte write at a far offset
+can't allocate anything the rent didn't already pay for.
 
 **A call doesn't move the account's full record.** The account's `blockId` (where renewal reads its attachment) stays
 where it was, as it does today when the miner rules change an account in place; the account's state is that full
-record plus the writes since. So a busy account still renews once a period, and its full state is never spread over
-blocks a checkpoint drops.
+record plus the writes since. So a busy account still renews once a period. This holds with checkpoints as they are,
+with no change to them
+([BLOCK_PIPELINE § Checkpoints and late join](../../docs/architecture/BLOCK_PIPELINE.md#checkpoints-and-late-join)):
+a checkpoint forms only once every account whose full record is older than it has renewed, and a joiner replays from
+the previous checkpoint. So every live account's full record, and every write since, lies in the blocks a joiner
+replays: it takes the account whole at that record and applies the writes after it, as it already does for the miner
+rules' changes.
 
 - **Full admission recomputes** the effects and refuses a block whose record differs: nothing is trusted that isn't
   trusted today.
@@ -193,9 +205,11 @@ renewal.
   commitments ([§ 9.2](#92-series)), and every deadline that refers to a past commitment (a challenge's, a bond's
   release) lies within *K* periods.
 - **Size is paid for, with the same fee as any attachment.** Program storage pays `a + b·x + c·x²` like every
-  account, with no separate coefficient; it and `maxCustomMetaSize` bound every program's storage. Large state is
-  split across accounts: a distribution over many leaves is split into shards of at most 2²⁰ leaves, a 128 KiB bitmap
-  each ([§ 9.5](#95-distribution)). A contract later does the same.
+  account, with no separate coefficient, on the attachment as if its storage were at `capacity`: rent is known when
+  the account is made and doesn't change as storage fills. `capacity` is set at creation (the program's terms fix it:
+  a series' ring, a shard's bitmap) and the whole attachment stays within `maxCustomMetaSize`. Large state is split
+  across accounts: a distribution over many leaves is split into shards of at most 2²⁰ leaves, a 128 KiB bitmap each
+  ([§ 9.5](#95-distribution)). A contract later does the same.
 
 No new ledger timer: renewal is the one that already runs
 ([LS003](../ledger-services/DECISIONS.md#ls003--ledger-timers-are-a-short-list-new-ones-paid-when-created)); every
@@ -207,9 +221,12 @@ Two formats the ledger owns, because programs check them
 ([PG009](DECISIONS.md#pg009--the-ledger-owns-two-formats-statements-and-leaves)). A service uses them for what it signs
 and commits off the ledger, and gets the ledger's checks for free.
 
-- **Signed statement:** `domain` (bytes, the service's choice), `sequence` (u64), `contentHash` (32 bytes), signed by
-  one key with the ledger's signature schemes. "Two statements with the same key, domain and sequence and different
-  contents" is equivocation, whatever the content means.
+- **Signed statement:** a `domain` (text, the service's choice), a `sequence` (u64) and a `contentHash` (32 bytes),
+  signed by one key in pp's shared signed shape, as pp-specs' signed formats are:
+  `"pp-ledger:statement" ‖ 00 ‖ u8 1 ‖ LenUtf8 domain ‖ u64 sequence ‖ Bytes32 contentHash ‖ ext area`, the ext area
+  as pp-cpp-common's, the signature typed by the algorithm registry (`u8 alg ‖ bytes`, 1 = ML-DSA-65). "Two statements
+  with the same key, domain and sequence and different `contentHash`" is equivocation, whatever the content means. A
+  statement signed by several keys, or by a threshold of them, would be a new statement version.
 - **Leaf and trees:** a leaf is `key` (bytes), `contentHash` (32 bytes) and an optional `amount` (u64). A **plain
   tree** is a binary Merkle tree over leaves sorted by key; a **sum tree** also carries each subtree's total amount, so
   a path proves a leaf's amount and the root carries the total. Hashing is SHA-256 with domain tags, as the ledger's
@@ -297,8 +314,8 @@ distribution covers at most `distributionShardLeaves` leaves (2²⁰ by default:
 the creator (a bond's `slash`) passes every node at the shard level, each a hash and its sum; the ledger checks they
 hash up to the root, and each node with a non-zero sum becomes a distribution of its own, its root that node and its
 pot `pot × node sum / total`. A node with sum 0 (the padding past the last leaf) gets none. The number of shards is
-not chosen ahead: it follows from the tree when the pot is made. Each shard's rent for the window is funded at its
-full size, so claims filling its bitmap don't shorten the window.
+not chosen ahead: it follows from the tree when the pot is made. A shard's `capacity` is its bitmap (one bit per leaf
+of its subtree), and its rent for the window is charged on it, so claims filling the bitmap don't shorten the window.
 
 | Leaves | Depth | Shards | Nodes the slash passes |
 |---|---|---|---|
@@ -311,14 +328,16 @@ Past about 2³⁰ leaves, a pot could start as one distribution that anyone spli
 built until a user needs it ([PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)).
 
 **Claims** ([PG017](DECISIONS.md#pg017--a-claimable-leaf-binds-a-key-claims-from-an-account-or-with-the-key)). A
-claimable leaf's `key` is `H(tag ‖ salt ‖ keyHash)`: `keyHash` is a fixed hash of the claimant's raw public key (the
-scheme set with the bytes in WIRE_SCHEMA), and the salt, which only the claimant is given, hides who the leaf is and
-can differ per commitment so leaves don't link across them. A claim carries the salt and proves the key one of two ways:
+claimable leaf's `key` is `H(tag ‖ salt ‖ accountId)`: `accountId` is pp's Account ID of the claimant's key, the
+BLAKE2b-256 of the raw ML-DSA-65 public key (pp-specs `contracts/sharing/CARD.md`), so a service that holds only its
+users' Account IDs can make the leaves without their keys. The salt, which only the claimant is given, hides who the
+leaf is and can differ per commitment so leaves don't link across them. A claim carries the salt and proves the key
+one of two ways:
 
 | Claim | Carries | The ledger checks | Pays | Size (ML-DSA-65) |
 |---|---|---|---|---|
-| From a ledger account holding the key | salt, leaf, path, which of the signer's keys | that key signed the transaction, and its hash rebuilds the leaf's key | the signer's account | ~4.3 KB |
-| With the key | salt, leaf, path, the public key, a destination, a signature by that key over the claim | the key's hash rebuilds the leaf's key, and the signature | the destination | ~9.5 KB |
+| From a ledger account holding the key | salt, leaf, path, which of the signer's keys | that key signed the transaction, and its Account ID rebuilds the leaf's key | the signer's account | ~4.3 KB |
+| With the key | salt, leaf, path, the public key, a destination, a signature by that key over the claim | the key's Account ID rebuilds the leaf's key, and the signature | the destination | ~9.5 KB |
 
 The first is the normal case: the transaction's own signature is the proof, and the key is already on the ledger. The
 second serves a claimant without a ledger account, with anyone paying the fee. A multi-key account claims only with a
@@ -329,7 +348,7 @@ key that signed, so its other keys can't claim a leaf that is one key's alone.
 | What | Size |
 |---|---|
 | Claimed leaves | 10 shard accounts, at most 128 KiB each: 1.25 MB in all |
-| The slash | 640 B of nodes (16, 6 of them padding), and 10 accounts created with their terms; storage starts empty |
+| The slash | 640 B of nodes (16, 6 of them padding), and 10 accounts created with their terms and capacity; storage starts empty |
 | A claim's effects | ~70 B: one 1-byte write and two token moves |
 | Hashing per claim | at most 128 KiB (the shard's attachment), at most ~120 MiB per full block |
 | Renewal, per period | the 10 shards re-recorded, at most 1.25 MB; fee ≈ 153K units at the minimum coefficients (16,513 for a full shard, against ≈ 1.49M for one unsharded 1.25 MB account) |
