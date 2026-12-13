@@ -39,6 +39,14 @@ is set apart.
 An account proof (`ACCOUNT_PROOF`'s path, and the attachment its hash names) proves a program account's state like
 any other, so a light client can check, say, a series' latest root without running anything.
 
+**Pledges** ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)). An ordinary account may
+pledge itself to one program account at a time: `pledgedTo`, a field in its record that the ledger changes in place,
+as it does the miner state. It is set only by the account's own call (`pledge`, signed by its keys: its consent), only
+when empty, and cleared by its own `unpledge`; a pledge to an account that no longer exists counts as none, so nothing
+is swept when a program account ends. A pledge moves no money: the account spends freely, and what reads it (a
+series' cover, [§ 9.2](#92-series)) reads its native balance when it checks. One field, so one account's money never
+backs two promises. A program account takes at most `maxPledges` pledges.
+
 ## 3. Program ids and methods
 
 - **A program id is a `u64` from the account id space**
@@ -88,13 +96,15 @@ A program reaches the ledger only through the **host functions**
 |---|---|
 | `verifyStatement` | checks a signed statement ([§ 8](#8-shared-formats)) against a key |
 | `verifyPath` | checks a Merkle or sum-tree path ([§ 8](#8-shared-formats)) against a root |
-| `readAccount` | an account's keys, balances, and, for a program account, its program, terms, `held` and storage, at the finalized height or the tip, as the rule names ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)) |
+| `readAccount` | an account's keys, balances and `pledgedTo`, and, for a program account, its program, terms, `held` and storage, at the finalized height or the tip, as the rule names ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)) |
+| `pledges` | the accounts pledged to the running account, and their native balances |
 | `now` | the block's height, slot time and epoch, for deadlines read lazily |
 | `transfer` | moves tokens out of the account whose program runs, to any account |
 | `setHeld`, `writeStorage` | the running account's own `held`, and a range of its storage (`key`, `offset`, `bytes`) |
 | `create` | a program account, at the next id the transaction named |
 | `call` | another program account's method ([chained calls](#chained-calls)) |
 | `caller` | who called: the signer, or the program account that called |
+| `setPledge` | the signer's own `pledgedTo`: to the running account, or cleared; only when the signer called directly |
 
 Programs read **current state only**, never past blocks: a node started from a checkpoint doesn't have them. Anything a
 program checks later must be in some account now ([§ 7](#7-renewal-and-state)).
@@ -227,10 +237,25 @@ and commits off the ledger, and gets the ledger's checks for free.
   as pp-cpp-common's, the signature typed by the algorithm registry (`u8 alg ‖ bytes`, 1 = ML-DSA-65). "Two statements
   with the same key, domain and sequence and different `contentHash`" is equivocation, whatever the content means. A
   statement signed by several keys, or by a threshold of them, would be a new statement version.
-- **Leaf and trees:** a leaf is `key` (bytes), `contentHash` (32 bytes) and an optional `amount` (u64). A **plain
-  tree** is a binary Merkle tree over leaves sorted by key; a **sum tree** also carries each subtree's total amount, so
-  a path proves a leaf's amount and the root carries the total. Hashing is SHA-256 with domain tags, as the ledger's
-  other trees ([WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md)).
+- **Leaf and trees:** a leaf is `key` (bytes), `contentHash` (32 bytes) and an optional `amount` (u64; none counts 0
+  in a sum). A **plain tree** is a binary Merkle tree over leaves sorted by key; a **sum tree** also carries each
+  subtree's total amount, so a path proves a leaf's amount and the root carries the total. Hashing is SHA-256 with
+  domain tags, as the ledger's other trees ([WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md)).
+- **Leaf kinds** ([PG019](DECISIONS.md#pg019--the-ledger-defines-the-leaf-kinds-and-keeps-them-apart)). The ledger
+  fixes the keys of the leaves it checks, and a 1-byte prefix keeps each kind in a run of its own (leaves sort by key):
+
+  | Prefix | Kind | Key | `contentHash` | `amount` |
+  |---|---|---|---|---|
+  | `0x01` | a statement | `0x01 ‖ H("pp-ledger/statement-leaf/v1" ‖ LenUtf8 domain ‖ u64 sequence)` | the statement's | none |
+  | `0x02` | a claimable leaf | `0x02 ‖ H("pp-ledger/claim-leaf/v1" ‖ salt ‖ accountId)` ([§ 9.5](#95-distribution)) | the service's | the amount owed |
+
+  Other prefixes are the ledger's, kept for later kinds. Statement leaves add nothing to a sum, so one tree holds a
+  period's statements and its balances: the total is still the balances', and a subtree holding only statements sums
+  to 0, so a distribution gives it no shard.
+- **A statement can name a leaf** ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)):
+  its `contentHash` is `H("pp-ledger/leaf-statement/v1" ‖ key ‖ u64 amount ‖ Bytes32 other)`, `other` the service's
+  (the hash of what the statement is about). It says "after this, leaf `key` holds `amount`", and a challenge can hold
+  the signer to it ([§ 9.4](#94-challenge)).
 
 Exact bytes, tags and the sort order are fixed in the implementation's WIRE_SCHEMA section, reviewed with the code.
 
@@ -253,15 +278,23 @@ Four programs, and the statement format above. Each lists the services that need
 A sequence of commitments by one account, one per period.
 
 - **Terms:** the owner (the account that commits), the period (in seconds, ⌈s / slotDuration⌉ slots), the deadline after
-  a period's end, *K* (how many commitments it keeps, up to a network maximum), and optionally **cover**: the accounts
-  whose native balance covers the declared total, and a ratio to a bond.
-- **`commit`** (from the owner): `root`, `total` and the tree's `depth` (`u8`), for the series' next period, in
-  order. The depth is what a path already shows, and what a distribution needs to shard over the tree. Refused
-  before that period has ended or after its deadline; with cover, refused when `total` exceeds the cover accounts'
-  balance in the block that includes it, or `ratio ×` the bond's `held`. So a party that is short can't commit, and
-  once a deadline passes the series can never commit again: a missed commitment is a fault anyone can prove
+  a period's end, *K* (how many commitments it keeps, up to a network maximum), the `domain` of the statements it
+  commits (numbered in one sequence, whichever of the bond's keys signs), and optionally **cover**: a ratio to a bond,
+  and that the accounts pledged to it cover the declared total ([§ 2](#2-program-accounts),
+  [PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)).
+- **`commit`** (from the owner): `root`, `total`, the tree's `depth` (`u8`) and `lastSequence`, the last statement
+  sequence the period covers, for the series' next period, in order. The depth is what a path already shows, and what
+  a distribution needs to shard over the tree; `lastSequence` is how the ledger finds a statement's period
+  ([PG018](DECISIONS.md#pg018--a-statements-period-comes-from-the-commitments)), and may not go back. Refused
+  before that period has ended or after its deadline; with cover, refused when `total` exceeds the native balance of
+  the accounts pledged to the series in the block that includes it, or `ratio ×` the bond's `held`. So a party that is
+  short can't commit, and once a deadline passes the series can never commit again: a missed commitment is a fault
+  anyone can prove
   ([PG012](DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)).
-- **Storage:** the next period, and a ring of the last *K* `(period, root, total, depth, height)`.
+- **Storage:** the next period, and a ring of the last *K* `(period, root, total, depth, lastSequence, height)`.
+- **A statement's period** is the oldest commitment in the ring whose `lastSequence` is at or above the statement's
+  sequence. A statement past the newest commitment's `lastSequence` has no period yet; one below the ring's oldest
+  range has none any more. Nobody names a period, so nobody can name a wrong one.
 
 ### 9.3 Bond
 
@@ -294,11 +327,23 @@ Money locked against faults, in `held`.
 
 - **Created by** a challenger through the bond (`challenge`), with a deposit (at least a network minimum, kept as it was
   opened) that also pays its rent until the deadline.
-- **Holds** a signed statement by one of the bond's keys, the period it claims to belong to (still in the series'
-  ring), and the deadline.
-- **`answer`** (anyone, the bond's owner in practice): a path from the statement's leaf to the period's root, a sum-tree
-  path when the statement carries an amount. A valid answer ends the challenge and pays the deposit to the answerer.
-  Unanswered past the deadline, it is the proof for `slash`, and the deposit goes back to the challenger.
+- **Holds** a signed statement by one of the bond's keys, in the series' `domain`, its period as the series finds it
+  ([§ 9.2](#92-series): refused when it has none), the kind of challenge, and the deadline.
+- **Two kinds**, each answered by anyone (the bond's owner in practice):
+
+  | Kind | Says | Answered by |
+  |---|---|---|
+  | `included` | "this statement is in your commitment" | the statement's leaf ([§ 8](#8-shared-formats)) and its path to the period's root |
+  | `holds` (a statement naming a leaf, with its `key`, `amount` and `other`) | "leaf `key` holds at least `amount`" | the leaf `key` in the period's tree with at least `amount`, and its path; **or** a later statement in the same period (its sequence above the challenged one, at most the period's `lastSequence`) by one of the bond's keys, naming the same `key` |
+
+- A valid answer ends the challenge and pays the deposit to the answerer. Unanswered past the deadline, it is the
+  proof for `slash`, and the deposit goes back to the challenger.
+- **`holds`** makes the fault a holder of others' money most needs to answer for punishable: a balance left out of
+  its tree, or shown lower than it signed
+  ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)). "At least", because a later credit
+  may raise it; a later debit is shown by the later statement. The ledger can't tell whether that later
+  statement was one the leaf's owner asked for: answering with it publishes it, signed by the bond's key, for the owner
+  and anyone else to see.
 
 ### 9.5 Distribution
 
@@ -328,9 +373,10 @@ Past about 2³⁰ leaves, a pot could start as one distribution that anyone spli
 built until a user needs it ([PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)).
 
 **Claims** ([PG017](DECISIONS.md#pg017--a-claimable-leaf-binds-a-key-claims-from-an-account-or-with-the-key)). A
-claimable leaf's `key` is `H(tag ‖ salt ‖ accountId)`: `accountId` is pp's Account ID of the claimant's key, the
-BLAKE2b-256 of the raw ML-DSA-65 public key (pp-specs `contracts/sharing/CARD.md`), so a service that holds only its
-users' Account IDs can make the leaves without their keys. The salt, which only the claimant is given, hides who the
+claimable leaf's `key` is `0x02 ‖ H(tag ‖ salt ‖ accountId)` ([§ 8](#8-shared-formats)): `accountId` is pp's
+Account ID of the claimant's key, the BLAKE2b-256 of the raw ML-DSA-65 public key (pp-specs
+`contracts/sharing/CARD.md`), so a service that holds only its users' Account IDs can make the leaves without their
+keys. The salt, which only the claimant is given, hides who the
 leaf is and can differ per commitment so leaves don't link across them. A claim carries the salt and proves the key
 one of two ways:
 
@@ -392,6 +438,7 @@ epoch boundary like any config:
 | A challenge's minimum deposit | 100 × `minFeeCoefficients[0]` |
 | A challenge's answer window | one series period |
 | `distributionShardLeaves`, the most leaves one distribution covers | 2²⁰ |
+| `maxPledges`, the most accounts pledged to one program account | 16 |
 | The cost table | one entry per method, set with the implementation |
 
 ## 13. Settled in review
@@ -408,3 +455,14 @@ Hongwei, 2026-12-13:
    ([PG016](DECISIONS.md#pg016--a-large-distribution-is-sharded-by-subtree-when-it-is-made)); claims come from an
    account holding the key or carry the key
    ([PG017](DECISIONS.md#pg017--a-claimable-leaf-binds-a-key-claims-from-an-account-or-with-the-key)).
+
+Amended, Hongwei, 2026-12-13, from a first user's formats:
+
+5. A statement's period comes from the commitments' `lastSequence`, never the challenger
+   ([PG018](DECISIONS.md#pg018--a-statements-period-comes-from-the-commitments)).
+6. The ledger fixes the leaf kinds and keeps them apart by a prefix
+   ([PG019](DECISIONS.md#pg019--the-ledger-defines-the-leaf-kinds-and-keeps-them-apart)).
+7. A statement can name a leaf, and a `holds` challenge holds its signer to it
+   ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)).
+8. Cover is pledged by the accounts that give it
+   ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)).
