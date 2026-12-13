@@ -160,9 +160,9 @@ of judgment, and a challenge turns "it was left out", which can't be proven, int
 **Date:** 2026-12-11  
 **Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A series commits its periods in order, each before its deadline, so a missed deadline is final and
-provable from the series alone. It may carry cover terms: then a commitment's declared total may not exceed its cover
-accounts' balance in the block that includes it, nor a ratio times its bond's `held`. A commitment that breaks either is
-refused.  
+provable from the series alone. It may carry cover terms: then a commitment's declared total may not exceed the
+native balance of the accounts pledged to it (PG021) in the block that includes it, nor a ratio times its bond's
+`held`. A commitment that breaks either is refused.  
 **Rationale:** Anyone holding others' money (custodians, prepaid service credit) can then prove, at each commitment,
 that what they owe is covered; one that is short can't commit, and a missing commitment is already a fault. Checked
 once, when written, it costs nothing afterwards.  
@@ -241,11 +241,11 @@ about 2³⁰ leaves, PG010); stating the leaf count (reveals it exactly, where t
 
 **Date:** 2026-12-13  
 **Status:** Accepted (Hongwei, 2026-12-13)  
-**Decision:** A claimable leaf's key is `H(tag ‖ salt ‖ accountId)`, `accountId` pp's Account ID of the claimant's
-key (BLAKE2b-256 of the raw ML-DSA-65 public key, pp-specs `contracts/sharing/CARD.md`). A claim carries the salt
-and either names one of the signer's keys that signed the transaction (paid to the signer's account), or carries the
-public key, a destination and a signature by that key (paid to the destination). Paid once per leaf, recorded by the
-leaf's index.  
+**Decision:** A claimable leaf's key is `0x02 ‖ H(tag ‖ salt ‖ accountId)` (PG019), `accountId` pp's Account ID of
+the claimant's key (BLAKE2b-256 of the raw ML-DSA-65 public key, pp-specs `contracts/sharing/CARD.md`). A claim
+carries the salt and either names one of the signer's keys that signed the transaction (paid to the signer's account),
+or carries the public key, a destination and a signature by that key (paid to the destination). Paid once per leaf,
+recorded by the leaf's index.  
 **Rationale:** The salt hides who a leaf is and can change per commitment, so leaves don't link. The Account ID,
 not another hash, lets a service that holds only its users' Account IDs make their leaves. With ML-DSA-65 a
 claim that carries the key is ~9.5 KB (key, its signature, and the transaction's); from an account that already holds
@@ -255,3 +255,66 @@ multi-key account's other keys from claiming one key's leaf. An index bitmap is 
 leaves' 32-byte keys would be 320 MB.  
 **Alternatives rejected:** the key-carrying claim only (twice the block space); the account claim only (no claim
 without a ledger account); recording claimed leaf keys (256 times the bitmap).
+
+## PG018 — A statement's period comes from the commitments
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A series names the `domain` of the statements it commits, numbered in one sequence. Each commitment
+carries `lastSequence`, the last sequence it covers, never going back. A statement's period is the oldest commitment in
+the ring at or above its sequence; with none, it can't be challenged.  
+**Rationale:** A challenge used to name its period. A challenger naming the wrong one left an honest signer unable to
+answer, and slashed for it. Found from the period itself, nobody can get it wrong, and it costs 8 bytes a commitment.  
+**Alternatives rejected:** the period packed into the sequence (a number layout forced on every service); the
+challenger's period checked by the signer's own claim (two parties' word against each other).
+
+## PG019 — The ledger defines the leaf kinds and keeps them apart
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** The ledger fixes the keys of the leaves it checks: a statement's leaf is `0x01 ‖ H(tag ‖ domain ‖
+sequence)` with the statement's `contentHash` and no amount; a claimable leaf is `0x02 ‖ H(tag ‖ salt ‖ accountId)`
+with its amount. `0x80`–`0xFF` are a service's own leaves (its own key bytes, an amount or none): the ledger checks
+only their order and sum, a `holds` challenge reaches them, and none is claimable. `0x03`–`0x7F` are kept for the
+ledger. A leaf without an amount adds 0 to a sum.  
+**Rationale:** An answer must reach one leaf the ledger can name from the statement alone, or a signer could point at
+another. The prefix keeps each kind in its own run of the sorted tree, so one root per period holds both a service's
+statements and the balances it owes: the total is the balances', and a run of statements sums to 0 and costs a
+distribution no shard.  
+A service's range lets it commit what the ledger has no kind for (an amount owed to someone with no key the ledger
+could check) in the same tree, without a ledger prefix named after it.  
+**Alternatives rejected:** leaf keys left to each service (the ledger couldn't tell which leaf answers); two roots per
+commitment (a wider series for one user's sake); a ledger prefix per service's leaf kind (special cases in the
+ledger's table, PG001).
+
+## PG020 — A statement can name a leaf, and be held to it
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A statement whose `contentHash` is `H(tag ‖ key ‖ amount ‖ other)` says "after this, leaf `key` holds
+`amount`". A `holds` challenge with such a statement is answered by leaf `key` with at least `amount` in the period's
+tree, or by a later statement in the same period, by the bond's keys, naming the same key; unanswered, it slashes.  
+**Rationale:** Anyone holding others' money can otherwise leave a balance out of its tree, or shrink it, and lower the
+total its cover is checked against: the owner sees it in their own proof but can't prove it to the ledger. With this, a
+signed "you hold X" is enough to slash. "At least", since later credits raise a balance; a later debit is answered by
+its statement, which the answer publishes. The ledger can't tell whether the owner asked for that debit: a forged one
+is public and signed by the bond's key, for the owner to dispute off the ledger.  
+**Alternatives rejected:** no balance challenge (the main fraud visible but not punishable); the ledger reading each
+service's own receipt format (back to PG001's special cases); requiring the owner's signature on every debit (a
+service's own rule, not the ledger's, for now).
+
+## PG021 — Cover is pledged by the accounts that give it
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** An ordinary account pledges itself to one program account at a time, by its own call: a `pledgedTo` field
+the ledger changes in place, set only when empty, cleared by the account, and void once that program account is gone.
+A series' cover is the native balance of the accounts pledged to it, read when it commits. A program account takes at
+most `maxPledges` pledges.  
+**Rationale:** Cover named in a series' terms needed no consent, so a series could name accounts it doesn't own, and two
+series could count the same money. A pledge is the account's own signature, and one field means one promise. It moves
+no money: reserves stay spendable, and the next commitment must still be covered. Generic: collateral, escrow backing,
+an operator's stake behind a service.  
+**Alternatives rejected:** cover accounts co-signing the series' creation (consent once, but still countable twice);
+cover moved into `held` (reserves a holder of others' money must be able to pay out from); a registry of pledges in the
+program account (state that must agree with each account's).
