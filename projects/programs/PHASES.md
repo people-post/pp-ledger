@@ -7,10 +7,11 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
 - [x] **pg1** The slot: the program account in the attachment, `T_PROGRAM_CREATE`, `T_PROGRAM_CALL` with `outcome` and
   `effects`, host functions, chained calls, Full recompute and warm-up apply, ranged writes within `capacity`, pledges
   (`pledgedTo`), renewal above `held` and `onEnd`; no program switched on; unit tests with a test-only program
-- [ ] **pg2** The shared formats (statement, the leaf kinds, plain and sum trees) and the series, with `lastSequence`
-  and its cover check over pledges
-- [ ] **pg3** Bond, challenge (`included` and `holds`) and distribution: the three faults, slash (shards by subtree),
-  release, claim (from an account holding the key, or with the key)
+- [ ] **pg2** The shared formats (statement, the leaf kinds, plain and sum trees) and the series, with `lastSequence`,
+  its cover check over pledges, late commitments within `grace` for the late fee, and the final commitment
+- [ ] **pg3** Bond, challenge (`included` and `holds`) and distribution: the three faults read at the finalized slot
+  (from headers), the answer window and the commitments a challenge carries, slash (shards by subtree), release after
+  the final commitment, claim (from an account holding the key, or with the key)
 - [ ] **pg4** Operation files and pp-client: a command for every operator task (create a series and commit, lock and
   release a bond, challenge and answer, fund a pot, claim either way), the proofs; L1 smoke (commit, miss, challenge
   unanswered, slash, claims). An app's path beside them is the app's own

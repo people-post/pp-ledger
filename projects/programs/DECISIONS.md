@@ -159,6 +159,8 @@ of judgment, and a challenge turns "it was left out", which can't be proven, int
 
 **Date:** 2026-12-11  
 **Status:** Accepted (Hongwei, 2026-12-13)  
+**Amended:** 2026-12-13 (PG024): a commitment may come late within the series' grace, so the deadline that is
+final is deadline + grace.  
 **Decision:** A series commits its periods in order, each before its deadline, so a missed deadline is final and
 provable from the series alone. It may carry cover terms: then a commitment's declared total may not exceed the
 native balance of the accounts pledged to it (PG021) in the block that includes it, nor a ratio times its bond's
@@ -357,3 +359,57 @@ arrived: no "transfer, then call" pair that can be half done or front-run. A pro
 only receive what the call brought.  
 **Alternatives rejected:** a transfer before the call (two transactions, and the method can't tell whose money came);
 a host function to take tokens from the signer (the signer's signature would then cover an amount it never saw).
+
+## PG024 — A series may commit late, within a grace, for a fee
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A series' terms state a `grace` after each deadline, within network bounds. A commitment after its
+deadline and within the grace is accepted when the call pays the late fee: `lateFee` (a term, at least the network's
+minimum) × the bond's `held` × the time late / 1 day, a period counting for at most its own length. The fee comes
+with the call (PG023) and goes to the fee account; `held` is not touched. Past deadline + grace the series can never
+commit again, and the missed commitment is a fault (PG012) provable once that limit is final. The fee does not grow
+with repeats.  
+**Rationale:** An outage of a few hours is not fraud, and a rule that takes a whole bond for one leaves room only for
+operators that never go down. The deadline stays short, so commitments stay fresh; the grace is the net under it; the
+fee is the price of using the net, counted by time, so a series' choice of period doesn't change what an outage
+costs. Paid by the caller, it doesn't lower what protects the holders at the moment the owner is shaky, and an owner
+that can't pay can't cure.  
+**Costs accepted:** grace can't tell an owner that is down from one that is short of cover, and both get the time;
+after a real failure, holders wait deadline + grace + the finality lag before the bond is paid out.  
+**Alternatives rejected:** a longer deadline alone (no price on slack, so every commitment drifts to the last
+moment); the fee taken from `held` (it lowers cover and what a slash pays, and needs a method only the series may
+call); a flat fee per late period, or one that doubles (a short period multiplies it: one six-hour outage is six late
+hourly periods); a fee per late period sized by the period's whole length (the same as this for an outage longer
+than the period, but a weekly period one hour late would pay for seven days); curing until someone slashes (the
+outcome becomes a race).
+
+## PG025 — A series ends with a final commitment; a bond is released after it
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** `commit` carries `final`. After a final commitment no period is due and no commitment is accepted; a
+statement past its `lastSequence` counts in the final period. A bond is released only once its series has made a
+final commitment and the release delay (a term, at least a network minimum) has passed since, with no challenge open.  
+**Rationale:** Before, an owner left by releasing before its own next deadline, which worked only while the delay was
+shorter than a period plus its deadline, and "not past a deadline" would have let a late owner take its bond inside
+the grace. One stated end covers both: nothing is due after it, so nothing can be missed; the delay gives holders
+time to check the last tree and challenge it; and what the owner signed after it can still be challenged.  
+**Alternatives rejected:** release refused only while a period is late (leaving still races the next deadline); a
+release delay longer than the grace plus the answer window (an open challenge already blocks a release, and a longer
+delay alone makes leaving impossible).
+
+## PG026 — A challenge has one window and carries its commitments
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A challenge's answer window is a network parameter in seconds (72 hours by default), the same for every
+challenge, no longer one series period. An answer past the deadline is refused: no late answer, no fee. When opened,
+a challenge copies its period's commitment and the one before it, and its deposit must pay its rent for the window.  
+**Rationale:** The challenger picks the moment, the owner doesn't. A window of one period gave a series with an
+hourly period an hour, and gave anyone who could keep its owner offline that long the prover's share. A sooner answer
+is worth little to anyone, so a late fee would buy nothing, and one per late answer could be farmed with many cheap
+challenges during an outage. A window that can outlast *K* periods can't rely on the series' ring, so the challenge
+holds what it is judged by.  
+**Alternatives rejected:** late answers within a grace, for a fee (above); the window as a term of the bond (it would
+need a most as well as a least, for no need we have); reading the ring when answered (the commitment may be gone).

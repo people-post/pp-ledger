@@ -116,9 +116,9 @@ A program reaches the ledger only through the **host functions**
 |---|---|
 | `verifyStatement` | checks a signed statement ([§ 8](#8-shared-formats)) against a key |
 | `verifyPath` | checks a Merkle or sum-tree path ([§ 8](#8-shared-formats)) against a root |
-| `readAccount` | an account's keys, balances and `pledgedTo`, and, for a program account, its program, terms, `held`, pledges and storage, as the transaction has left them so far. A read at the finalized height is added when a rule names one ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height), [PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)) |
+| `readAccount` | an account's keys, balances and `pledgedTo`, and, for a program account, its program, terms, `held`, pledges and storage, as the transaction has left them so far. |
 | `pledges` | the accounts pledged to the running account (each naming it back), and their native balances |
-| `now` | the block's height, slot, slot time and epoch, for deadlines read lazily |
+| `now` | the block's height, slot, slot time and epoch, for deadlines read lazily. The finalized slot is added with the first rule that reads it, the bond's ([§ 9.3](#93-bond), [LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height), [PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)) |
 | `transfer` | moves tokens out of the account whose program runs, to any account that exists; never below its `held`, and never more than it has |
 | `setHeld`, `writeStorage` | the running account's own `held` (at most its native balance), and a range of its storage (`key`, `offset`, `bytes`) |
 | `create` | a program account, at the next id the transaction named, funded from the running account |
@@ -156,7 +156,7 @@ time *T*, do *X*"; it says "after *T*, anyone may do *X*", and someone always ha
 
 | What must happen | Who calls it | Why they do |
 |---|---|---|
-| A series missed its deadline | anyone: `slash` | the prover's share |
+| A series missed a commitment, its grace included | anyone: `slash` | the prover's share |
 | A challenge went unanswered | the challenger, or anyone: `slash` | the share, and the challenger's deposit back |
 | A bond's release delay passed | the owner: `release` | its money back |
 | A slash's victims are paid | each of them: `claim` | their share |
@@ -166,8 +166,9 @@ time *T*, do *X*"; it says "after *T*, anyone may do *X*", and someone always ha
   functions of the state and the height, answered by a read with no transaction
   ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)). Nothing flips at the
   deadline; the answer changes.
-- **Waiting costs the party at fault, never the others.** A late series nobody has slashed yet is still provably late,
-  and stays slashable; its bond can't be released while a fault is provable. So no one has to act at the moment.
+- **Waiting costs the party at fault, never the others.** A series that missed a commitment and that nobody has
+  slashed yet is still provably at fault, and stays slashable; its bond is released only after a final commitment
+  ([§ 9.3](#93-bond)). So no one has to act at the moment.
 - **If an automatic step is ever needed**, the first answer is a keeper fee: terms that set aside a fee for whoever
   makes a given call after *T*. It is still a call, so it needs nothing new, only someone paid to make it. A call the
   ledger schedules and a leader runs in the first block after *T* would be a new ledger timer, added only when a keeper
@@ -243,8 +244,8 @@ renewal.
   distribution's claim window, for one, is the periods its rent was paid for
   ([PG013](DECISIONS.md#pg013--a-distributions-window-is-its-paid-rent)).
 - **Windows fit what state keeps.** A program checks only what accounts hold now, so a series keeps its last *K*
-  commitments ([§ 9.2](#92-series)), and every deadline that refers to a past commitment (a challenge's, a bond's
-  release) lies within *K* periods.
+  commitments ([§ 9.2](#92-series)): a challenge is opened against one of those, and copies what it is judged by,
+  so its answer window may outlast them ([§ 9.4](#94-challenge)).
 - **Size is paid for, with the same fee as any attachment.** Program storage pays `a + b·x + c·x²` like every
   account, with no separate coefficient, on the attachment as if its storage were at `capacity`: rent is known when
   the account is made and doesn't change as storage fills. `capacity` is set at creation (the program's terms fix it:
@@ -311,58 +312,96 @@ Four programs, and the statement format above. Each lists the services that need
 
 A sequence of commitments by one account, one per period.
 
-- **Terms:** the owner (the account that commits), the period (in seconds, ⌈s / slotDuration⌉ slots), the deadline after
-  a period's end, *K* (how many commitments it keeps, up to a network maximum), the `domain` of the statements it
-  commits (numbered in one sequence, whichever of the bond's keys signs), and optionally **cover**: a ratio to a bond,
-  and that the accounts pledged to it cover the declared total ([§ 2](#2-program-accounts),
+- **Terms:** the owner (the account that commits), the `period` (in seconds, ⌈s / slotDuration⌉ slots), the `deadline`
+  after a period's end, the `grace` after the deadline (in seconds, within the network's bounds,
+  [§ 12](#12-network-parameters)), *K* (how many commitments it keeps, up to a network maximum), the `domain` of the
+  statements it commits (numbered in one sequence, whichever of the bond's keys signs), and optionally its **bond**.
+  With a bond it states `lateFee`, what a day of lateness costs in parts in 10 000 of the bond's `held` (at least the
+  network's minimum), and it may state **cover**: a ratio to the bond's `held`, and that the accounts pledged to the
+  series cover the declared total ([§ 2](#2-program-accounts),
   [PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)).
-- **`commit`** (from the owner): `root`, `total`, the tree's `depth` (`u8`) and `lastSequence`, the last statement
-  sequence the period covers, for the series' next period, in order. The depth is what a path already shows, and what
-  a distribution needs to shard over the tree; `lastSequence` is how the ledger finds a statement's period
+- **`commit`** (from the owner): `root`, `total`, the tree's `depth` (`u8`), `lastSequence`, the last statement
+  sequence the period covers, and `final`, whether it is the series' last; for the series' next period, in order. The
+  depth is what a path already shows, and what a distribution needs to shard over the tree; `lastSequence` is how the
+  ledger finds a statement's period
   ([PG018](DECISIONS.md#pg018--a-statements-period-comes-from-the-commitments)), and may not go back. Refused
-  before that period has ended or after its deadline; with cover, refused when `total` exceeds the native balance of
-  the accounts pledged to the series in the block that includes it, or `ratio ×` the bond's `held`. So a party that is
-  short can't commit, and once a deadline passes the series can never commit again: a missed commitment is a fault
-  anyone can prove
+  before that period has ended; with cover, refused when `total` exceeds the native balance of the accounts pledged to
+  the series in the block that includes it, or `ratio ×` the bond's `held`. So a party that is short can't commit
   ([PG012](DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)).
-- **Storage:** the next period, and a ring of the last *K* `(period, root, total, depth, lastSequence, height)`.
+- **On time, late, missed.** Up to its period's deadline a commitment is on time. After the deadline and up to
+  deadline + `grace` it is **late**: accepted when the call's `amount` ([§ 4](#4-two-transactions)) covers the late
+  fee, refused when it doesn't. After deadline + `grace` it is refused and the series can never commit again: a missed
+  commitment is a fault anyone can prove
+  ([PG024](DECISIONS.md#pg024--a-series-may-commit-late-within-a-grace-for-a-fee)). Each is judged by the slot of the
+  block that includes the call.
+- **The late fee** is `lateFee × held × t / 1 day`, rounded up. `held` is the bond's in the block that includes the
+  commitment, and `t` is how long past its deadline the commitment comes, in whole slots, at most one `period`.
+  Periods late together are committed in order, each for its own fee, so the fees add up to the time since the oldest
+  missed deadline: a series' choice of period doesn't change what an outage costs. The series passes the fee to the
+  fee account, where every fee goes, and returns the rest of `amount` to the caller. The bond's `held` is not touched.
+  A series that names no bond pays no fee.
+- **A final commitment** (`final`) ends the series: no period is due after it and no commitment is accepted. A
+  statement past its `lastSequence` counts in the final period, since nothing later will cover it, so it can still be
+  challenged ([§ 9.4](#94-challenge),
+  [PG025](DECISIONS.md#pg025--a-series-ends-with-a-final-commitment-a-bond-is-released-after-it)).
+- **Storage:** the next period, whether the series has ended, and a ring of the last *K*
+  `(period, root, total, depth, lastSequence, height)`.
 - **A statement's period** is the oldest commitment in the ring whose `lastSequence` is at or above the statement's
-  sequence. A statement past the newest commitment's `lastSequence` has no period yet; one below the ring's oldest
-  range has none any more. Nobody names a period, so nobody can name a wrong one.
+  sequence. A statement past the newest commitment's `lastSequence` has no period yet (after a final commitment, the
+  final period); one below the ring's oldest range has none any more. Nobody names a period, so nobody can name a
+  wrong one.
+- **Standing** is computed when it is read ([§ 5](#nothing-runs-by-itself)), from the next period and the slot:
+  `current` while that period's deadline has not passed, `late` from the deadline to deadline + `grace`, `missed`
+  after it, `closed` after a final commitment. Nothing is stored for it and nothing flips. Showing it reads the tip; a
+  slash reads `missed` at the finalized slot ([§ 9.3](#93-bond)). What a reader does about a `late` series, such as
+  taking on no new business with its owner, is the reader's own rule.
 
 ### 9.3 Bond
 
 Money locked against faults, in `held`.
 
 - **Terms:** the owner, the series and the keys it answers for, the faults that slash it (any of the three below), the
-  prover's share, where the rest goes (a distribution over the last good commitment, or a named account), and the
-  release delay, and how many periods of rent a distribution it creates gets.
+  prover's share, where the rest goes (a distribution over the last good commitment, or a named account), the
+  release delay (at least the network's minimum), and how many periods of rent a distribution it creates gets.
 - **Faults**, each checked by the ledger alone, with no judge
   ([PG011](DECISIONS.md#pg011--faults-are-checked-by-the-ledger-alone)):
 
 | Fault | Proof | The ledger checks |
 |---|---|---|
 | Equivocation | two signed statements | one of the bond's keys, the same domain and sequence, different contents |
-| Missed commitment | the series | its next period's deadline has passed (read lazily, at the finalized height) |
-| Unanswered challenge | a challenge account | its deadline has passed with no valid answer |
+| Missed commitment | the series | its next period's deadline + `grace` has passed with no commitment (read lazily, at the finalized slot) |
+| Unanswered challenge | a challenge account | its deadline has passed with no valid answer (the same read) |
 
+- **When a fault is provable.** A commitment, or an answer, is refused once the block that would include it is past
+  its limit; a slash is accepted once a block past that limit is final. So a missed commitment is slashable at
+  deadline + `grace` + the finality lag (`finalitySeconds`, a day by default:
+  [WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md#config-updates)), and between the limit and that moment nothing
+  can change for the series. The lag guards against a rewind; it is not more time to cure. The finalized slot is the
+  chain's, read from headers: the slot of the highest block whose `finalAt` is at or before the slot start of the
+  block that includes the call, never a node's own clock. A slash needs no past state for it: nothing is accepted past
+  a limit, so the account as it stands and that slot decide. Equivocation has no deadline and is slashable at once.
 - **`slash`** (anyone): with a proof. It pays the prover's share to the caller's account, and the rest to the named
   account or into distributions: the rent for their window first, the remainder as their `held` pots. Their root is
-  the **last good commitment**: for an unanswered challenge, the newest one before the challenged period; otherwise
-  the newest one. A tree deeper than a shard is split into one distribution per non-empty subtree
-  ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. A bond is slashed once.
-- **`release`** (the owner): claimable after the release delay past the series' last commitment, with no challenge
-  open against it (the challenges it knows are in its storage) and no fault provable (its series not past a deadline).
-  A claim, not a timer.
+  the **last good commitment**: for an unanswered challenge, the newest one before the challenged period, which the
+  challenge carries; otherwise the newest one. A tree deeper than a shard is split into one distribution per
+  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. A bond is slashed once.
+- **`release`** (the owner): claimable once its series has made a final commitment and the release delay has passed
+  since, with no challenge open against it (the challenges it knows are in its storage). A series that is late, or
+  that missed a commitment, releases nothing; and after the final commitment holders have the delay to check its tree
+  and challenge it. A claim, not a timer.
 
 ### 9.4 Challenge
 
 "Show me this is in your commitment", for what can't be proven directly.
 
-- **Created by** a challenger through the bond (`challenge`), with a deposit (at least a network minimum, kept as it was
-  opened) that also pays its rent until the deadline.
+- **Created by** a challenger through the bond (`challenge`), with a deposit, kept as it was opened: at least a
+  network minimum, and enough to pay the challenge's rent for the whole answer window. Refused with less.
 - **Holds** a signed statement by one of the bond's keys, in the series' `domain`, its period as the series finds it
-  ([§ 9.2](#92-series): refused when it has none), the kind of challenge, and the deadline.
+  ([§ 9.2](#92-series): refused when it has none), a copy of that period's commitment and of the one before it
+  (`root`, `total`, `depth`, `lastSequence`), the kind of challenge, and the deadline: the slot it was opened in plus
+  the network's answer window ([§ 12](#12-network-parameters)), the same for every challenge whatever the series'
+  period ([PG026](DECISIONS.md#pg026--a-challenge-has-one-window-and-carries-its-commitments)). An answer and a slash
+  are checked against the copies, so they need nothing the series' ring has dropped since.
 - **Two kinds**, each answered by anyone (the bond's owner in practice):
 
   | Kind | Says | Answered by |
@@ -370,8 +409,9 @@ Money locked against faults, in `held`.
   | `included` | "this statement is in your commitment" | the statement's leaf ([§ 8](#8-shared-formats)) and its path to the period's root |
   | `holds` (a statement naming a leaf, with its `key`, `amount` and `other`) | "leaf `key` holds at least `amount`" | the leaf `key` in the period's tree with at least `amount`, and its path; **or** a later statement in the same period (its sequence above the challenged one, at most the period's `lastSequence`) by one of the bond's keys, naming the same `key` |
 
-- A valid answer ends the challenge and pays the deposit to the answerer. Unanswered past the deadline, it is the
-  proof for `slash`, and the deposit goes back to the challenger.
+- A valid answer ends the challenge and pays the deposit to the answerer. An answer is refused once the block that
+  would include it is past the deadline: there is no late answer and no fee for one, the window is long instead.
+  Unanswered past the deadline, the challenge is the proof for `slash`, and the deposit goes back to the challenger.
 - **`holds`** makes the fault a holder of others' money most needs to answer for punishable: a balance left out of
   its tree, or shown lower than it signed
   ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)). "At least", because a later credit
@@ -470,7 +510,10 @@ epoch boundary like any config:
 | Call depth | 4 |
 | *K*, a series' commitments kept (maximum) | 30 |
 | A challenge's minimum deposit | 100 × `minFeeCoefficients[0]` |
-| A challenge's answer window | one series period |
+| A challenge's answer window | 72 hours (259 200 s), the same for every challenge |
+| A series' `grace`, least and most | 24 hours and 7 days; `pp-client` offers 72 hours |
+| A series' `lateFee`, least | 100 parts in 10 000 (1 %) of the bond's `held` a day |
+| A bond's release delay, least | 7 days |
 | `distributionShardLeaves`, the most leaves one distribution covers | 2²⁰ |
 | `maxPledges`, the most accounts pledged to one program account | 16 |
 | The programs closed to new accounts | none |
@@ -512,3 +555,14 @@ Settled while building the slot (pg1), 2026-12-13; items 9–11 accepted by Hong
     ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it), amended).
 11. A call can pay native tokens into the account it calls
     ([PG023](DECISIONS.md#pg023--a-call-can-pay-into-the-account-it-calls)).
+
+Amended, Hongwei, 2026-12-13: time to react before a slash.
+
+12. A series may commit late within its `grace`, for a fee by the time late that the call brings; past it the missed
+    commitment is a fault, provable once that limit is final
+    ([PG024](DECISIONS.md#pg024--a-series-may-commit-late-within-a-grace-for-a-fee)).
+13. A series ends with a final commitment, and its bond is released only after it
+    ([PG025](DECISIONS.md#pg025--a-series-ends-with-a-final-commitment-a-bond-is-released-after-it)).
+14. A challenge's answer window is 72 hours whatever the period, with no late answer, and a challenge carries the
+    commitments it is judged by
+    ([PG026](DECISIONS.md#pg026--a-challenge-has-one-window-and-carries-its-commitments)).
