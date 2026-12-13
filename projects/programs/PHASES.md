@@ -4,7 +4,7 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
 
 - [x] **pg0** Design: program accounts, two transactions, host functions, effects, rent, the shared formats, the four
   programs (this folder)
-- [ ] **pg1** The slot: the program account in the attachment, `T_PROGRAM_CREATE`, `T_PROGRAM_CALL` with `outcome` and
+- [x] **pg1** The slot: the program account in the attachment, `T_PROGRAM_CREATE`, `T_PROGRAM_CALL` with `outcome` and
   `effects`, host functions, chained calls, Full recompute and warm-up apply, ranged writes within `capacity`, pledges
   (`pledgedTo`), renewal above `held` and `onEnd`; no program switched on; unit tests with a test-only program
 - [ ] **pg2** The shared formats (statement, the leaf kinds, plain and sum trees) and the series, with `lastSequence`
