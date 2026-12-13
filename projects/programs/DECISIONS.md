@@ -1,0 +1,257 @@
+# Programs — decisions
+
+Rationale for [DESIGN.md](DESIGN.md). An entry is **Accepted** where Hongwei agreed it and **Proposed** where it waits.
+When a part ships, promote it into `docs/contracts/` and mark the entry **superseded by** that doc.
+
+## PG001 — Generic programs, two users each
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** What the ledger runs for services is a few generic programs: a series of commitments, a bond, a
+challenge and a distribution. None is named after a service or knows one; a program is added only when at least two
+kinds of service need it, and what only one needs stays in that service's own software.  
+**Rationale:** A feature named after its first user ends up shaped by it, and the next user gets a second, slightly
+different one. Generic pieces with fixed checks cover the first user as well and the next ones for free, with less to
+audit.  
+**Alternatives rejected:** one transaction type per service need, as first designed in
+[LS004](../ledger-services/DECISIONS.md#ls004--bonds-and-slashing-for-services) (seven types around one kind of
+service); general contracts now (a far larger surface than four programs, and an engine to choose before anyone needs
+one).
+
+## PG002 — Two transactions, not one per feature
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** `T_PROGRAM_CREATE` (24) creates a program account and `T_PROGRAM_CALL` (25) calls one. Every program and
+method goes through them. Types 0–23 stay as they are.  
+**Rationale:** New programs then need no new transaction type, and contracts later use the same two. Moving the
+existing types into programs would change a live wire for nothing.  
+**Alternatives rejected:** a type per program method (the list grows with every program); folding transfers and the
+other existing types into programs (a wire change for no gain).
+
+## PG003 — Program ids share the account id space
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A program id is a `u64` account id. Built-in programs take reserved system ids, `[2¹⁶, 2²⁰)`, with no
+record; a user program later is the account holding its code. An id names fixed behaviour: a change is a new id, and
+an old id can be closed to new accounts while its accounts keep running. Each program is switched on at an epoch the
+genesis quorum signs. Methods are a `u16` per program.  
+**Rationale:** One namespace: a program is always "what account *X* does", and an id already addresses everything on
+the ledger. Accounts' terms were written against a behaviour, so the behaviour can't change under them. The reserved
+system range has no accounts and no rule that creates one, and a token's id is its issuer's (from `[2²⁰, 2³⁰)`), so a
+built-in id never meets an account or a token, and today's refusals (no new account there, no transfer to a missing
+account) already guard it; `[5, 2¹⁶)` stays for system accounts. The range was agreed in review (Hongwei,
+2026-12-13).  
+**Alternatives rejected:** a hash of the code (built-in programs have no code bytes, and 32 bytes on every reference);
+a separate small registry of program numbers (a second namespace, and nowhere for user programs to go); versions under
+one id (an account couldn't know which rules its terms meant).
+
+## PG004 — Programs reach the ledger only through host functions
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A program verifies statements and paths, reads accounts (at a stated height), reads the time, moves its
+own account's tokens, writes its own `held` and storage, creates program accounts and calls others, through a fixed
+list of host functions, and nothing else. It reads current state only, never past blocks. Execution is deterministic
+and all or nothing.  
+**Rationale:** The host functions are most of the code, and they are what a contract engine needs later: built once.
+Current state only, because a node started from a checkpoint has no older blocks.  
+**Alternatives rejected:** built-in programs reaching into the chain's internals (nothing a contract could reuse, and
+no boundary to audit); programs reading past blocks (a joiner couldn't run them).
+
+## PG005 — Chained calls: the caller is who called
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A program calls another program account's method. The callee sees its caller (the signer, or the calling
+program account), never the signer behind a program. A call to an account already on the call stack fails. Depth is
+limited (4 by default). Costs add up along the chain, paid in advance by the signer.  
+**Rationale:** Authority by who called is what the programs need (a distribution created by a bond) and avoids the
+best-known class of contract bugs: a signer's authority used by a program it didn't mean to trust, and re-entry.  
+**Alternatives rejected:** passing the signer through (`tx.origin`); allowing re-entry with guards per program (each
+program would have to get it right).
+
+## PG006 — A missing program refuses the transaction
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A create or call naming a program that doesn't exist, isn't on yet, or is closed to new accounts is
+refused like any invalid record. A chained call that reaches a missing account, an account with no program or an
+unknown method fails the whole transaction, which a leader then leaves out. The record has an `outcome` field, `ok`
+today, so that contracts later can be included as failed, paying their fee, without a format change. Built-in programs
+are never removed; retiring one takes a rule epoch that says what its accounts become. A code account later can't end
+while a live account runs it.  
+**Rationale:** Built-in programs are cheap to run, so a leader can try a call and leave out a failure; contracts won't
+be, so their failures must pay, and the field for it costs nothing now.  
+**Alternatives rejected:** including failed calls now (a fee charged for something the leader could have refused);
+leaving `outcome` out until contracts (a second record format).
+
+## PG007 — A call record carries its effects
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A `T_PROGRAM_CALL` record lists its effects in a fixed order: per account touched, its token deltas, its
+`held`, its storage writes, and each account created (whole) or ended. Full admission recomputes them and refuses a
+block that differs; warm-up applies them to the accounts it holds.  
+**Rationale:** A call's effects come from state that a node warming up from a checkpoint may not hold, so it couldn't
+compute the effect on the accounts it does hold. Transfers carry their amounts, and `T_END_USER` its balances, for the
+same reason. The list also names every account a call touches, lets an indexer follow state without running programs,
+and lets a later engine run calls on different accounts in parallel.  
+**Alternatives rejected:** warm-up running programs (it lacks their inputs); joiners holding every account from the
+start (the checkpoint design is that they don't).
+
+## PG008 — Program accounts pay rent on what they don't hold
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** Program accounts renew like every account, and pay the same size fee (`a + b·x + c·x²`) on their
+attachment, storage counted at its `capacity` (PG015), with no separate coefficient. Renewal takes its fee only from
+native balance above `held`, and `held` is native only (other tokens later, at a rule epoch); anyone may top an
+account up (`fund`). An account that can't pay ends, and its balances, `held` included, go where its `onEnd` says
+(recycle, the creator, or a named account; recycle by default). No program code runs at renewal. The fee and
+native-only `held` were agreed in review (Hongwei, 2026-12-13).  
+**Rationale:** Renewal bounds the ledger's state and makes every byte pay, contracts included, which most ledgers never
+achieved. What an account holds for others must not shrink to pay its rent, and where it goes at the end must be known
+when the account is made, not decided by code.  
+**Alternatives rejected:** program accounts exempt from renewal (state that grows forever); rent taken from held money
+(a bond or a pot that shrinks unseen); an end hook running code (a program run by the renewal timer).
+
+## PG009 — The ledger owns two formats: statements and leaves
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A signed statement is `domain`, `sequence`, `contentHash`, signed by one key in pp's shared signed
+shape: `"pp-ledger:statement" ‖ 00 ‖ u8 1 ‖ LenUtf8 domain ‖ u64 sequence ‖ Bytes32 contentHash ‖ ext area`, with a
+registry-typed signature. Several keys or a threshold would be a new statement version. A leaf is `key`,
+`contentHash` and an optional `amount`; plain and sum trees are binary Merkle trees over leaves sorted by key, SHA-256
+with domain tags. Services sign and commit in these formats.  
+**Rationale:** The ledger can check a fault only in a format it knows. Two small formats let any service's receipts,
+batches and books be checked without the ledger knowing what they mean. The shared signed shape is the one pp's other
+signed records use (pp-specs), so a service has one convention, not a second one for the ledger.  
+**Alternatives rejected:** each service's own formats, checked by its own transaction types (back to PG001's special
+cases).
+
+## PG010 — No wider than the first programs need
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** The slot, the host functions and the formats are only as wide as the four programs need. No engine, no
+deployment, no metering, and nothing for a contract nobody has asked for. The host function list grows when a program
+needs it.  
+**Rationale:** What's fixed now is frozen on the wire with only built-in programs to test it; the narrower it is, the
+less there is to get wrong.  
+**Alternatives rejected:** designing the contract engine now (a choice made before anyone needs it).
+
+## PG011 — Faults are checked by the ledger alone
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A bond is slashed only on equivocation (two statements, one key, domain and sequence), a missed
+commitment (a deadline passed with none in the series), or an unanswered challenge (a statement the ledger was not
+shown in the committed tree in time). Each is checked from signatures, paths, heights and amounts, with no judge. A
+prover gets a share; the rest goes as the bond's terms say.  
+**Rationale:** As [LS004](../ledger-services/DECISIONS.md#ls004--bonds-and-slashing-for-services) found: slashing free
+of judgment, and a challenge turns "it was left out", which can't be proven, into "it wasn't shown", which can.  
+**Alternatives rejected:** a committee or arbiter deciding faults (trust where the point is to need none).
+
+## PG012 — A series commits in order and checks cover when written
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A series commits its periods in order, each before its deadline, so a missed deadline is final and
+provable from the series alone. It may carry cover terms: then a commitment's declared total may not exceed its cover
+accounts' balance in the block that includes it, nor a ratio times its bond's `held`. A commitment that breaks either is
+refused.  
+**Rationale:** Anyone holding others' money (custodians, prepaid service credit) can then prove, at each commitment,
+that what they owe is covered; one that is short can't commit, and a missing commitment is already a fault. Checked
+once, when written, it costs nothing afterwards.  
+**Alternatives rejected:** "uncovered" as a fourth fault proven later (a window where it stands unchallenged); cover
+outside the ledger (a statement no one is bound by).
+
+## PG013 — A distribution's window is its paid rent
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A distribution lives as long as its rent is paid, from the pot's surplus above `held` and any top-up; when
+it ends, what is unclaimed goes where its `onEnd` says. A slash pays each new distribution's rent for a window set in
+the bond's terms (at least a network minimum), charged on the distribution's `capacity` (its bitmap full, PG015), so
+claims don't shorten the window.  
+**Rationale:** Under renewal nothing lives without paying; making the window the paid rent says how long claims stay
+open when the pot is made, and needs no timer.  
+**Alternatives rejected:** "nothing is ever swept" (an account renewal can't keep alive for free); a separate claim
+deadline (a second clock beside the rent).
+
+## PG014 — Nothing runs by itself
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A program runs only when a transaction calls it. Every step that must follow a deadline is a call anyone
+may make after it, by someone with a reason to: the prover's share for a slash, the owner's money for a release, each
+claimant's share for a claim. State that depends on time is computed when read. A bond can't be released while a fault
+against it is provable, so waiting costs only the party at fault. Ending stays with renewal. If an automatic step is
+needed later, a keeper fee in an account's terms comes first; a call the ledger schedules is a new timer (LS003).  
+**Rationale:** Every timer is work for every producer, at a moment no one chose
+([LS003](../ledger-services/DECISIONS.md#ls003--ledger-timers-are-a-short-list-new-ones-paid-when-created)). With an
+incentive on each step and state read lazily, nothing needs to happen at the deadline itself, and a step nobody takes
+leaves the state correct.  
+**Alternatives rejected:** scheduled calls run by leaders now (a timer per program, no one asking for it); steps with no
+one rewarded for taking them (they would rely on goodwill).
+
+## PG015 — Storage is written in ranges; a call doesn't move the full record
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A storage write, in `writeStorage` and in a call's effects, is `key`, `offset`, `bytes`; a whole value
+is offset 0, and a write past a value's end or to a new key fills the gap with zeros. A program account has a
+`capacity`, set at creation: a write that would take storage past it fails, and rent is charged as if storage were at
+capacity. A call doesn't move the account's `blockId`: its state is its last full record (creation or renewal) plus the
+writes since, and it renews once a period however busy it is. Checkpoints stay as they are: one forms only after every
+account whose full record is older than it has renewed, and a joiner replays from the previous one, so it sees every
+live account's full record and the writes since.  
+**Rationale:** A record must grow with what a call changed, not with the account: with full values, each claim on a
+pot over 10 million leaves would repeat a 1.25 MB bitmap, three claims to a block. A range is generic, not a bitmap
+special case. Keeping the full record where it is follows what the miner rules already do in place, and keeps the
+renewal the one place an account is whole, which is what a checkpoint needs. Capacity bounds the zero-fill (a 1-byte
+write at offset 2³⁰ would otherwise allocate a gigabyte) and makes rent known when the account is made, which a pot's
+window needs.  
+**Alternatives rejected:** full values per write (records the size of the account); a diff type per data structure (a
+format per program); a call moving `blockId` (a busy account would never renew, and its state would be spread over
+blocks a checkpoint drops); checkpoints storing each account materialized (a new checkpoint format, where the current
+rule already keeps what a joiner needs); charging each write on the size after it (rent changing as storage fills, so a
+pot's window could shrink).
+
+## PG016 — A large distribution is sharded by subtree when it is made
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** One distribution covers at most `distributionShardLeaves` leaves (2²⁰ by default, per network). A
+commitment carries its tree's depth. Over a deeper tree, the creator passes every node at the shard level (hash and
+sum), checked against the root; each non-zero node becomes a distribution with pot `pot × node sum / total`. The count
+follows from the tree when the pot is made, not chosen ahead.  
+**Rationale:** At 10 million leaves one bitmap is 1.25 MB: over `maxCustomMetaSize`, ≈ 1.49M in fee per period, and a
+1.25 MB hash on every claim. Ten shards of 128 KiB pay ≈ 153K together and hash at most 128 KiB a claim. Sum-tree
+nodes carry their totals, so the split is exact. Nobody knows the number of leaves ahead, and the tree says it. The
+depth is already visible from any path, so stating it reveals nothing new.  
+**Alternatives rejected:** a fixed number of shards in the terms (wrong as the tree grows); one account over any size
+(over the attachment limit); splitting on demand by claimants (more calls and a first-claimant cost, unneeded below
+about 2³⁰ leaves, PG010); stating the leaf count (reveals it exactly, where the depth reveals a power of two).
+
+## PG017 — A claimable leaf binds a key; claims from an account or with the key
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13)  
+**Decision:** A claimable leaf's key is `H(tag ‖ salt ‖ accountId)`, `accountId` pp's Account ID of the claimant's
+key (BLAKE2b-256 of the raw ML-DSA-65 public key, pp-specs `contracts/sharing/CARD.md`). A claim carries the salt
+and either names one of the signer's keys that signed the transaction (paid to the signer's account), or carries the
+public key, a destination and a signature by that key (paid to the destination). Paid once per leaf, recorded by the
+leaf's index.  
+**Rationale:** The salt hides who a leaf is and can change per commitment, so leaves don't link. The Account ID,
+not another hash, lets a service that holds only its users' Account IDs make their leaves. With ML-DSA-65 a
+claim that carries the key is ~9.5 KB (key, its signature, and the transaction's); from an account that already holds
+the key it is ~4.3 KB, since the transaction's signature is the proof. At 10 million claims that is ~43 GB against
+~95 GB. The key-carrying form stays for claimants with no ledger account. Requiring that the named key signed keeps a
+multi-key account's other keys from claiming one key's leaf. An index bitmap is 1.25 MB at 10 million leaves; the
+leaves' 32-byte keys would be 320 MB.  
+**Alternatives rejected:** the key-carrying claim only (twice the block space); the account claim only (no claim
+without a ledger account); recording claimed leaf keys (256 times the bitmap).
