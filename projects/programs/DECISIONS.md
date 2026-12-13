@@ -38,7 +38,11 @@ record; a user program later is the account holding its code. An id names fixed 
 an old id can be closed to new accounts while its accounts keep running. Each program is switched on at an epoch the
 genesis quorum signs. Methods are a `u16` per program.  
 **Rationale:** One namespace: a program is always "what account *X* does", and an id already addresses everything on
-the ledger. Accounts' terms were written against a behaviour, so the behaviour can't change under them.  
+the ledger. Accounts' terms were written against a behaviour, so the behaviour can't change under them. The reserved
+system range has no accounts and no rule that creates one, and a token's id is its issuer's (from `[2²⁰, 2³⁰)`), so a
+built-in id never meets an account or a token, and today's refusals (no new account there, no transfer to a missing
+account) already guard it; `[5, 2¹⁶)` stays for system accounts. The range was agreed in review (Hongwei,
+2026-12-13).  
 **Alternatives rejected:** a hash of the code (built-in programs have no code bytes, and 32 bytes on every reference);
 a separate small registry of program numbers (a second namespace, and nowhere for user programs to go); versions under
 one id (an account couldn't know which rules its terms meant).
@@ -101,9 +105,12 @@ start (the checkpoint design is that they don't).
 
 **Date:** 2026-12-11  
 **Status:** Proposed  
-**Decision:** Program accounts renew like every account. Renewal takes its fee only from native balance above `held`;
-anyone may top an account up (`fund`). An account that can't pay ends, and its balances, `held` included, go where its
-`onEnd` says (recycle, the creator, or a named account; recycle by default). No program code runs at renewal.  
+**Decision:** Program accounts renew like every account, and pay the same size fee (`a + b·x + c·x²`) on their
+attachment, storage included, with no separate coefficient. Renewal takes its fee only from native balance above
+`held`, and `held` is native only (other tokens later, at a rule epoch); anyone may top an account up (`fund`). An
+account that can't pay ends, and its balances, `held` included, go where its `onEnd` says (recycle, the creator, or a
+named account; recycle by default). No program code runs at renewal. The fee and native-only `held` were agreed in
+review (Hongwei, 2026-12-13).  
 **Rationale:** Renewal bounds the ledger's state and makes every byte pay, contracts included, which most ledgers never
 achieved. What an account holds for others must not shrink to pay its rent, and where it goes at the end must be known
 when the account is made, not decided by code.  
@@ -164,8 +171,9 @@ outside the ledger (a statement no one is bound by).
 **Date:** 2026-12-11  
 **Status:** Proposed  
 **Decision:** A distribution lives as long as its rent is paid, from the pot's surplus above `held` and any top-up; when
-it ends, what is unclaimed goes where its `onEnd` says. A slash pays the new distribution's rent for a window set in
-the bond's terms (at least a network minimum).  
+it ends, what is unclaimed goes where its `onEnd` says. A slash pays each new distribution's rent for a window set in
+the bond's terms (at least a network minimum), at the distribution's full size (its bitmap full), so claims don't
+shorten the window.  
 **Rationale:** Under renewal nothing lives without paying; making the window the paid rent says how long claims stay
 open when the pot is made, and needs no timer.  
 **Alternatives rejected:** "nothing is ever swept" (an account renewal can't keep alive for free); a separate claim
@@ -186,3 +194,52 @@ incentive on each step and state read lazily, nothing needs to happen at the dea
 leaves the state correct.  
 **Alternatives rejected:** scheduled calls run by leaders now (a timer per program, no one asking for it); steps with no
 one rewarded for taking them (they would rely on goodwill).
+
+## PG015 — Storage is written in ranges; a call doesn't move the full record
+
+**Date:** 2026-12-13  
+**Status:** Agreed in review (Hongwei, 2026-12-13)  
+**Decision:** A storage write, in `writeStorage` and in a call's effects, is `key`, `offset`, `bytes`; a whole value
+is offset 0, and a write past a value's end or to a new key fills the gap with zeros. A call doesn't move the account's
+`blockId`: its state is its last full record (creation or renewal) plus the writes since, and it renews once a period
+however busy it is.  
+**Rationale:** A record must grow with what a call changed, not with the account: with full values, each claim on a
+pot over 10 million leaves would repeat a 1.25 MB bitmap, three claims to a block. A range is generic, not a bitmap
+special case. Keeping the full record where it is follows what the miner rules already do in place, and keeps the
+renewal the one place an account is whole, which is what a checkpoint needs.  
+**Alternatives rejected:** full values per write (records the size of the account); a diff type per data structure (a
+format per program); a call moving `blockId` (a busy account would never renew, and its state would be spread over
+blocks a checkpoint drops).
+
+## PG016 — A large distribution is sharded by subtree when it is made
+
+**Date:** 2026-12-13  
+**Status:** Agreed in review (Hongwei, 2026-12-13)  
+**Decision:** One distribution covers at most `distributionShardLeaves` leaves (2²⁰ by default, per network). A
+commitment carries its tree's depth. Over a deeper tree, the creator passes every node at the shard level (hash and
+sum), checked against the root; each non-zero node becomes a distribution with pot `pot × node sum / total`. The count
+follows from the tree when the pot is made, not chosen ahead.  
+**Rationale:** At 10 million leaves one bitmap is 1.25 MB: over `maxCustomMetaSize`, ≈ 1.49M in fee per period, and a
+1.25 MB hash on every claim. Ten shards of 128 KiB pay ≈ 153K together and hash at most 128 KiB a claim. Sum-tree
+nodes carry their totals, so the split is exact. Nobody knows the number of leaves ahead, and the tree says it. The
+depth is already visible from any path, so stating it reveals nothing new.  
+**Alternatives rejected:** a fixed number of shards in the terms (wrong as the tree grows); one account over any size
+(over the attachment limit); splitting on demand by claimants (more calls and a first-claimant cost, unneeded below
+about 2³⁰ leaves, PG010); stating the leaf count (reveals it exactly, where the depth reveals a power of two).
+
+## PG017 — A claimable leaf binds a key; claims from an account or with the key
+
+**Date:** 2026-12-13  
+**Status:** Agreed in review (Hongwei, 2026-12-13)  
+**Decision:** A claimable leaf's key is `H(tag ‖ salt ‖ keyHash)`, `keyHash` a fixed hash of the claimant's raw public
+key. A claim carries the salt and either names one of the signer's keys that signed the transaction (paid to the
+signer's account), or carries the public key, a destination and a signature by that key (paid to the destination).
+Paid once per leaf, recorded by the leaf's index.  
+**Rationale:** The salt hides who a leaf is and can change per commitment, so leaves don't link. With ML-DSA-65 a
+claim that carries the key is ~9.5 KB (key, its signature, and the transaction's); from an account that already holds
+the key it is ~4.3 KB, since the transaction's signature is the proof. At 10 million claims that is ~43 GB against
+~95 GB. The key-carrying form stays for claimants with no ledger account. Requiring that the named key signed keeps a
+multi-key account's other keys from claiming one key's leaf. An index bitmap is 1.25 MB at 10 million leaves; the
+leaves' 32-byte keys would be 320 MB.  
+**Alternatives rejected:** the key-carrying claim only (twice the block space); the account claim only (no claim
+without a ledger account); recording claimed leaf keys (256 times the bitmap).

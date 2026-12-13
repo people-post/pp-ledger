@@ -26,8 +26,8 @@ model](../../docs/contracts/WIRE_SCHEMA.md#account--ledger-model)) whose record 
 |---|---|---|
 | `program` | at creation, never changed | the program id the account runs ([§ 3](#3-program-ids-and-methods)) |
 | `terms` | at creation, never changed | the program's parameters for this account, in the program's own format |
-| `held` | by the program | native balance the account holds for others: renewal never takes it ([§ 7](#7-renewal-and-state)) |
-| `storage` | by the program | the account's state, keyed, in the program's own format |
+| `held` | by the program | native balance the account holds for others: renewal never takes it ([§ 7](#7-renewal-and-state)). Native only; other tokens later, at a rule epoch |
+| `storage` | by the program | the account's state, keyed, in the program's own format; written in ranges ([§ 6](#6-effects-in-the-record)) |
 | `onEnd` | at creation, never changed | where the balances go if the account ends: recycle (default), the creator, or a named account |
 
 They live in the account's attachment (`UserAccount.meta`), so the state root covers them through `attachmentHash` as it
@@ -42,9 +42,11 @@ any other, so a light client can check, say, a series' latest root without runni
 
 - **A program id is a `u64` from the account id space**
   ([PG003](DECISIONS.md#pg003--program-ids-share-the-account-id-space)). Built-in programs take reserved system ids,
-  `[2¹⁶, 2²⁰)` (system ids 5 … 2²⁰−1 are reserved today and no rule creates them); a built-in program has no account
-  record, its code is the node's. A user program later is an account holding code, and its id is that account's id. So
-  "program *X*" always means "account *X*'s behaviour".
+  `[2¹⁶, 2²⁰)`; a built-in program has no account record, its code is the node's. System ids 5 … 2²⁰−1 are reserved
+  today and no rule creates them, so a program id there never meets an account or a token (a token's id is its
+  issuer's, from `[2²⁰, 2³⁰)`), and the rules that refuse a new account or a transfer there already guard it.
+  `[5, 2¹⁶)` stays for system accounts. A user program later is an account holding code, and its id is that
+  account's id. So "program *X*" always means "account *X*'s behaviour".
 - **A program id names fixed behaviour.** An account's terms were written against it. A change of behaviour is a new
   id; the old one can be closed to new accounts while the accounts that run it keep running. A consensus bug is fixed
   through a rule epoch, like any rule ([RL006](../release/DECISIONS.md#rl006--a-live-chain-is-read-forever-rules-change-at-a-signed-epoch)).
@@ -84,7 +86,7 @@ A program reaches the ledger only through the **host functions**
 | `readAccount` | an account's keys, balances, and, for a program account, its program, terms, `held` and storage, at the finalized height or the tip, as the rule names ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)) |
 | `now` | the block's height, slot time and epoch, for deadlines read lazily |
 | `transfer` | moves tokens out of the account whose program runs, to any account |
-| `setHeld`, `writeStorage` | the running account's own `held` and storage |
+| `setHeld`, `writeStorage` | the running account's own `held`, and a range of its storage (`key`, `offset`, `bytes`) |
 | `create` | a program account, at the next id the transaction named |
 | `call` | another program account's method ([chained calls](#chained-calls)) |
 | `caller` | who called: the signer, or the program account that called |
@@ -152,6 +154,16 @@ So **a call record carries its effects** ([PG007](DECISIONS.md#pg007--a-call-rec
 order: per account touched, its token deltas, its `held`, its storage writes, and each account created (its whole first
 record) or ended.
 
+**A storage write is a range:** `key`, `offset`, `bytes`
+([PG015](DECISIONS.md#pg015--storage-is-written-in-ranges-a-call-doesnt-move-the-full-record)). A whole value is
+offset 0 and its full length; a write past a value's end, or to a key not there yet, fills the gap with zeros. So a
+record grows with what a call changed, not with the account: setting one bit of a 128 KiB bitmap is a 1-byte write.
+
+**A call doesn't move the account's full record.** The account's `blockId` (where renewal reads its attachment) stays
+where it was, as it does today when the miner rules change an account in place; the account's state is that full
+record plus the writes since. So a busy account still renews once a period, and its full state is never spread over
+blocks a checkpoint drops.
+
 - **Full admission recomputes** the effects and refuses a block whose record differs: nothing is trusted that isn't
   trusted today.
 - **Warm-up applies** the listed effects to the accounts it holds, as it applies a transfer's legs
@@ -180,9 +192,10 @@ renewal.
 - **Windows fit what state keeps.** A program checks only what accounts hold now, so a series keeps its last *K*
   commitments ([§ 9.2](#92-series)), and every deadline that refers to a past commitment (a challenge's, a bond's
   release) lies within *K* periods.
-- **Size is paid for.** The quadratic fee and `maxCustomMetaSize` bound every program's storage. A bitmap of 100,000
-  claims is 12.5 KB. A contract later with large state splits it across accounts; if `c·x²` turns out too steep for
-  storage, it is a parameter per network.
+- **Size is paid for, with the same fee as any attachment.** Program storage pays `a + b·x + c·x²` like every
+  account, with no separate coefficient; it and `maxCustomMetaSize` bound every program's storage. Large state is
+  split across accounts: a distribution over many leaves is split into shards of at most 2²⁰ leaves, a 128 KiB bitmap
+  each ([§ 9.5](#95-distribution)). A contract later does the same.
 
 No new ledger timer: renewal is the one that already runs
 ([LS003](../ledger-services/DECISIONS.md#ls003--ledger-timers-are-a-short-list-new-ones-paid-when-created)); every
@@ -225,12 +238,13 @@ A sequence of commitments by one account, one per period.
 - **Terms:** the owner (the account that commits), the period (in seconds, ⌈s / slotDuration⌉ slots), the deadline after
   a period's end, *K* (how many commitments it keeps, up to a network maximum), and optionally **cover**: the accounts
   whose native balance covers the declared total, and a ratio to a bond.
-- **`commit`** (from the owner): `root`, `total`, for the series' next period, in order. Refused before that period
-  has ended or after its deadline; with cover, refused when `total` exceeds the cover accounts' balance in the block
-  that includes it, or `ratio ×` the bond's `held`. So a party that is short can't commit, and once a deadline passes
-  the series can never commit again: a missed commitment is a fault anyone can prove
+- **`commit`** (from the owner): `root`, `total` and the tree's `depth` (`u8`), for the series' next period, in
+  order. The depth is what a path already shows, and what a distribution needs to shard over the tree. Refused
+  before that period has ended or after its deadline; with cover, refused when `total` exceeds the cover accounts'
+  balance in the block that includes it, or `ratio ×` the bond's `held`. So a party that is short can't commit, and
+  once a deadline passes the series can never commit again: a missed commitment is a fault anyone can prove
   ([PG012](DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)).
-- **Storage:** the next period, and a ring of the last *K* `(period, root, total, height)`.
+- **Storage:** the next period, and a ring of the last *K* `(period, root, total, depth, height)`.
 
 ### 9.3 Bond
 
@@ -249,9 +263,10 @@ Money locked against faults, in `held`.
 | Unanswered challenge | a challenge account | its deadline has passed with no valid answer |
 
 - **`slash`** (anyone): with a proof. It pays the prover's share to the caller's account, and the rest to the named
-  account or into a new distribution: the rent for its window first, the remainder as its `held` pot. The
-  distribution's root is the **last good commitment**: for an unanswered challenge, the newest one before the
-  challenged period; otherwise the newest one. A bond is slashed once.
+  account or into distributions: the rent for their window first, the remainder as their `held` pots. Their root is
+  the **last good commitment**: for an unanswered challenge, the newest one before the challenged period; otherwise
+  the newest one. A tree deeper than a shard is split into one distribution per non-empty subtree
+  ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. A bond is slashed once.
 - **`release`** (the owner): claimable after the release delay past the series' last commitment, with no challenge
   open against it (the challenges it knows are in its storage) and no fault provable (its series not past a deadline).
   A claim, not a timer.
@@ -272,10 +287,53 @@ Money locked against faults, in `held`.
 
 A pot paid out pro rata against a sum-tree root.
 
-- **Terms:** the root and its total; created with the pot in `held` and its rent above it.
-- **`claim`** (anyone): a leaf and its path. Pays `pot × amount / total` to the account the leaf's key names, once per
-  leaf (a bitmap in storage).
+- **Terms:** the root, its total and its depth; created with the pot in `held` and its rent above it.
+- **`claim`**: a leaf and its path. Pays `pot × amount / total` to the leaf's claimant, once per leaf: a bitmap in
+  storage, by the leaf's index, each claim a 1-byte write ([§ 6](#6-effects-in-the-record)).
 - **Lives** as long as its rent is paid; what is unclaimed when it ends goes where its `onEnd` says.
+
+**Shards** ([PG016](DECISIONS.md#pg016--a-large-distribution-is-sharded-by-subtree-when-it-is-made)). One
+distribution covers at most `distributionShardLeaves` leaves (2²⁰ by default: a 128 KiB bitmap). Over a deeper tree,
+the creator (a bond's `slash`) passes every node at the shard level, each a hash and its sum; the ledger checks they
+hash up to the root, and each node with a non-zero sum becomes a distribution of its own, its root that node and its
+pot `pot × node sum / total`. A node with sum 0 (the padding past the last leaf) gets none. The number of shards is
+not chosen ahead: it follows from the tree when the pot is made. Each shard's rent for the window is funded at its
+full size, so claims filling its bitmap don't shorten the window.
+
+| Leaves | Depth | Shards | Nodes the slash passes |
+|---|---|---|---|
+| up to 2²⁰ (1,048,576) | ≤ 20 | 1 (no split) | — |
+| 10 million | 24 | 10 (6 of the 16 nodes are padding) | 640 B |
+| 100 million | 27 | 96 | 5 KB |
+| 1 billion | 30 | 954 | 40 KB, 954 accounts created in one call |
+
+Past about 2³⁰ leaves, a pot could start as one distribution that anyone splits into its two children on demand; not
+built until a user needs it ([PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)).
+
+**Claims** ([PG017](DECISIONS.md#pg017--a-claimable-leaf-binds-a-key-claims-from-an-account-or-with-the-key)). A
+claimable leaf's `key` is `H(tag ‖ salt ‖ keyHash)`: `keyHash` is a fixed hash of the claimant's raw public key (the
+scheme set with the bytes in WIRE_SCHEMA), and the salt, which only the claimant is given, hides who the leaf is and
+can differ per commitment so leaves don't link across them. A claim carries the salt and proves the key one of two ways:
+
+| Claim | Carries | The ledger checks | Pays | Size (ML-DSA-65) |
+|---|---|---|---|---|
+| From a ledger account holding the key | salt, leaf, path, which of the signer's keys | that key signed the transaction, and its hash rebuilds the leaf's key | the signer's account | ~4.3 KB |
+| With the key | salt, leaf, path, the public key, a destination, a signature by that key over the claim | the key's hash rebuilds the leaf's key, and the signature | the destination | ~9.5 KB |
+
+The first is the normal case: the transaction's own signature is the proof, and the key is already on the ledger. The
+second serves a claimant without a ledger account, with anyone paying the fee. A multi-key account claims only with a
+key that signed, so its other keys can't claim a leaf that is one key's alone.
+
+**Size at scale.** A pot over 10 million leaves, everyone claiming:
+
+| What | Size |
+|---|---|
+| Claimed leaves | 10 shard accounts, at most 128 KiB each: 1.25 MB in all |
+| The slash | 640 B of nodes (16, 6 of them padding), and 10 accounts created with their terms; storage starts empty |
+| A claim's effects | ~70 B: one 1-byte write and two token moves |
+| Hashing per claim | at most 128 KiB (the shard's attachment), at most ~120 MiB per full block |
+| Renewal, per period | the 10 shards re-recorded, at most 1.25 MB; fee ≈ 153K units at the minimum coefficients (16,513 for a full shard, against ≈ 1.49M for one unsharded 1.25 MB account) |
+| The claims | ~43 GB and ~20 hours of full blocks if all claim from ledger accounts; up to ~95 GB with the key |
 
 ## 10. Contracts later
 
@@ -314,12 +372,20 @@ epoch boundary like any config:
 | *K*, a series' commitments kept (maximum) | 30 |
 | A challenge's minimum deposit | 100 × `minFeeCoefficients[0]` |
 | A challenge's answer window | one series period |
+| `distributionShardLeaves`, the most leaves one distribution covers | 2²⁰ |
 | The cost table | one entry per method, set with the implementation |
 
-## 13. Open for review
+## 13. Settled in review
 
-1. Whether a program account should be able to hold tokens other than native in `held` (a bond in a custom token).
-   Proposed: native only at first.
-2. The built-in id range: `[2¹⁶, 2²⁰)`, or another part of the reserved system ids.
-3. Whether the size fee's `c·x²` term needs a separate value for program storage.
-4. The effects' encoding: full storage values per write, or a diff for bitmaps.
+Hongwei, 2026-12-13:
+
+1. `held` is native only; other tokens later, at a rule epoch
+   ([PG008](DECISIONS.md#pg008--program-accounts-pay-rent-on-what-they-dont-hold)).
+2. Built-in programs take `[2¹⁶, 2²⁰)` ([PG003](DECISIONS.md#pg003--program-ids-share-the-account-id-space)).
+3. Program storage pays the same size fee as any attachment, with no separate coefficient (PG008).
+4. Storage writes are ranges, and a call doesn't move the account's full record
+   ([PG015](DECISIONS.md#pg015--storage-is-written-in-ranges-a-call-doesnt-move-the-full-record)); a large
+   distribution is sharded by subtree
+   ([PG016](DECISIONS.md#pg016--a-large-distribution-is-sharded-by-subtree-when-it-is-made)); claims come from an
+   account holding the key or carry the key
+   ([PG017](DECISIONS.md#pg017--a-claimable-leaf-binds-a-key-claims-from-an-account-or-with-the-key)).
