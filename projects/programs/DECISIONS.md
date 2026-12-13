@@ -6,7 +6,7 @@ When a part ships, promote it into `docs/contracts/` and mark the entry **supers
 ## PG001 — Generic programs, two users each
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** What the ledger runs for services is a few generic programs: a series of commitments, a bond, a
 challenge and a distribution. None is named after a service or knows one; a program is added only when at least two
 kinds of service need it, and what only one needs stays in that service's own software.  
@@ -21,7 +21,7 @@ one).
 ## PG002 — Two transactions, not one per feature
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** `T_PROGRAM_CREATE` (24) creates a program account and `T_PROGRAM_CALL` (25) calls one. Every program and
 method goes through them. Types 0–23 stay as they are.  
 **Rationale:** New programs then need no new transaction type, and contracts later use the same two. Moving the
@@ -32,7 +32,7 @@ other existing types into programs (a wire change for no gain).
 ## PG003 — Program ids share the account id space
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A program id is a `u64` account id. Built-in programs take reserved system ids, `[2¹⁶, 2²⁰)`, with no
 record; a user program later is the account holding its code. An id names fixed behaviour: a change is a new id, and
 an old id can be closed to new accounts while its accounts keep running. Each program is switched on at an epoch the
@@ -50,7 +50,7 @@ one id (an account couldn't know which rules its terms meant).
 ## PG004 — Programs reach the ledger only through host functions
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A program verifies statements and paths, reads accounts (at a stated height), reads the time, moves its
 own account's tokens, writes its own `held` and storage, creates program accounts and calls others, through a fixed
 list of host functions, and nothing else. It reads current state only, never past blocks. Execution is deterministic
@@ -63,7 +63,7 @@ no boundary to audit); programs reading past blocks (a joiner couldn't run them)
 ## PG005 — Chained calls: the caller is who called
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A program calls another program account's method. The callee sees its caller (the signer, or the calling
 program account), never the signer behind a program. A call to an account already on the call stack fails. Depth is
 limited (4 by default). Costs add up along the chain, paid in advance by the signer.  
@@ -75,7 +75,7 @@ program would have to get it right).
 ## PG006 — A missing program refuses the transaction
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A create or call naming a program that doesn't exist, isn't on yet, or is closed to new accounts is
 refused like any invalid record. A chained call that reaches a missing account, an account with no program or an
 unknown method fails the whole transaction, which a leader then leaves out. The record has an `outcome` field, `ok`
@@ -90,7 +90,7 @@ leaving `outcome` out until contracts (a second record format).
 ## PG007 — A call record carries its effects
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A `T_PROGRAM_CALL` record lists its effects in a fixed order: per account touched, its token deltas, its
 `held`, its storage writes, and each account created (whole) or ended. Full admission recomputes them and refuses a
 block that differs; warm-up applies them to the accounts it holds.  
@@ -104,7 +104,7 @@ start (the checkpoint design is that they don't).
 ## PG008 — Program accounts pay rent on what they don't hold
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** Program accounts renew like every account, and pay the same size fee (`a + b·x + c·x²`) on their
 attachment, storage counted at its `capacity` (PG015), with no separate coefficient. Renewal takes its fee only from
 native balance above `held`, and `held` is native only (other tokens later, at a rule epoch); anyone may top an
@@ -120,7 +120,7 @@ when the account is made, not decided by code.
 ## PG009 — The ledger owns two formats: statements and leaves
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A signed statement is `domain`, `sequence`, `contentHash`, signed by one key in pp's shared signed
 shape: `"pp-ledger:statement" ‖ 00 ‖ u8 1 ‖ LenUtf8 domain ‖ u64 sequence ‖ Bytes32 contentHash ‖ ext area`, with a
 registry-typed signature. Several keys or a threshold would be a new statement version. A leaf is `key`,
@@ -135,7 +135,7 @@ cases).
 ## PG010 — No wider than the first programs need
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** The slot, the host functions and the formats are only as wide as the four programs need. No engine, no
 deployment, no metering, and nothing for a contract nobody has asked for. The host function list grows when a program
 needs it.  
@@ -146,7 +146,7 @@ less there is to get wrong.
 ## PG011 — Faults are checked by the ledger alone
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A bond is slashed only on equivocation (two statements, one key, domain and sequence), a missed
 commitment (a deadline passed with none in the series), or an unanswered challenge (a statement the ledger was not
 shown in the committed tree in time). Each is checked from signatures, paths, heights and amounts, with no judge. A
@@ -158,7 +158,7 @@ of judgment, and a challenge turns "it was left out", which can't be proven, int
 ## PG012 — A series commits in order and checks cover when written
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A series commits its periods in order, each before its deadline, so a missed deadline is final and
 provable from the series alone. It may carry cover terms: then a commitment's declared total may not exceed its cover
 accounts' balance in the block that includes it, nor a ratio times its bond's `held`. A commitment that breaks either is
@@ -172,7 +172,7 @@ outside the ledger (a statement no one is bound by).
 ## PG013 — A distribution's window is its paid rent
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A distribution lives as long as its rent is paid, from the pot's surplus above `held` and any top-up; when
 it ends, what is unclaimed goes where its `onEnd` says. A slash pays each new distribution's rent for a window set in
 the bond's terms (at least a network minimum), charged on the distribution's `capacity` (its bitmap full, PG015), so
@@ -185,7 +185,7 @@ deadline (a second clock beside the rent).
 ## PG014 — Nothing runs by itself
 
 **Date:** 2026-12-11  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A program runs only when a transaction calls it. Every step that must follow a deadline is a call anyone
 may make after it, by someone with a reason to: the prover's share for a slash, the owner's money for a release, each
 claimant's share for a claim. State that depends on time is computed when read. A bond can't be released while a fault
@@ -201,7 +201,7 @@ one rewarded for taking them (they would rely on goodwill).
 ## PG015 — Storage is written in ranges; a call doesn't move the full record
 
 **Date:** 2026-12-13  
-**Status:** Agreed in review (Hongwei, 2026-12-13)  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A storage write, in `writeStorage` and in a call's effects, is `key`, `offset`, `bytes`; a whole value
 is offset 0, and a write past a value's end or to a new key fills the gap with zeros. A program account has a
 `capacity`, set at creation: a write that would take storage past it fails, and rent is charged as if storage were at
@@ -224,7 +224,7 @@ pot's window could shrink).
 ## PG016 — A large distribution is sharded by subtree when it is made
 
 **Date:** 2026-12-13  
-**Status:** Agreed in review (Hongwei, 2026-12-13)  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** One distribution covers at most `distributionShardLeaves` leaves (2²⁰ by default, per network). A
 commitment carries its tree's depth. Over a deeper tree, the creator passes every node at the shard level (hash and
 sum), checked against the root; each non-zero node becomes a distribution with pot `pot × node sum / total`. The count
@@ -240,7 +240,7 @@ about 2³⁰ leaves, PG010); stating the leaf count (reveals it exactly, where t
 ## PG017 — A claimable leaf binds a key; claims from an account or with the key
 
 **Date:** 2026-12-13  
-**Status:** Agreed in review (Hongwei, 2026-12-13)  
+**Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** A claimable leaf's key is `H(tag ‖ salt ‖ accountId)`, `accountId` pp's Account ID of the claimant's
 key (BLAKE2b-256 of the raw ML-DSA-65 public key, pp-specs `contracts/sharing/CARD.md`). A claim carries the salt
 and either names one of the signer's keys that signed the transaction (paid to the signer's account), or carries the

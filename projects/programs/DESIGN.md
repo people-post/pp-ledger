@@ -1,8 +1,8 @@
 # Programs — design
 
 Rules the ledger runs on accounts, built in today and the slot where contracts go later. Decisions are in
-[DECISIONS.md](DECISIONS.md) (PG), status in [CURRENT_STATE.md](CURRENT_STATE.md). This is a proposal for review:
-nothing here is built.
+[DECISIONS.md](DECISIONS.md) (PG), status in [CURRENT_STATE.md](CURRENT_STATE.md). Accepted (Hongwei, 2026-12-13);
+nothing here is built yet.
 
 ## 1. Why
 

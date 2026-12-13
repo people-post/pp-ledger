@@ -2,7 +2,7 @@
 
 Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DESIGN.md](DESIGN.md).
 
-- [ ] **pg0** Design: program accounts, two transactions, host functions, effects, rent, the shared formats, the four
+- [x] **pg0** Design: program accounts, two transactions, host functions, effects, rent, the shared formats, the four
   programs (this folder)
 - [ ] **pg1** The slot: the program account in the attachment, `T_PROGRAM_CREATE`, `T_PROGRAM_CALL` with `outcome` and
   `effects`, host functions, chained calls, Full recompute and warm-up apply, ranged writes within `capacity`, renewal

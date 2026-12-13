@@ -65,9 +65,9 @@ check their own inclusion (LS005); a bond slashed when a proof fails (LS004); an
 non-custodial channels need (LS006). The unit question (`pp_credit` against the ledger token) is the program's NS009.
 The bank's own interface is pp-specs [programs/bank](https://github.com/people-post/pp-specs/tree/main/programs/bank).
 
-### 4.1 The bond (LS004, proposed)
+### 4.1 The bond (LS004)
 
-> Revised by [programs](../programs/DESIGN.md) (proposed 2026-12-11): the checks below are built as generic programs
+> Superseded by [programs](../programs/DESIGN.md) (accepted 2026-12-13): the checks below are built as generic programs
 > (a series, a bond, a challenge, a distribution) behind two transactions, not as the seven types named at the end.
 
 A bond is money a bank locks on the ledger as its guarantee: the ledger takes it when anyone proves the bank cheated.
