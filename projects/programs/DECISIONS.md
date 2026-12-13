@@ -274,13 +274,18 @@ challenger's period checked by the signer's own claim (two parties' word against
 **Status:** Accepted (Hongwei, 2026-12-13)  
 **Decision:** The ledger fixes the keys of the leaves it checks: a statement's leaf is `0x01 ‖ H(tag ‖ domain ‖
 sequence)` with the statement's `contentHash` and no amount; a claimable leaf is `0x02 ‖ H(tag ‖ salt ‖ accountId)`
-with its amount. Other prefixes are kept for the ledger. A leaf without an amount adds 0 to a sum.  
+with its amount. `0x80`–`0xFF` are a service's own leaves (its own key bytes, an amount or none): the ledger checks
+only their order and sum, a `holds` challenge reaches them, and none is claimable. `0x03`–`0x7F` are kept for the
+ledger. A leaf without an amount adds 0 to a sum.  
 **Rationale:** An answer must reach one leaf the ledger can name from the statement alone, or a signer could point at
 another. The prefix keeps each kind in its own run of the sorted tree, so one root per period holds both a service's
 statements and the balances it owes: the total is the balances', and a run of statements sums to 0 and costs a
 distribution no shard.  
+A service's range lets it commit what the ledger has no kind for (an amount owed to someone with no key the ledger
+could check) in the same tree, without a ledger prefix named after it.  
 **Alternatives rejected:** leaf keys left to each service (the ledger couldn't tell which leaf answers); two roots per
-commitment (a wider series for one user's sake).
+commitment (a wider series for one user's sake); a ledger prefix per service's leaf kind (special cases in the
+ledger's table, PG001).
 
 ## PG020 — A statement can name a leaf, and be held to it
 

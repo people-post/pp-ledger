@@ -248,10 +248,13 @@ and commits off the ledger, and gets the ledger's checks for free.
   |---|---|---|---|---|
   | `0x01` | a statement | `0x01 ‖ H("pp-ledger/statement-leaf/v1" ‖ LenUtf8 domain ‖ u64 sequence)` | the statement's | none |
   | `0x02` | a claimable leaf | `0x02 ‖ H("pp-ledger/claim-leaf/v1" ‖ salt ‖ accountId)` ([§ 9.5](#95-distribution)) | the service's | the amount owed |
+  | `0x80`–`0xFF` | a service's own leaf | the prefix, then the service's own bytes | the service's | the amount owed, or none |
 
-  Other prefixes are the ledger's, kept for later kinds. Statement leaves add nothing to a sum, so one tree holds a
-  period's statements and its balances: the total is still the balances', and a subtree holding only statements sums
-  to 0, so a distribution gives it no shard.
+  `0x03`–`0x7F` are the ledger's, kept for later kinds. A service's own leaves are for what the ledger needn't name: it
+  checks only their order and their sum; a statement can name one and a `holds` challenge reach it (below), but no one
+  can claim it: its share of a pot stays there until the pot ends.
+  Statement leaves add nothing to a sum, so one tree holds a period's statements and its balances: the total is still
+  the balances', and a subtree holding only statements sums to 0, so a distribution gives it no shard.
 - **A statement can name a leaf** ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)):
   its `contentHash` is `H("pp-ledger/leaf-statement/v1" ‖ key ‖ u64 amount ‖ Bytes32 other)`, `other` the service's
   (the hash of what the statement is about). It says "after this, leaf `key` holds `amount`", and a challenge can hold
@@ -350,8 +353,8 @@ Money locked against faults, in `held`.
 A pot paid out pro rata against a sum-tree root.
 
 - **Terms:** the root, its total and its depth; created with the pot in `held` and its rent above it.
-- **`claim`**: a leaf and its path. Pays `pot × amount / total` to the leaf's claimant, once per leaf: a bitmap in
-  storage, by the leaf's index, each claim a 1-byte write ([§ 6](#6-effects-in-the-record)).
+- **`claim`**: a claimable (`0x02`) leaf and its path. Pays `pot × amount / total` to the leaf's claimant, once per
+  leaf: a bitmap in storage, by the leaf's index, each claim a 1-byte write ([§ 6](#6-effects-in-the-record)).
 - **Lives** as long as its rent is paid; what is unclaimed when it ends goes where its `onEnd` says.
 
 **Shards** ([PG016](DECISIONS.md#pg016--a-large-distribution-is-sharded-by-subtree-when-it-is-made)). One
