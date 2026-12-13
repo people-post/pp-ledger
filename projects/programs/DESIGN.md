@@ -504,7 +504,7 @@ Amended, Hongwei, 2026-12-13, from a first user's formats:
 8. Cover is pledged by the accounts that give it
    ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)).
 
-Settled while building the slot (pg1), 2026-12-13; items 9–11 wait for Hongwei's word:
+Settled while building the slot (pg1), 2026-12-13; items 9–11 accepted by Hongwei the same day:
 
 9. The leader fills a call's `outcome` and `effects`; the signer signs the call without them
    ([PG022](DECISIONS.md#pg022--the-leader-fills-a-calls-outcome-and-effects)).

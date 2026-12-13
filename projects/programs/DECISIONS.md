@@ -307,7 +307,7 @@ service's own rule, not the ledger's, for now).
 
 **Date:** 2026-12-13  
 **Status:** Accepted (Hongwei, 2026-12-13)  
-**Amended:** 2026-12-13, in pg1 (proposed): the pledge is recorded on both sides.  
+**Amended:** 2026-12-13, in pg1 (accepted, Hongwei, 2026-12-13): the pledge is recorded on both sides.  
 **Decision:** An ordinary account pledges itself to one program account at a time, by its own call: a `pledgedTo` field
 the ledger changes in place, set only while it has no pledge that counts, and cleared by the account. The program
 account lists the accounts pledged to it (`pledges`, within its `capacity`), and a pledge counts only while both sides
@@ -332,7 +332,7 @@ but still an index to find the pledgers).
 ## PG022 — The leader fills a call's outcome and effects
 
 **Date:** 2026-12-13  
-**Status:** Proposed (settled while building pg1)  
+**Status:** Accepted (Hongwei, 2026-12-13; settled while building pg1)  
 **Decision:** A `T_PROGRAM_CALL` is signed without `outcome` and `effects`: the signing message is the call with both
 empty. The slot leader runs it on its draft of the block and puts them in the record; a call that waits for a later
 block is run again there. Full admission recomputes and refuses a record whose effects differ by a byte; a node
@@ -348,7 +348,7 @@ and a record no longer says what it did on its own).
 ## PG023 — A call can pay into the account it calls
 
 **Date:** 2026-12-13  
-**Status:** Proposed (settled while building pg1)  
+**Status:** Accepted (Hongwei, 2026-12-13; settled while building pg1)  
 **Decision:** `T_PROGRAM_CALL` carries `amount`: native tokens that move from the signer to the called account before
 the method runs. A chained `call` carries `value` the same way, from the calling account's own balance above its
 `held`. The method sees what it was paid (`value`).  
