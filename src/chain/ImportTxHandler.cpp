@@ -60,11 +60,12 @@ Ledger::Record ImportTxHandler::makeRecord(const StateSnapshot::Account& account
 chain_tx::Roe<AccountBuffer::Account> ImportTxHandler::entering(const StateSnapshot::Account& old,
                                                                 const ImportProgress& progress,
                                                                 const BlockChainConfig& config, uint64_t blockId) {
-  AccountBuffer::Account account;
-  account.id = old.id;
-  account.wallet = old.wallet;
-  account.blockId = blockId;
-  account.attachmentHash = AccountBuffer::attachmentHashOf(old.attachment);
+  // A program account comes with its state (projects/programs).
+  auto made = AccountBuffer::makeAccount(old.id, blockId, old.wallet, old.attachment);
+  if (!made) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Imported account: " + made.error().message);
+  }
+  AccountBuffer::Account account = std::move(made.value());
   // Slots and epochs of the old network mean nothing under the new genesis time.
   account.wallet.miner.lastProducedSlot = 0;
   account.wallet.miner.missedDue = 0;

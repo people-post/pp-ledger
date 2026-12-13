@@ -38,6 +38,8 @@ constexpr int32_t E_TX_TRANSFER = 65;
 constexpr int32_t E_TX_IDEMPOTENCY = 66;
 constexpr int32_t E_TX_VALIDATION_TIMESPAN = 67;
 constexpr int32_t E_TX_TIME_OUTSIDE_WINDOW = 68;
+/** A program refused a creation or a call failed (projects/programs): nothing of it is kept. */
+constexpr int32_t E_TX_PROGRAM = 69;
 
 constexpr int32_t E_LEDGER_WRITE = 80;
 constexpr int32_t E_LEDGER_READ = 81;

@@ -90,6 +90,9 @@ Meta Wallet::ltsToMeta() const {
   if (!domain.empty()) {
     j.set("domain", domain);
   }
+  if (pledgedTo != 0) {
+    j.setJsonUInt("pledgedTo", pledgedTo);
+  }
   return j;
 }
 

@@ -34,7 +34,25 @@ std::string AccountBuffer::accountLeafHash(const Account& account) {
   std::ostringstream oss(std::ios::binary);
   OutputArchive ar(oss);
   ar & account.id & account.wallet & account.blockId & account.attachmentHash;
-  return utl::sha256Raw(std::string("pp-ledger/account-leaf/v3") + oss.str());
+  return utl::sha256Raw(std::string("pp-ledger/account-leaf/v4") + oss.str());
+}
+
+AccountBuffer::Roe<AccountBuffer::Account> AccountBuffer::makeAccount(uint64_t id, uint64_t blockId,
+                                                                      const Client::Wallet& wallet,
+                                                                      const std::string& attachment) {
+  Account account;
+  account.id = id;
+  account.blockId = blockId;
+  account.wallet = wallet;
+  account.attachmentHash = attachmentHashOf(attachment);
+  if (ProgramAccount::isAttachment(attachment)) {
+    auto program = std::make_shared<ProgramAccount>();
+    if (!program->ltsFromString(attachment)) {
+      return Error(E_INPUT, "Account " + std::to_string(id) + " carries a program attachment that does not read");
+    }
+    account.program = std::move(program);
+  }
+  return account;
 }
 
 void AccountBuffer::setLeaves(AccountStateTree& tree, const Account& account) {
@@ -147,6 +165,32 @@ AccountBuffer::Roe<void> AccountBuffer::setRecovery(uint64_t accountId, const Cl
   return {};
 }
 
+AccountBuffer::Roe<void> AccountBuffer::setPledgedTo(uint64_t accountId, uint64_t programAccountId) {
+  auto accountRoe = mutableAccount(accountId);
+  if (!accountRoe) {
+    return accountRoe.error();
+  }
+  Account& account = *accountRoe.value();
+  account.wallet.pledgedTo = programAccountId;
+  touchTree(account);
+  return {};
+}
+
+AccountBuffer::Roe<void> AccountBuffer::setProgramState(uint64_t accountId, ProgramAccount state) {
+  auto accountRoe = mutableAccount(accountId);
+  if (!accountRoe) {
+    return accountRoe.error();
+  }
+  Account& account = *accountRoe.value();
+  if (!account.program) {
+    return Error(E_ACCOUNT, "Account " + std::to_string(accountId) + " runs no program");
+  }
+  account.attachmentHash = attachmentHashOf(state.ltsToString());
+  account.program = std::make_shared<const ProgramAccount>(std::move(state));
+  touchTree(account);
+  return {};
+}
+
 std::vector<uint64_t> AccountBuffer::applyDueRecoveries(uint64_t epoch) {
   std::vector<uint64_t> due;
   for (const auto& [id, account] : mAccounts_) {
@@ -197,7 +241,7 @@ void AccountBuffer::recordUndo(uint64_t id) {
 }
 
 void AccountBuffer::beginOverlay() {
-  journals_.push_back(Journal{stateTree_.clone(), {}, idempotencyKeys_, draftTags_, {}});
+  journals_.push_back(Journal{stateTree_.clone(), {}, idempotencyKeys_, draftTags_, draftEnded_, {}});
 }
 
 void AccountBuffer::commitOverlay() {
@@ -243,6 +287,7 @@ void AccountBuffer::rollbackOverlay() {
   stateTree_ = std::move(journal.tree);
   idempotencyKeys_ = std::move(journal.idempotencyKeys);
   draftTags_ = std::move(journal.draftTags);
+  draftEnded_ = std::move(journal.draftEnded);
 }
 
 bool AccountBuffer::hasAccount(uint64_t id) const {
@@ -314,6 +359,7 @@ AccountBuffer::Roe<void> AccountBuffer::add(const Account& account) {
 
   recordUndo(account.id);
   mAccounts_[account.id] = account;
+  draftEnded_.erase(account.id);
   touchTree(account);
   return {};
 }
@@ -334,7 +380,7 @@ AccountBuffer::Roe<void> AccountBuffer::seedFromCommittedIfMissing(const Account
   if (hasAccount(accountId)) {
     return {};
   }
-  if (!committed.hasAccount(accountId)) {
+  if (endedInDraft(accountId) || !committed.hasAccount(accountId)) {
     return Error(E_ACCOUNT, "Account not found: " + std::to_string(accountId));
   }
 
@@ -620,25 +666,34 @@ AccountBuffer::Roe<void> AccountBuffer::transferBalance(uint64_t fromId, uint64_
   return {};
 }
 
-AccountBuffer::Roe<void> AccountBuffer::writeOff(uint64_t accountId) {
+AccountBuffer::Roe<void> AccountBuffer::writeOff(uint64_t accountId, uint64_t toId) {
+  if (toId == accountId) {
+    return Error(E_INPUT, "An ended account's balances go to another account");
+  }
   auto accountRoe = mutableAccount(accountId);
   if (!accountRoe) {
     return Error(E_ACCOUNT, "Account not found: " + std::to_string(accountId));
   }
-  if (auto recycleRoe = mutableAccount(ID_RECYCLE); !recycleRoe) {
-    return Error(E_ACCOUNT, "Recycle account not found: " + std::to_string(ID_RECYCLE));
+  if (auto toRoe = mutableAccount(toId); !toRoe) {
+    return Error(E_ACCOUNT,
+                 (toId == ID_RECYCLE ? "Recycle account not found: " : "Account not found: ") + std::to_string(toId));
   }
 
   const std::map<uint64_t, int64_t> balances = mAccounts_.at(accountId).wallet.mBalances;
-  Account& recycle = mAccounts_.at(ID_RECYCLE);
+  Account& to = mAccounts_.at(toId);
 
   for (const auto& [tokenId, amount] : balances) {
-    if (amount > 0) {
-      recycle.wallet.mBalances[tokenId] += amount;
+    if (amount <= 0) {
+      continue;
     }
+    int64_t& balance = to.wallet.mBalances[tokenId];
+    if (balance > INT64_MAX - amount) {
+      return Error(E_INPUT, "An ended account's balance would overflow account " + std::to_string(toId));
+    }
+    balance += amount;
   }
 
-  touchTree(recycle);
+  touchTree(to);
   remove(accountId);
   return {};
 }
@@ -667,6 +722,7 @@ void AccountBuffer::clear() {
   stateTree_ = AccountStateTree{};
   idempotencyKeys_.clear();
   draftTags_.clear();
+  draftEnded_.clear();
 }
 
 bool AccountBuffer::hasDraftTag(const std::string& tag) const {
@@ -683,6 +739,10 @@ bool AccountBuffer::hasIdempotencyKey(const IdempotencyKey& key) const {
 
 void AccountBuffer::addIdempotencyKey(const IdempotencyKey& key) {
   idempotencyKeys_.insert(key);
+}
+
+void AccountBuffer::markEndedInDraft(uint64_t accountId) {
+  draftEnded_.insert(accountId);
 }
 
 void AccountBuffer::reset() {

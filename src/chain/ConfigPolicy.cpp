@@ -1,7 +1,12 @@
 #include "ledger/chain/ConfigPolicy.h"
 #include "ledger/chain/ErrorCodes.h"
 
+#include "ledger/client/AccountIds.h"
+
+#include <algorithm>
+#include <limits>
 #include <string>
+#include <utility>
 
 namespace pp::ledger::chain_tx {
 
@@ -44,6 +49,63 @@ Roe<void> validateBlockLimits(const BlockChainConfig& config) {
                                                    std::to_string(config.maxCustomMetaSize) + ") + " +
                                                    std::to_string(kRecordOverheadBytes + kBlockOverheadBytes) +
                                                    " bytes of keys, signatures and header");
+  }
+  return {};
+}
+
+Roe<void> validatePrograms(const ProgramsConfig& programs) {
+  auto invalid = [](const std::string& why) { return TxError(chain_err::E_TX_VALIDATION, "Programs: " + why); };
+  auto ascending = [](const std::vector<uint64_t>& ids) {
+    return std::adjacent_find(ids.begin(), ids.end(), std::greater_equal<>()) == ids.end();
+  };
+  if (!ascending(programs.enabled) || !ascending(programs.closed)) {
+    return invalid("program ids are listed ascending, each once");
+  }
+  for (uint64_t id : programs.enabled) {
+    if (!AccountIds::isBuiltInProgram(id)) {
+      return invalid(std::to_string(id) + " is not a built-in program id");
+    }
+  }
+  for (uint64_t id : programs.closed) {
+    if (!programs.isEnabled(id)) {
+      return invalid("program " + std::to_string(id) + " is closed but not on");
+    }
+  }
+  if (programs.maxCallDepth < 1 || programs.maxCallDepth > kMaxProgramCallDepth) {
+    return invalid("maxCallDepth must be between 1 and " + std::to_string(kMaxProgramCallDepth));
+  }
+  if (programs.maxPledges > kMaxProgramPledges) {
+    return invalid("maxPledges must be at most " + std::to_string(kMaxProgramPledges));
+  }
+  for (size_t i = 0; i < programs.costs.size(); ++i) {
+    const ProgramMethodCost& entry = programs.costs[i];
+    if (!programs.isEnabled(entry.program)) {
+      return invalid("a cost names program " + std::to_string(entry.program) + ", which is not on");
+    }
+    if (entry.cost > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+      return invalid("a cost is out of range");
+    }
+    if (i > 0) {
+      const ProgramMethodCost& before = programs.costs[i - 1];
+      if (std::pair(before.program, before.method) >= std::pair(entry.program, entry.method)) {
+        return invalid("costs are listed by program then method, each once");
+      }
+    }
+  }
+  return {};
+}
+
+Roe<void> validateProgramsChange(const ProgramsConfig& next, const ProgramsConfig& current) {
+  for (uint64_t id : current.enabled) {
+    if (!next.isEnabled(id)) {
+      return TxError(chain_err::E_TX_VALIDATION, "Program " + std::to_string(id) + " is on and stays on");
+    }
+  }
+  for (uint64_t id : current.closed) {
+    if (!next.isClosed(id)) {
+      return TxError(chain_err::E_TX_VALIDATION,
+                     "Program " + std::to_string(id) + " is closed to new accounts and stays closed");
+    }
   }
   return {};
 }

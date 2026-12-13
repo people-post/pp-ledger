@@ -20,8 +20,8 @@ namespace pp::ledger {
  */
 struct StateSnapshot {
   // 2: the predecessor carries block `height`'s header (B037); 3: config.finalitySeconds; 4: the miner
-  // state carries the producer key
-  constexpr static const uint32_t VERSION = 4;
+  // state carries the producer key; 5: config.programs and the wallet's `pledgedTo`
+  constexpr static const uint32_t VERSION = 5;
 
   /** Where the state comes from: the old network and its block at `height`. */
   using Predecessor = ChainPredecessor;

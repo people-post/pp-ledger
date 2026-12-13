@@ -56,3 +56,8 @@ add_executable(test_role_runner test_role_runner.cpp)
 target_link_libraries(test_role_runner PRIVATE pp_server pp_testing GTest::gtest_main)
 # A broken stop hangs rather than fails (the run cannot be ended from the test): a timeout names it.
 gtest_discover_tests(test_role_runner PROPERTIES TIMEOUT 60)
+
+# The slot leader and program calls (projects/programs pg1), with a program that exists only in tests.
+add_executable(test_miner_programs test_miner_programs.cpp)
+target_link_libraries(test_miner_programs PRIVATE pp_server pp_testing GTest::gtest_main)
+gtest_discover_tests(test_miner_programs)

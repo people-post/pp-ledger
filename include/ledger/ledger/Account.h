@@ -115,20 +115,27 @@ struct Wallet {
    * chain-owned and never changed; free again when the account ends.
    */
   std::string domain;
+  /**
+   * The program account this account is pledged to (projects/programs PG021); 0: none. Chain-owned,
+   * changed in place: set and cleared only by the account's own call to that program account, one at
+   * a time. A pledge moves no money, and counts only while that account lists this one back.
+   */
+  uint64_t pledgedTo{0};
 
   /** Every field, including any added later: renewals rely on it (chain_tx::renewalChangedWalletField). */
   bool operator==(const Wallet& other) const = default;
 
   template <typename Archive>
   void serialize(Archive& ar) {
-    ar & mBalances & publicKeys & minSignatures & keyType & miner & recovery & domain;
+    ar & mBalances & publicKeys & minSignatures & keyType & miner & recovery & domain & pledgedTo;
   }
 
   Meta ltsToMeta() const;
 };
 
 struct UserAccount {
-  constexpr static const uint32_t VERSION = 5;
+  // 6: the wallet carries `pledgedTo` (projects/programs)
+  constexpr static const uint32_t VERSION = 6;
 
   Wallet wallet;
   std::string meta;

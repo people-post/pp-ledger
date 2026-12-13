@@ -21,7 +21,9 @@ struct AccountIds {
   /**
    * Account id ranges:
    *   [0, ID_FIRST_ISSUED)              system accounts — protocol-owned, created only in
-   *                                     the genesis block; never terminated, renew fee-free
+   *                                     the genesis block; never terminated, renew fee-free;
+   *                                     [ID_FIRST_PROGRAM, ID_FIRST_ISSUED) are built-in
+   *                                     programs' ids, which have no account
    *   [ID_FIRST_ISSUED, ID_FIRST_USER)  issued accounts — created by the registrar after
    *                                     genesis (e.g. token issuers, genesis miners)
    *   [ID_FIRST_USER, ID_LIMIT)         user accounts
@@ -36,7 +38,15 @@ struct AccountIds {
   /** Every account id is below this; state-tree keys from here up are domains' (projects/domains). */
   constexpr static uint64_t ID_LIMIT = 1ULL << 63;
 
+  /**
+   * Built-in program ids (projects/programs PG003): system ids with no account record, the program's
+   * code being the node's. No rule creates an account there, so one never meets an account or a
+   * token; system accounts stay below.
+   */
+  constexpr static uint64_t ID_FIRST_PROGRAM = 1ULL << 16;
+
   constexpr static bool isSystemAccount(uint64_t id) { return id < ID_FIRST_ISSUED; }
+  constexpr static bool isBuiltInProgram(uint64_t id) { return id >= ID_FIRST_PROGRAM && id < ID_FIRST_ISSUED; }
   constexpr static bool isIssuedAccount(uint64_t id) { return id >= ID_FIRST_ISSUED && id < ID_FIRST_USER; }
 
   constexpr static uint64_t INITIAL_TOKEN_SUPPLY = 1ULL << 30;

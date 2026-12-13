@@ -130,6 +130,8 @@ BlockChainConfig defaultConfig(const std::string& networkId) {
   config.minerDueAfterSlots = (defaults::kMinerDueSeconds + defaults::kSlotDuration - 1) / defaults::kSlotDuration;
   config.minerMaxMissedSlots = defaults::kMinerMaxMissedSlots;
   config.finalitySeconds = defaults::kFinalitySeconds;
+  config.programs.maxCallDepth = defaults::kProgramCallDepth;
+  config.programs.maxPledges = defaults::kProgramMaxPledges;
   return config;
 }
 

@@ -46,6 +46,24 @@ inline constexpr uint64_t kMaxFinalitySeconds = 30ULL * 24 * 3600;
  */
 Roe<void> validateFinality(const BlockChainConfig& config);
 
+/** The deepest a network may let calls chain, and the most pledges it may let one account take. */
+inline constexpr uint32_t kMaxProgramCallDepth = 16;
+inline constexpr uint32_t kMaxProgramPledges = 1024;
+
+/**
+ * Program settings, at genesis init and in every T_CONFIG (projects/programs): `enabled` ascending
+ * without repeats, every id a built-in program's (`AccountIds::isBuiltInProgram`); `closed` likewise
+ * and within `enabled`; the call depth from 1 to `kMaxProgramCallDepth`, the pledges up to
+ * `kMaxProgramPledges`; `costs` ascending by program then method, each for a program that is on.
+ */
+Roe<void> validatePrograms(const ProgramsConfig& programs);
+
+/**
+ * A T_CONFIG's program settings against those in force: a program switched on stays on, and one
+ * closed to new accounts stays closed (its accounts' terms were written against it).
+ */
+Roe<void> validateProgramsChange(const ProgramsConfig& next, const ProgramsConfig& current);
+
 } // namespace pp::ledger::chain_tx
 
 #endif

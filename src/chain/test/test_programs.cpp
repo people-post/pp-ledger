@@ -1,0 +1,997 @@
+// The program slot (projects/programs pg1): the program account, T_PROGRAM_CREATE and T_PROGRAM_CALL,
+// the host functions, chained calls, effects, pledges, rent above `held` and `onEnd` — with a program
+// that exists only here. No network runs it: a real program is switched on by a network's config.
+
+#include "ChainFixtures.h"
+#include "ProbeProgram.h"
+
+#include "chain/ImportTxHandler.h"
+#include "chain/EndUserTxHandler.h"
+#include "chain/ProgramEngine.h"
+#include "ledger/chain/ConfigPolicy.h"
+#include "ledger/chain/Program.h"
+#include "ledger/ledger/ProgramAccount.h"
+
+#include <gtest/gtest.h>
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace pp::ledger;
+using namespace pp::ledger::chain_test;
+
+namespace {
+
+constexpr uint64_t kNative = AccountBuffer::ID_GENESIS;
+
+constexpr uint64_t kAlice = AccountIds::ID_FIRST_USER + 1;
+constexpr uint64_t kBob = AccountIds::ID_FIRST_USER + 2;
+/** Program accounts take ids from here. */
+constexpr uint64_t kP = AccountIds::ID_FIRST_USER + 100;
+
+template <typename T>
+T unpacked(const std::string& bytes) {
+  auto value = utl::binaryUnpack<T>(bytes);
+  EXPECT_TRUE(value.isOk());
+  return value ? value.value() : T{};
+}
+
+bool contains(const std::string& text, const std::string& part) {
+  return text.find(part) != std::string::npos;
+}
+
+/**
+ * A producer and a peer on one genesis, both knowing the probe: every block is sealed by the
+ * producer and checked in full by the peer, so what the leader's draft computed is what a validator
+ * recomputes.
+ */
+struct Net {
+  ComposeHarness h;
+  program::Registry registry;
+  Ledger::ChainNode tip;
+  uint64_t nextIdempotentId{1};
+  std::map<uint64_t, utl::MlDsaKeyPair> keys;
+
+  explicit Net(const std::function<void(Chain::BlockChainConfig&)>& tweak = {}) {
+    registry.add(kProbe, std::make_shared<Probe>());
+    registry.add(kUnlisted, std::make_shared<Probe>());
+    h.SetUp([&](Chain::BlockChainConfig& config) {
+      config.programs.enabled = {kProbe};
+      if (tweak) {
+        tweak(config);
+      }
+    });
+    h.producer.setPrograms(registry);
+    h.peer.setPrograms(registry);
+    tip = h.genesis;
+  }
+  ~Net() { h.TearDown(); }
+
+  std::string networkId() const { return h.producer.getNetworkId(); }
+  uint64_t nextSlot() const { return tip.block.slot + 1; }
+  /** Both clocks at the end of `slot`: the slot a leader then drafts and seals. */
+  void clockAt(uint64_t slot) {
+    h.producer.setClockOverride(h.producer.getSlotEndTime(slot));
+    h.peer.setClockOverride(h.peer.getSlotEndTime(slot));
+  }
+
+  /** "" once the next block holding `records` is on the producer and, checked in full, on the peer. */
+  std::string commit(const std::vector<Ledger::Record>& records) {
+    const uint64_t slot = nextSlot();
+    clockAt(slot);
+    (void)h.producer.refreshStakeholders(slot);
+    if (auto seed = h.producer.ensureEpochSeed(h.producer.getEpochFromSlot(slot)); !seed) {
+      return "seed: " + seed.error().message;
+    }
+    auto leader = h.producer.getSlotLeader(slot);
+    if (!leader) {
+      return "leader: " + leader.error().message;
+    }
+    auto block = h.producer.linkNextBlock(tip, slot, leader.value(), h.producer.getSlotEndTime(slot), records);
+    if (auto sealed = h.producer.sealBlock(block); !sealed) {
+      return "seal: " + sealed.error().message;
+    }
+    signAsLeader(block, networkId());
+    if (auto added = h.producer.addBlock(block); !added) {
+      return "producer: " + added.error().message;
+    }
+    if (auto added = h.peer.addBlock(block); !added) {
+      return "peer: " + added.error().message;
+    }
+    tip = block;
+    return {};
+  }
+
+  /** `record` as the leader's draft of the next block takes it (a call completed), or why not in `error`. */
+  std::optional<Ledger::Record> lead(AccountBuffer& draft, Ledger::Record record, std::string* error = nullptr) {
+    clockAt(nextSlot());
+    std::string completed;
+    auto added = h.producer.addBufferTransaction(draft, record, kTestMinerId, &completed);
+    if (!added) {
+      if (error) {
+        *error = added.error().message;
+      }
+      return std::nullopt;
+    }
+    if (!completed.empty()) {
+      record.data = std::move(completed);
+    }
+    return record;
+  }
+  /** Why a fresh draft refuses `record`; "" if it takes it. */
+  std::string refusal(const Ledger::Record& record) {
+    AccountBuffer draft;
+    std::string error;
+    return lead(draft, record, &error) ? std::string() : error;
+  }
+  /** Drafted alone, then committed: "" or why not. */
+  std::string run(const Ledger::Record& record) {
+    AccountBuffer draft;
+    std::string error;
+    auto done = lead(draft, record, &error);
+    return done ? commit({*done}) : "draft: " + error;
+  }
+
+  template <typename Tx>
+  Ledger::Record signedBy(uint64_t signer, uint16_t type, const Tx& tx) {
+    return makeRecord(type, tx, keys.at(signer), networkId());
+  }
+  /** As the slot leader signs the records it writes itself. */
+  Ledger::Record signedByLeader(Ledger::Record record) {
+    record.signatures = {signMessage(testLeaderKeys().at(kTestMinerId), record.signingMessage(networkId()))};
+    return record;
+  }
+
+  void addUser(uint64_t id, int64_t balance) {
+    keys[id] = makeKeyPair();
+    Ledger::TxNewUser tx;
+    tx.fromWalletId = AccountBuffer::ID_RESERVE;
+    tx.toWalletId = id;
+    tx.amount = static_cast<uint64_t>(balance);
+    tx.fee = 6; // meta fee 1 + newAccountFee 5
+    tx.meta = makeUserAccount(keys[id].publicKey, balance).ltsToString();
+    tx.idempotentId = nextIdempotentId++;
+    tx.validationTsMax = 3600;
+    ASSERT_EQ(commit({makeRecord(Ledger::T_NEW_USER, tx, h.reserveKey, networkId())}), "");
+  }
+
+  /** A probe account for `id`, paid for by `from`: capacity 200, so its rent is the base fee. */
+  Ledger::TxProgramCreate creation(uint64_t from, uint64_t id, uint64_t amount = 0, uint64_t held = 0) {
+    Ledger::TxProgramCreate tx;
+    tx.fromWalletId = from;
+    tx.toWalletId = id;
+    tx.program = kProbe;
+    tx.onEnd = AccountIds::ID_RECYCLE;
+    tx.capacity = 200;
+    tx.amount = amount;
+    tx.held = held;
+    tx.fee = 6; // rent 1 + newAccountFee 5
+    tx.meta = "t";
+    tx.idempotentId = nextIdempotentId++;
+    tx.validationTsMax = 3600;
+    return tx;
+  }
+  void create(uint64_t from, uint64_t id, uint64_t amount = 0, uint64_t held = 0) {
+    ASSERT_EQ(run(signedBy(from, Ledger::T_PROGRAM_CREATE, creation(from, id, amount, held))), "");
+  }
+
+  Ledger::TxProgramCall calling(uint64_t from, uint64_t account, uint16_t method, std::string args = {}) {
+    Ledger::TxProgramCall tx;
+    tx.fromWalletId = from;
+    tx.toWalletId = account;
+    tx.method = method;
+    tx.fee = 20;
+    tx.meta = std::move(args);
+    tx.idempotentId = nextIdempotentId++;
+    tx.validationTsMax = 3600;
+    return tx;
+  }
+  std::string call(uint64_t from, uint64_t account, uint16_t method, std::string args = {}) {
+    return run(signedBy(from, Ledger::T_PROGRAM_CALL, calling(from, account, method, std::move(args))));
+  }
+  std::string callRefusal(uint64_t from, uint64_t account, uint16_t method, std::string args = {}) {
+    return refusal(signedBy(from, Ledger::T_PROGRAM_CALL, calling(from, account, method, std::move(args))));
+  }
+
+  int64_t balance(uint64_t id) {
+    auto account = h.producer.getAccount(id);
+    EXPECT_TRUE(account.isOk()) << "account " << id;
+    if (!account) {
+      return 0;
+    }
+    const auto it = account.value().wallet.mBalances.find(kNative);
+    return it == account.value().wallet.mBalances.end() ? 0 : it->second;
+  }
+  bool exists(uint64_t id) { return h.producer.getAccount(id).isOk(); }
+  ProgramAccount state(uint64_t id) {
+    ProgramAccount state;
+    auto account = h.producer.getAccount(id);
+    EXPECT_TRUE(account.isOk()) << "account " << id;
+    if (account) {
+      EXPECT_TRUE(state.ltsFromString(account.value().meta)) << "account " << id;
+    }
+    return state;
+  }
+};
+
+std::string forward(uint64_t account, uint16_t method, std::string args = {}, uint64_t value = 0) {
+  return utl::binaryPack(ForwardArgs{account, method, std::move(args), value});
+}
+
+// --- the attachment ---
+
+TEST(ProgramAccountTest, ReadsOnlyItsOwnExactBytes) {
+  ProgramAccount account;
+  account.program = kProbe;
+  account.terms = "terms";
+  account.capacity = 100;
+  account.held = 5;
+  account.pledges = {3, 9};
+  account.storage["k"] = "v";
+  const std::string bytes = account.ltsToString();
+  EXPECT_TRUE(ProgramAccount::isAttachment(bytes));
+  EXPECT_FALSE(ProgramAccount::isAttachment(AccountAttachment::emptySerialized()));
+  EXPECT_FALSE(ProgramAccount::isAttachment(""));
+
+  ProgramAccount read;
+  ASSERT_TRUE(read.ltsFromString(bytes));
+  EXPECT_EQ(read, account);
+  EXPECT_FALSE(read.ltsFromString(bytes + "x")) << "bytes after it";
+  EXPECT_FALSE(read.ltsFromString(bytes.substr(0, bytes.size() - 1))) << "cut short";
+  EXPECT_FALSE(read.ltsFromString(AccountAttachment::emptySerialized())) << "an ordinary attachment";
+
+  ProgramAccount unordered = account;
+  unordered.pledges = {9, 3};
+  EXPECT_FALSE(read.ltsFromString(unordered.ltsToString())) << "pledges are ascending";
+  unordered.pledges = {3, 3};
+  EXPECT_FALSE(read.ltsFromString(unordered.ltsToString())) << "each pledge once";
+
+  ProgramAccount tight = account; // 16 + 1 + 1 for the entry, 8 a pledge
+  tight.capacity = account.stateBytes();
+  EXPECT_EQ(tight.capacity, 34u);
+  EXPECT_TRUE(read.ltsFromString(tight.ltsToString()));
+  tight.capacity -= 1;
+  EXPECT_FALSE(read.ltsFromString(tight.ltsToString())) << "state past its capacity";
+}
+
+TEST(ProgramAccountTest, WritesARangeWithinItsCapacity) {
+  ProgramAccount account;
+  account.terms = "seven b";
+  account.capacity = 40;
+  const uint64_t rent = account.rentBytes();
+  ASSERT_TRUE(account.write("k", 0, "abcd"));
+  EXPECT_EQ(account.stateBytes(), 21u);
+  ASSERT_TRUE(account.write("k", 6, "zz")); // the gap fills with zeros
+  EXPECT_EQ(account.storage["k"], std::string("abcd\0\0zz", 8));
+  ASSERT_TRUE(account.write("k", 2, "XY")); // in place: the rest stays
+  EXPECT_EQ(account.storage["k"], std::string("abXY\0\0zz", 8));
+  EXPECT_EQ(account.stateBytes(), 25u);
+
+  const ProgramAccount before = account;
+  EXPECT_FALSE(account.write("big", 0, std::string(30, 'x')));
+  EXPECT_FALSE(account.write("k", 30, "x")) << "an offset past the capacity";
+  EXPECT_EQ(account, before) << "a refused write changes nothing";
+
+  // Pledges share the capacity: 15 bytes are left, one pledge.
+  EXPECT_TRUE(account.addPledge(7));
+  EXPECT_FALSE(account.addPledge(7));
+  EXPECT_FALSE(account.addPledge(8));
+  EXPECT_TRUE(account.hasPledge(7));
+  EXPECT_TRUE(account.removePledge(7));
+  EXPECT_FALSE(account.removePledge(7));
+
+  // Rent is on the attachment at capacity, whatever the state takes now.
+  EXPECT_EQ(account.rentBytes(), rent);
+  EXPECT_EQ(rent, 60u + account.terms.size() + account.capacity);
+}
+
+TEST(ProgramEffectsTest, CarryOnlyThePartsACallChanged) {
+  Ledger::ProgramEffects effects;
+  Ledger::ProgramEffects::Account paid;
+  paid.id = 5;
+  paid.deltas[kNative] = -3;
+  Ledger::ProgramEffects::Account wrote;
+  wrote.id = 9;
+  wrote.held = 0; // present, and zero
+  wrote.writes.push_back({"k", 4, "v"});
+  wrote.pledges = std::vector<uint64_t>{};
+  effects.accounts = {paid, wrote};
+  const std::string bytes = utl::binaryPack(effects);
+  auto read = utl::binaryUnpack<Ledger::ProgramEffects>(bytes);
+  ASSERT_TRUE(read.isOk());
+  EXPECT_EQ(read.value().accounts, effects.accounts);
+  EXPECT_EQ(paid.flags(), Ledger::ProgramEffects::Account::F_DELTAS);
+  EXPECT_LT(utl::binaryPack(Ledger::ProgramEffects{{paid}}).size(), 50u) << "a balance change alone stays small";
+}
+
+TEST(ProgramConfigTest, ProgramSettingsAreChecked) {
+  ProgramsConfig good;
+  good.enabled = {kProbe, kUnlisted};
+  good.closed = {kUnlisted};
+  good.maxCallDepth = 4;
+  good.maxPledges = 16;
+  good.costs = {{kProbe, 1, 5}, {kProbe, 2, 0}, {kUnlisted, 1, 9}};
+  ASSERT_TRUE(chain_tx::validatePrograms(good).isOk());
+  EXPECT_EQ(good.costOf(kProbe, 1), 5u);
+  EXPECT_EQ(good.costOf(kProbe, 7), 0u) << "a method not listed costs nothing more";
+
+  auto refused = [&](const std::function<void(ProgramsConfig&)>& change) {
+    ProgramsConfig bad = good;
+    change(bad);
+    return !chain_tx::validatePrograms(bad).isOk();
+  };
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.enabled = {kUnlisted, kProbe}; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.enabled.push_back(AccountIds::ID_FIRST_USER); })) << "not a program id";
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.closed = {kProbe + 7}; })) << "closed but not on";
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.maxCallDepth = 0; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.maxCallDepth = chain_tx::kMaxProgramCallDepth + 1; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.maxPledges = chain_tx::kMaxProgramPledges + 1; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.costs = {{kProbe, 2, 0}, {kProbe, 1, 5}}; })) << "costs in order";
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.costs = {{kProbe + 7, 1, 5}}; })) << "a cost for a program not on";
+
+  // A change: on stays on, closed stays closed; anything else may move.
+  ProgramsConfig next = good;
+  next.enabled = {kProbe, kUnlisted, kUnlisted + 1};
+  next.costs.clear();
+  next.maxPledges = 8;
+  EXPECT_TRUE(chain_tx::validateProgramsChange(next, good).isOk());
+  next.enabled = {kUnlisted};
+  EXPECT_FALSE(chain_tx::validateProgramsChange(next, good).isOk());
+  next = good;
+  next.closed.clear();
+  EXPECT_FALSE(chain_tx::validateProgramsChange(next, good).isOk());
+}
+
+// --- the two transactions ---
+
+TEST(ProgramsTest, BothTypesAreRefusedWhileNoProgramIsOn) {
+  Net net([](Chain::BlockChainConfig& config) { config.programs.enabled.clear(); });
+  net.addUser(kAlice, 1000);
+  const auto create = net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, net.creation(kAlice, kP));
+  const auto call = net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, net.calling(kAlice, kP, M_PUT));
+  EXPECT_TRUE(contains(net.refusal(create), "no program is on")) << net.refusal(create);
+  EXPECT_TRUE(contains(net.refusal(call), "no program is on")) << net.refusal(call);
+  // A block carrying one is no block.
+  EXPECT_NE(net.commit({create}), "");
+  EXPECT_FALSE(net.exists(kP));
+}
+
+TEST(ProgramsTest, CreationMakesAnAccountWithNoKeys) {
+  Net net;
+  net.addUser(kAlice, 1000);
+  Ledger::TxProgramCreate tx = net.creation(kAlice, kP, /*amount=*/100, /*held=*/40);
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, tx)), "");
+
+  const auto account = net.h.producer.getAccount(kP).value();
+  EXPECT_TRUE(account.wallet.publicKeys.empty()) << "nothing signs for it";
+  EXPECT_EQ(account.wallet.minSignatures, 0);
+  EXPECT_EQ(net.balance(kP), 100);
+  EXPECT_EQ(net.balance(kAlice), 1000 - 100 - 6);
+  const ProgramAccount state = net.state(kP);
+  EXPECT_EQ(state.program, kProbe);
+  EXPECT_EQ(state.terms, "t");
+  EXPECT_EQ(state.capacity, 200u);
+  EXPECT_EQ(state.held, 40u);
+  EXPECT_EQ(state.onEnd, AccountIds::ID_RECYCLE);
+  EXPECT_TRUE(state.storage.empty()) << "creation writes no state";
+  EXPECT_TRUE(state.pledges.empty());
+
+  // What a creation is refused for. Each on a fresh draft, with a fresh id.
+  auto refusal = [&](const std::function<void(Ledger::TxProgramCreate&)>& change) {
+    Ledger::TxProgramCreate bad = net.creation(kAlice, kP + 1, 10);
+    change(bad);
+    return net.refusal(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bad));
+  };
+  EXPECT_EQ(refusal([](auto&) {}), "") << "the unchanged one is taken";
+  EXPECT_TRUE(contains(refusal([](auto& t) { t.fee = 5; }), "below minimum 6"));
+  EXPECT_NE(refusal([](auto& t) { t.toWalletId = kTestMinerId + 5; }), "") << "not a user id";
+  EXPECT_NE(refusal([](auto& t) { t.toWalletId = kAlice; }), "") << "the id is taken";
+  EXPECT_NE(refusal([](auto& t) { t.toWalletId = kP; }), "") << "the id is taken";
+  EXPECT_TRUE(contains(refusal([](auto& t) { t.program = kUnlisted; }), "is not on"));
+  EXPECT_TRUE(contains(refusal([](auto& t) { t.program = kProbe + 50; }), "is not on")) << "unknown to the node";
+  EXPECT_NE(refusal([](auto& t) { t.held = t.amount + 1; }), "") << "holds more than it has";
+  EXPECT_NE(refusal([](auto& t) { t.onEnd = t.toWalletId; }), "") << "ends into itself";
+  EXPECT_NE(refusal([](auto& t) { t.onEnd = kTestMinerId; }), "") << "ends into an issuer";
+  EXPECT_EQ(refusal([](auto& t) { t.onEnd = kAlice; }), "") << "ends into a user account";
+  EXPECT_NE(refusal([](auto& t) { t.capacity = 5000; }), "") << "past the network's size limit";
+  EXPECT_TRUE(contains(refusal([](auto& t) { t.meta = "refuse"; }), "refuses these terms")) << "the program's say";
+  EXPECT_NE(refusal([](auto& t) { t.amount = 5000; }), "") << "more than the payer has";
+  EXPECT_NE(refusal([](auto& t) { t.idempotentId = 0; }), "") << "no replay protection";
+
+  // A bigger capacity costs more rent: 60 + 1 + 600 bytes is one KiB step above the free size.
+  EXPECT_TRUE(contains(refusal([](auto& t) { t.capacity = 600; }), "below minimum 7"));
+
+  // Genesis's balance is the supply it has yet to issue: it uses no programs.
+  Ledger::TxProgramCreate minted = net.creation(AccountBuffer::ID_GENESIS, kP + 2, 10);
+  const auto byGenesis = makeRecord(Ledger::T_PROGRAM_CREATE, minted, net.h.genesisKey, net.networkId());
+  EXPECT_TRUE(contains(net.refusal(byGenesis), "uses no programs")) << net.refusal(byGenesis);
+
+  // An ordinary account never becomes a program account by updating itself.
+  Client::UserAccount update = net.h.producer.getAccount(kAlice).value();
+  update.meta = ProgramAccount{}.ltsToString();
+  Ledger::TxUserUpdate uu;
+  uu.walletId = kAlice;
+  uu.fee = 10;
+  uu.meta = update.ltsToString();
+  uu.idempotentId = net.nextIdempotentId++;
+  uu.validationTsMax = 3600;
+  EXPECT_NE(net.refusal(net.signedBy(kAlice, Ledger::T_USER_UPDATE, uu)), "");
+}
+
+TEST(ProgramsTest, AProgramClosedToNewAccountsKeepsItsOwnRunning) {
+  // On from the start, an account made, then closed by a config in force: here from genesis.
+  Net open;
+  open.addUser(kAlice, 1000);
+  open.create(kAlice, kP);
+  Net closed([](Chain::BlockChainConfig& config) { config.programs.closed = {kProbe}; });
+  closed.addUser(kAlice, 1000);
+  const auto create = closed.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, closed.creation(kAlice, kP));
+  EXPECT_TRUE(contains(closed.refusal(create), "closed to new accounts")) << closed.refusal(create);
+}
+
+TEST(ProgramsTest, ACallIsRecordedWithWhatItDid) {
+  Net net;
+  net.addUser(kAlice, 1000);
+  net.create(kAlice, kP);
+  const int64_t feesBefore = net.balance(AccountBuffer::ID_FEE);
+
+  const auto submitted = net.signedBy(kAlice, Ledger::T_PROGRAM_CALL,
+                                      net.calling(kAlice, kP, M_PUT, utl::binaryPack(PutArgs{"k", 0, "hello"})));
+  ASSERT_EQ(unpacked<Ledger::TxProgramCall>(submitted.data).outcome, Ledger::TxProgramCall::OUTCOME_NONE);
+
+  // The leader runs it and completes the record; the signature still covers what the signer sent.
+  AccountBuffer draft;
+  std::string error;
+  auto completed = net.lead(draft, submitted, &error);
+  ASSERT_TRUE(completed.has_value()) << error;
+  const auto done = unpacked<Ledger::TxProgramCall>(completed->data);
+  EXPECT_EQ(done.outcome, Ledger::TxProgramCall::OUTCOME_OK);
+  EXPECT_EQ(completed->signatures, submitted.signatures);
+  EXPECT_EQ(completed->signingMessage(net.networkId()), submitted.signingMessage(net.networkId()));
+  const auto effects = unpacked<Ledger::ProgramEffects>(done.effects);
+  ASSERT_EQ(effects.accounts.size(), 1u) << "the fee is the transaction's, not an effect";
+  EXPECT_EQ(effects.accounts[0].id, kP);
+  EXPECT_EQ(effects.accounts[0].flags(), Ledger::ProgramEffects::Account::F_WRITES);
+  ASSERT_EQ(effects.accounts[0].writes.size(), 1u);
+  EXPECT_EQ(effects.accounts[0].writes[0], (Ledger::ProgramEffects::Write{"k", 0, "hello"}));
+
+  // A block carries the call completed, and exactly as it runs on the state it applies to.
+  EXPECT_TRUE(contains(net.commit({submitted}), "outcome and effects"));
+  {
+    auto wrong = done;
+    auto changed = effects;
+    changed.accounts[0].writes[0].bytes = "jello";
+    wrong.effects = utl::binaryPack(changed);
+    Ledger::Record record = *completed;
+    record.data = utl::binaryPack(wrong);
+    EXPECT_TRUE(contains(net.commit({record}), "differ")) << "effects the call does not have";
+  }
+  {
+    auto wrong = done;
+    wrong.meta = utl::binaryPack(PutArgs{"k", 0, "HELLO"}); // what the signer did not sign
+    Ledger::Record record = *completed;
+    record.data = utl::binaryPack(wrong);
+    EXPECT_NE(net.commit({record}), "");
+  }
+  {
+    Ledger::Record record = *completed;
+    record.data += '\0';
+    EXPECT_FALSE(record.decode().isOk()) << "bytes after the payload";
+  }
+  ASSERT_EQ(net.commit({*completed}), "");
+  EXPECT_EQ(net.state(kP).storage.at("k"), "hello");
+  EXPECT_EQ(net.balance(kAlice), 1000 - 6 - 20);
+  EXPECT_EQ(net.balance(AccountBuffer::ID_FEE), feesBefore + 20);
+
+  // Written in place: a ranged write changes those bytes only.
+  ASSERT_EQ(net.call(kAlice, kP, M_PUT, utl::binaryPack(PutArgs{"k", 1, "EL"})), "");
+  EXPECT_EQ(net.state(kP).storage.at("k"), "hELlo");
+  EXPECT_NE(net.callRefusal(kAlice, kP, M_PUT, utl::binaryPack(PutArgs{"k", 0, std::string(300, 'x')})), "")
+      << "past its capacity";
+
+  // The block the call runs in: the leader's draft and the validator read the same one.
+  ASSERT_EQ(net.call(kAlice, kP, M_CLOCK), "");
+  const auto now = unpacked<Clock>(net.state(kP).storage.at("now"));
+  EXPECT_EQ(now.height, net.tip.block.index);
+  EXPECT_EQ(now.slot, net.tip.block.slot);
+  EXPECT_EQ(now.slotTime, net.h.producer.getSlotStartTime(net.tip.block.slot));
+  EXPECT_EQ(now.epoch, net.h.producer.getEpochFromSlot(net.tip.block.slot));
+
+  // What a call cannot be made on, and who cannot make one.
+  EXPECT_TRUE(contains(net.callRefusal(kAlice, kAlice, M_PUT), "runs no program"));
+  EXPECT_NE(net.callRefusal(kAlice, kP + 77, M_PUT), "") << "no such account";
+  EXPECT_TRUE(contains(net.callRefusal(kAlice, kP, 999), "no method"));
+  {
+    auto tx = net.calling(kAlice, kP, M_WHO);
+    tx.fee = 5000;
+    EXPECT_NE(net.refusal(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, tx)), "") << "a fee it cannot pay";
+  }
+  {
+    auto tx = net.calling(kAlice, kP, M_WHO);
+    tx.fee = 0;
+    EXPECT_TRUE(contains(net.refusal(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, tx)), "below minimum 1"));
+  }
+
+  // The account's state travels as its attachment: an export carries it, an import reads it back.
+  auto exported = net.h.producer.exportAccounts();
+  ASSERT_TRUE(exported.isOk()) << exported.error().message;
+  bool found = false;
+  for (const auto& account : exported.value()) {
+    if (account.id != kP) {
+      continue;
+    }
+    found = true;
+    auto entering = ImportTxHandler::entering(account, ImportProgress{}, net.h.chainConfig, 0);
+    ASSERT_TRUE(entering.isOk()) << entering.error().message;
+    ASSERT_NE(entering.value().program, nullptr);
+    EXPECT_EQ(*entering.value().program, net.state(kP));
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST(ProgramsTest, ACallIsAllOrNothing) {
+  Net net;
+  net.addUser(kAlice, 1000);
+  net.create(kAlice, kP, 50);
+  net.create(kAlice, kP + 1);
+
+  AccountBuffer draft;
+  const std::string empty = draft.calculateStateRoot();
+  std::string error;
+  auto failing = net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, net.calling(kAlice, kP, M_PUT_THEN_FAIL));
+  EXPECT_FALSE(net.lead(draft, failing, &error).has_value());
+  EXPECT_TRUE(contains(error, "fails after its write")) << error;
+  EXPECT_EQ(draft.calculateStateRoot(), empty) << "nothing of the failed call stays, the fee neither";
+  EXPECT_FALSE(draft.hasAccount(kP));
+
+  // A program going on after a change that failed does not save the transaction: the callee had
+  // written before it failed.
+  auto swallowing = net.signedBy(kAlice, Ledger::T_PROGRAM_CALL,
+                                 net.calling(kAlice, kP, M_SWALLOW, forward(kP + 1, M_PUT_THEN_FAIL, {}, 5)));
+  EXPECT_FALSE(net.lead(draft, swallowing, &error).has_value());
+  EXPECT_TRUE(contains(error, "fails after its write")) << error;
+  EXPECT_EQ(draft.calculateStateRoot(), empty);
+
+  EXPECT_FALSE(net.state(kP).storage.contains("doomed"));
+  EXPECT_FALSE(net.state(kP + 1).storage.contains("doomed"));
+}
+
+TEST(ProgramsTest, ACalleeSeesItsCallerAndIsNeverEnteredTwice) {
+  Net net([](Chain::BlockChainConfig& config) { config.programs.maxCallDepth = 2; });
+  net.addUser(kAlice, 1000);
+  const uint64_t a = kP, b = kP + 1, c = kP + 2;
+  net.create(kAlice, a, 50);
+  net.create(kAlice, b);
+  net.create(kAlice, c);
+
+  // Called by the signer, paying 30 in.
+  {
+    auto tx = net.calling(kAlice, b, M_WHO);
+    tx.amount = 30;
+    AccountBuffer draft;
+    auto done = net.lead(draft, net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, tx));
+    ASSERT_TRUE(done.has_value());
+    const auto effects = unpacked<Ledger::ProgramEffects>(unpacked<Ledger::TxProgramCall>(done->data).effects);
+    ASSERT_EQ(effects.accounts.size(), 2u) << "by ascending id: the signer, then the account";
+    EXPECT_EQ(effects.accounts[0].id, kAlice);
+    EXPECT_EQ(effects.accounts[0].deltas.at(kNative), -30);
+    EXPECT_EQ(effects.accounts[1].id, b);
+    EXPECT_EQ(effects.accounts[1].deltas.at(kNative), 30);
+    ASSERT_EQ(net.commit({*done}), "");
+  }
+  EXPECT_EQ(unpacked<Seen>(net.state(b).storage.at("who")), (Seen{kAlice, true, 30}));
+  EXPECT_EQ(net.balance(b), 30);
+
+  // Called by a program account: that account is the caller, never the signer behind it. What it
+  // pays in comes from its own balance.
+  ASSERT_EQ(net.call(kAlice, a, M_FORWARD, forward(b, M_WHO, {}, 5)), "");
+  EXPECT_EQ(unpacked<Seen>(net.state(b).storage.at("who")), (Seen{a, false, 5}));
+  EXPECT_EQ(net.balance(a), 45);
+  EXPECT_EQ(net.balance(b), 35);
+  EXPECT_NE(net.callRefusal(kAlice, c, M_FORWARD, forward(b, M_WHO, {}, 5)), "") << "c has nothing to pay in";
+
+  // No re-entry, and no deeper than the network allows (2 here: the transaction's call and one more).
+  EXPECT_TRUE(contains(net.callRefusal(kAlice, a, M_FORWARD, forward(a, M_WHO)), "already running"));
+  EXPECT_TRUE(
+      contains(net.callRefusal(kAlice, a, M_FORWARD, forward(b, M_FORWARD, forward(c, M_WHO))), "no deeper than 2"));
+  EXPECT_FALSE(net.state(c).storage.contains("who"));
+}
+
+TEST(ProgramsTest, AProgramMovesOnlyWhatItsAccountDoesNotHold) {
+  Net net;
+  net.addUser(kAlice, 1000);
+  net.addUser(kBob, 10);
+  net.create(kAlice, kP, /*amount=*/100, /*held=*/80);
+  auto pay = [&](uint64_t to, uint64_t amount) { return utl::binaryPack(PayArgs{to, kNative, amount}); };
+
+  EXPECT_TRUE(contains(net.callRefusal(kAlice, kP, M_PAY, pay(kBob, 30)), "beside what it holds"));
+  ASSERT_EQ(net.call(kAlice, kP, M_PAY, pay(kBob, 20)), "");
+  EXPECT_EQ(net.balance(kP), 80);
+  EXPECT_EQ(net.balance(kBob), 30);
+  EXPECT_NE(net.callRefusal(kAlice, kP, M_PAY, pay(kBob, 1)), "") << "all it has left is held";
+
+  EXPECT_NE(net.callRefusal(kAlice, kP, M_HOLD, utl::binaryPack(HoldArgs{81})), "") << "more than its balance";
+  ASSERT_EQ(net.call(kAlice, kP, M_HOLD, utl::binaryPack(HoldArgs{10})), "");
+  EXPECT_EQ(net.state(kP).held, 10u);
+  EXPECT_NE(net.callRefusal(kAlice, kP, M_PAY, pay(kP + 55, 5)), "") << "to an account that is not there";
+  EXPECT_NE(net.callRefusal(kAlice, kP, M_PAY, pay(kBob, 71)), "");
+  EXPECT_NE(net.callRefusal(kAlice, kP, M_PAY, pay(kBob, 5000)), "") << "a program mints nothing";
+  EXPECT_NE(net.callRefusal(kAlice, kP, M_PAY, utl::binaryPack(PayArgs{kBob, kTestMinerId, 1})), "")
+      << "a token it has none of";
+  ASSERT_EQ(net.call(kAlice, kP, M_PAY, pay(kBob, 70)), "");
+  EXPECT_EQ(net.balance(kP), 10);
+  EXPECT_EQ(net.balance(kBob), 100);
+}
+
+TEST(ProgramsTest, ACallPaysInAdvanceForEverythingItRuns) {
+  Net net([](Chain::BlockChainConfig& config) { config.programs.costs = {{kProbe, M_PUT, 7}}; });
+  net.addUser(kAlice, 1000);
+  net.create(kAlice, kP, 50);
+  net.create(kAlice, kP + 1);
+  const std::string put = utl::binaryPack(PutArgs{"k", 0, "v"});
+  auto withFee = [&](uint64_t fee, uint16_t method, const std::string& args, std::vector<uint64_t> newIds = {}) {
+    auto tx = net.calling(kAlice, kP, method, args);
+    tx.fee = fee;
+    tx.newAccountIds = std::move(newIds);
+    return net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, tx);
+  };
+
+  // The size fee (1 here) and the method's cost.
+  EXPECT_TRUE(contains(net.refusal(withFee(7, M_PUT, put)), "below minimum 8"));
+  EXPECT_EQ(net.refusal(withFee(8, M_PUT, put)), "");
+  // Along the chain: forwarding costs nothing listed, the method it reaches does.
+  EXPECT_TRUE(contains(net.refusal(withFee(7, M_FORWARD, forward(kP + 1, M_PUT, put))), "below minimum 8"));
+  EXPECT_EQ(net.refusal(withFee(8, M_FORWARD, forward(kP + 1, M_PUT, put))), "");
+  EXPECT_EQ(net.refusal(withFee(1, M_WHO, {})), "") << "a method not listed: the size fee alone";
+
+  // A new account: its first rent (1) and the network's new-account fee (5), beside the size fee.
+  const uint64_t child = kP + 10;
+  SpawnArgs spawn;
+  spawn.terms = "child";
+  spawn.onEnd = kAlice;
+  spawn.amount = 10;
+  spawn.held = 4;
+  const std::string spawnArgs = utl::binaryPack(spawn);
+  EXPECT_TRUE(contains(net.refusal(withFee(6, M_SPAWN, spawnArgs, {child})), "below minimum 7"));
+  EXPECT_TRUE(contains(net.refusal(withFee(50, M_SPAWN, spawnArgs)), "more accounts than"));
+  EXPECT_TRUE(contains(net.refusal(withFee(50, M_SPAWN, spawnArgs, {child, child + 1})), "created 1"));
+  EXPECT_TRUE(contains(net.refusal(withFee(50, M_WHO, {}, {child})), "created 0")) << "an id named and not used";
+  EXPECT_NE(net.refusal(withFee(50, M_SPAWN, spawnArgs, {kAlice})), "") << "an id that is taken";
+  ASSERT_EQ(net.run(withFee(7, M_SPAWN, spawnArgs, {child})), "");
+  EXPECT_EQ(net.balance(child), 10) << "funded by the account that made it";
+  EXPECT_EQ(net.balance(kP), 40);
+  const ProgramAccount made = net.state(child);
+  EXPECT_EQ(made.terms, "child");
+  EXPECT_EQ(made.onEnd, kAlice);
+  EXPECT_EQ(made.held, 4u);
+  EXPECT_EQ(unpacked<IdArg>(net.state(kP).storage.at("child")).id, child);
+  // The new account runs at once.
+  ASSERT_EQ(net.run(withFee(8, M_FORWARD, forward(child, M_PUT, put))), "");
+  EXPECT_EQ(net.state(child).storage.at("k"), "v");
+}
+
+TEST(ProgramsTest, APledgeTakesTheSignersOwnCall) {
+  Net net;
+  net.addUser(kAlice, 1000);
+  net.addUser(kBob, 500);
+  const uint64_t pool = kP, other = kP + 1;
+  net.create(kAlice, pool);
+  net.create(kAlice, other, 10);
+
+  ASSERT_EQ(net.call(kAlice, pool, M_PLEDGE, "1"), "");
+  EXPECT_EQ(net.h.producer.getAccount(kAlice).value().wallet.pledgedTo, pool);
+  EXPECT_EQ(net.state(pool).pledges, std::vector<uint64_t>{kAlice});
+
+  // One pledge at a time; never through another program (the signer consented to the call it signed).
+  EXPECT_TRUE(contains(net.callRefusal(kAlice, other, M_PLEDGE, "1"), "is pledged to"))
+      << net.callRefusal(kAlice, other, M_PLEDGE, "1");
+  EXPECT_TRUE(contains(net.callRefusal(kBob, other, M_FORWARD, forward(pool, M_PLEDGE, "1")), "its own call"));
+  EXPECT_TRUE(contains(net.callRefusal(kAlice, other, M_PLEDGE, "0"), "is not pledged to"));
+
+  // The program reads who is pledged to its account and what each holds now.
+  ASSERT_EQ(net.call(kBob, pool, M_PLEDGE, "1"), "");
+  ASSERT_EQ(net.call(kBob, pool, M_TALLY), "");
+  EXPECT_EQ(unpacked<Tally>(net.state(pool).storage.at("tally")), (Tally{2, net.balance(kAlice) + net.balance(kBob)}));
+
+  // The account's own keys cannot lift it: an update carries the pledge as the chain holds it.
+  Client::UserAccount update = net.h.producer.getAccount(kAlice).value();
+  update.wallet.pledgedTo = 0;
+  Ledger::TxUserUpdate uu;
+  uu.walletId = kAlice;
+  uu.fee = 10;
+  uu.meta = update.ltsToString();
+  uu.idempotentId = net.nextIdempotentId++;
+  uu.validationTsMax = 3600;
+  const std::string lifted = net.refusal(net.signedBy(kAlice, Ledger::T_USER_UPDATE, uu));
+  EXPECT_TRUE(contains(lifted, "cannot change a pledge")) << lifted;
+  update.wallet.pledgedTo = pool;
+  uu.meta = update.ltsToString();
+  EXPECT_EQ(net.refusal(net.signedBy(kAlice, Ledger::T_USER_UPDATE, uu)), "");
+
+  // A new account carries none.
+  const auto key = makeKeyPair();
+  Client::UserAccount fresh = makeUserAccount(key.publicKey, 10);
+  fresh.wallet.pledgedTo = pool;
+  Ledger::TxNewUser nu;
+  nu.fromWalletId = kAlice;
+  nu.toWalletId = kBob + 20;
+  nu.amount = 10;
+  nu.fee = 6;
+  nu.meta = fresh.ltsToString();
+  nu.idempotentId = net.nextIdempotentId++;
+  nu.validationTsMax = 3600;
+  EXPECT_TRUE(contains(net.refusal(net.signedBy(kAlice, Ledger::T_NEW_USER, nu)), "carries no pledge"));
+
+  // Cleared by the signer's own call to the account it is pledged to.
+  ASSERT_EQ(net.call(kAlice, pool, M_PLEDGE, "0"), "");
+  EXPECT_EQ(net.h.producer.getAccount(kAlice).value().wallet.pledgedTo, 0u);
+  EXPECT_EQ(net.state(pool).pledges, std::vector<uint64_t>{kBob});
+  ASSERT_EQ(net.call(kAlice, other, M_PLEDGE, "1"), "") << "free to pledge elsewhere";
+}
+
+TEST(ProgramsTest, PledgesStayWithinTheNetworksLimitAndTheAccountsCapacity) {
+  Net net([](Chain::BlockChainConfig& config) { config.programs.maxPledges = 1; });
+  net.addUser(kAlice, 1000);
+  net.addUser(kBob, 500);
+  net.create(kAlice, kP);
+  ASSERT_EQ(net.call(kAlice, kP, M_PLEDGE, "1"), "");
+  EXPECT_TRUE(contains(net.callRefusal(kBob, kP, M_PLEDGE, "1"), "takes no more pledges"));
+
+  Net roomy;
+  roomy.addUser(kAlice, 1000);
+  roomy.addUser(kBob, 500);
+  auto small = roomy.creation(kAlice, kP);
+  small.capacity = 8; // one pledge
+  ASSERT_EQ(roomy.run(roomy.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, small)), "");
+  ASSERT_EQ(roomy.call(kAlice, kP, M_PLEDGE, "1"), "");
+  EXPECT_TRUE(contains(roomy.callRefusal(kBob, kP, M_PLEDGE, "1"), "past the capacity"));
+}
+
+// A node warming up from a checkpoint holds only some accounts and cannot run a call: it applies the
+// effects the record carries, and its accounts come out as a full run leaves them.
+TEST(ProgramsTest, RecordedEffectsLeaveHeldAccountsAsTheRunDid) {
+  Chain::BlockChainConfig config = makeChainConfig(0);
+  config.programs.enabled = {kProbe};
+  config.newAccountFee = 5;
+  program::Registry registry;
+  registry.add(kProbe, std::make_shared<Probe>());
+  const uint64_t child = kP + 10;
+
+  auto fill = [&](AccountBuffer& bank, const std::vector<uint64_t>& ids) {
+    for (uint64_t id : ids) {
+      Client::UserAccount account;
+      if (id >= kP) {
+        ProgramAccount state;
+        state.program = kProbe;
+        state.capacity = 200;
+        account.meta = state.ltsToString();
+        account.wallet.mBalances[kNative] = 100;
+      } else {
+        account = makeUserAccount("key", 500);
+      }
+      auto made = AccountBuffer::makeAccount(id, 3, account.wallet, account.meta);
+      ASSERT_TRUE(made.isOk());
+      ASSERT_TRUE(bank.add(made.value()).isOk());
+    }
+  };
+  // Alice calls kP with 25: it makes a child (funded 10, holding 4), and is asked nothing else. Then
+  // she pledges to it and it pays Bob.
+  struct Step {
+    uint16_t method;
+    std::string args;
+    uint64_t amount;
+    std::vector<uint64_t> newIds;
+  };
+  SpawnArgs spawn;
+  spawn.amount = 10;
+  spawn.held = 4;
+  const std::vector<Step> steps = {
+      {M_SPAWN, utl::binaryPack(spawn), 25, {child}},
+      {M_PLEDGE, "1", 0, {}},
+      {M_PAY, utl::binaryPack(PayArgs{kBob, kNative, 30}), 0, {}},
+      {M_HOLD, utl::binaryPack(HoldArgs{50}), 0, {}},
+      {M_FORWARD, forward(child, M_PUT, utl::binaryPack(PutArgs{"k", 2, "v"}), 1), 0, {}},
+  };
+
+  AccountBuffer full;
+  fill(full, {kAlice, kBob, kP});
+  // Warming up with the program account only, with the others only, and with none of them.
+  AccountBuffer programOnly, usersOnly, nothing;
+  fill(programOnly, {kP});
+  fill(usersOnly, {kAlice, kBob});
+
+  for (const Step& step : steps) {
+    const program::Scope scope{config, registry, full, nullptr, program::Now{7, 9, 45, 0}};
+    auto ran =
+        program::runCall(scope, program::CallInput{kAlice, kP, step.method, step.args, step.amount, step.newIds});
+    ASSERT_TRUE(ran.isOk()) << ran.error().message;
+    // As a record carries them.
+    auto effects = utl::binaryUnpack<Ledger::ProgramEffects>(utl::binaryPack(ran.value().effects));
+    ASSERT_TRUE(effects.isOk());
+    for (AccountBuffer* bank : {&programOnly, &usersOnly, &nothing}) {
+      auto applied = program::applyEffects(*bank, effects.value(), 7);
+      ASSERT_TRUE(applied.isOk()) << applied.error().message;
+    }
+  }
+  auto leaf = [](const AccountBuffer& bank, uint64_t id) {
+    return AccountBuffer::accountLeafHash(bank.getAccount(id).value());
+  };
+  ASSERT_TRUE(full.hasAccount(child));
+  EXPECT_EQ(full.getAccount(child).value().program->storage.at("k"), std::string("\0\0v", 3));
+  EXPECT_EQ(full.getAccount(kP).value().program->held, 50u);
+  EXPECT_EQ(full.getAccount(kAlice).value().wallet.pledgedTo, kP);
+  EXPECT_EQ(full.getBalance(kBob, kNative), 530);
+
+  EXPECT_EQ(leaf(programOnly, kP), leaf(full, kP));
+  EXPECT_EQ(leaf(programOnly, child), leaf(full, child)) << "an account a call made is held from then on";
+  EXPECT_FALSE(programOnly.hasAccount(kAlice)) << "an account not held arrives with its renewal";
+  EXPECT_EQ(leaf(usersOnly, kAlice), leaf(full, kAlice));
+  EXPECT_EQ(leaf(usersOnly, kBob), leaf(full, kBob));
+  EXPECT_EQ(leaf(usersOnly, child), leaf(full, child));
+  EXPECT_EQ(leaf(nothing, child), leaf(full, child));
+
+  // Effects that do not fit a held account mean this node's state diverged.
+  Ledger::ProgramEffects wrong;
+  Ledger::ProgramEffects::Account overdrawn;
+  overdrawn.id = kBob;
+  overdrawn.deltas[kNative] = -5000;
+  wrong.accounts = {overdrawn};
+  EXPECT_FALSE(program::applyEffects(usersOnly, wrong, 8).isOk());
+  Ledger::ProgramEffects::Account notAProgram;
+  notAProgram.id = kBob;
+  notAProgram.held = 1;
+  wrong.accounts = {notAProgram};
+  EXPECT_FALSE(program::applyEffects(usersOnly, wrong, 8).isOk());
+}
+
+// Rent comes only from a program account's native balance above `held`; one that cannot pay ends, and
+// its balances go where its `onEnd` says while that account exists.
+TEST(ProgramsTest, RentIsPaidAboveHeldAndAnEndedAccountsBalancesGoToOnEnd) {
+  Net net([](Chain::BlockChainConfig& config) { config.checkpoint.minBlocks = 4; });
+  net.addUser(kAlice, 1000);
+  const uint64_t pays = kP, toAlice = kP + 1, toEnded = kP + 2, toNext = kP + 3, credited = kP + 4;
+  {
+    // One block: the five are due together.
+    std::vector<Ledger::Record> records;
+    auto add = [&](uint64_t id, uint64_t amount, uint64_t held, uint64_t onEnd) {
+      auto tx = net.creation(kAlice, id, amount, held);
+      tx.onEnd = onEnd;
+      records.push_back(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, tx));
+    };
+    add(pays, 10, 0, AccountIds::ID_RECYCLE);    // pays its rent
+    add(toAlice, 50, 50, kAlice);                // all of it held: ends, to Alice
+    add(toEnded, 3, 3, toAlice);                 // ends, into an account that ended before it: recycled
+    add(toNext, 7, 7, credited);                 // ends, into an account due after it
+    add(credited, 0, 0, AccountIds::ID_RECYCLE); // pays its rent with what the one before left it
+    ASSERT_EQ(net.commit(records), "");
+  }
+  ASSERT_EQ(net.call(kAlice, pays, M_PUT, utl::binaryPack(PutArgs{"k", 0, "kept"})), "");
+  const ProgramAccount stateBefore = net.state(pays);
+
+  auto walletOf = [](const Ledger::Record& record) {
+    return record.type == Ledger::T_END_USER ? unpacked<Ledger::TxEndUser>(record.data).walletId
+                                             : unpacked<Ledger::TxRenewal>(record.data).walletId;
+  };
+  // Blocks of renewals until the five are due (the genesis account's own needs the keys of a real
+  // network: left out, as a block of renewals may).
+  std::vector<Ledger::Record> due;
+  for (int i = 0; i < 12 && due.empty(); ++i) {
+    net.clockAt(net.nextSlot());
+    auto renewals = net.h.producer.collectRenewals(net.nextSlot());
+    ASSERT_TRUE(renewals.isOk()) << renewals.error().message;
+    for (const auto& record : renewals.value()) {
+      if (walletOf(record) >= kP) {
+        due.push_back(net.signedByLeader(record));
+      }
+    }
+    if (!due.empty()) {
+      break;
+    }
+    std::optional<Ledger::Record> one;
+    for (const auto& record : renewals.value()) {
+      const uint64_t id = walletOf(record);
+      if (id != AccountBuffer::ID_GENESIS && id != AccountBuffer::ID_FEE && !one) {
+        one = net.signedByLeader(record);
+      }
+    }
+    ASSERT_TRUE(one.has_value()) << "block " << net.tip.block.index + 1 << ": nothing to renew";
+    ASSERT_EQ(net.commit({*one}), "");
+  }
+  ASSERT_EQ(due.size(), 5u);
+  const int64_t aliceBefore = net.balance(kAlice);
+  const int64_t recycleBefore = net.balance(AccountBuffer::ID_RECYCLE);
+
+  // What the leader wrote for each.
+  EXPECT_EQ(due[0].type, Ledger::T_RENEWAL);
+  const auto renewal = unpacked<Ledger::TxRenewal>(due[0].data);
+  EXPECT_EQ(renewal.walletId, pays);
+  EXPECT_EQ(renewal.fee, 1u);
+  Client::UserAccount carried;
+  ASSERT_TRUE(carried.ltsFromString(renewal.meta));
+  ProgramAccount carriedState;
+  ASSERT_TRUE(carriedState.ltsFromString(carried.meta));
+  EXPECT_EQ(carriedState, stateBefore) << "a renewal re-records the account with its state";
+  auto endOf = [&](size_t i) {
+    EXPECT_EQ(due[i].type, Ledger::T_END_USER) << i;
+    return unpacked<EndUserTxHandler::WrittenOff>(unpacked<Ledger::TxEndUser>(due[i].data).meta);
+  };
+  EXPECT_EQ(endOf(1).to, kAlice);
+  EXPECT_EQ(endOf(2).to, AccountIds::ID_RECYCLE) << "its onEnd ended in this block";
+  EXPECT_EQ(endOf(3).to, credited);
+  EXPECT_EQ(due[4].type, Ledger::T_RENEWAL) << "what ended into it pays its rent";
+
+  // The leader chooses none of it.
+  {
+    auto tx = unpacked<Ledger::TxEndUser>(due[1].data);
+    tx.meta = EndUserTxHandler::writtenOffMeta(endOf(1).balances, AccountIds::ID_RECYCLE);
+    Ledger::Record record = due[1];
+    record.data = utl::binaryPack(tx);
+    const std::string why = net.refusal(net.signedByLeader(record));
+    EXPECT_TRUE(contains(why, "go to account")) << why;
+  }
+  {
+    Ledger::TxEndUser tx; // ending the one that can pay
+    tx.walletId = pays;
+    tx.meta = EndUserTxHandler::writtenOffMeta(net.h.producer.getAccount(pays).value().wallet.mBalances);
+    Ledger::Record record;
+    record.type = Ledger::T_END_USER;
+    record.data = utl::binaryPack(tx);
+    EXPECT_NE(net.refusal(net.signedByLeader(record)), "");
+  }
+  {
+    Client::UserAccount held = net.h.producer.getAccount(toAlice).value(); // renewing from what it holds
+    held.wallet.mBalances[kNative] -= 1;
+    Ledger::TxRenewal tx;
+    tx.walletId = toAlice;
+    tx.fee = 1;
+    tx.meta = held.ltsToString();
+    Ledger::Record record;
+    record.type = Ledger::T_RENEWAL;
+    record.data = utl::binaryPack(tx);
+    const std::string why = net.refusal(net.signedByLeader(record));
+    EXPECT_TRUE(contains(why, "cannot pay its renewal fee")) << why;
+  }
+
+  // One draft takes them in order; an account it ended is gone for the rest of the draft.
+  {
+    AccountBuffer draft;
+    for (const auto& record : due) {
+      std::string error;
+      ASSERT_TRUE(net.lead(draft, record, &error).has_value()) << error;
+    }
+    Ledger::TxDefault pay;
+    pay.tokenId = kNative;
+    pay.fromWalletId = kAlice;
+    pay.toWalletId = toAlice;
+    pay.amount = 1;
+    pay.fee = 1;
+    pay.idempotentId = net.nextIdempotentId++;
+    pay.validationTsMax = 3600;
+    std::string error;
+    EXPECT_FALSE(net.lead(draft, net.signedBy(kAlice, Ledger::T_DEFAULT, pay), &error).has_value())
+        << "paid into an account the draft ended";
+    auto again = net.creation(kAlice, toAlice); // its id is free again
+    EXPECT_TRUE(net.lead(draft, net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, again), &error).has_value()) << error;
+  }
+
+  ASSERT_EQ(net.commit(due), "");
+  EXPECT_EQ(net.balance(pays), 9);
+  EXPECT_EQ(net.state(pays), stateBefore);
+  EXPECT_FALSE(net.exists(toAlice));
+  EXPECT_FALSE(net.exists(toEnded));
+  EXPECT_FALSE(net.exists(toNext));
+  EXPECT_EQ(net.balance(kAlice), aliceBefore + 50);
+  EXPECT_EQ(net.balance(AccountBuffer::ID_RECYCLE), recycleBefore + 3);
+  EXPECT_EQ(net.balance(credited), 7 - 1);
+  // It runs on after its renewal, on the state it had.
+  AccountBuffer draft;
+  std::string error;
+  const auto more = net.signedBy(kAlice, Ledger::T_PROGRAM_CALL,
+                                 net.calling(kAlice, pays, M_PUT, utl::binaryPack(PutArgs{"k", 4, "!"})));
+  ASSERT_TRUE(net.lead(draft, more, &error).has_value()) << error;
+  EXPECT_EQ(draft.getAccount(pays).value().program->storage.at("k"), "kept!");
+}
+
+} // namespace

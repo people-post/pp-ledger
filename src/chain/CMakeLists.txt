@@ -40,6 +40,9 @@ add_library(pp_chain STATIC
     MinerLiveness.cpp
     RenewalTxHandler.cpp
     NewUserTxHandler.cpp
+    Program.cpp
+    ProgramEngine.cpp
+    ProgramTxHandler.cpp
     UserUpdateTxHandler.cpp
 )
 

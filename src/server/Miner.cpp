@@ -215,8 +215,13 @@ Miner::Roe<void> Miner::initSlotCache(uint64_t slot) {
     std::vector<Ledger::Record> stillValid;
     stillValid.reserve(pendingTxes_.size());
     for (auto& rec : pendingTxes_) {
-      auto addResult = chain_.addBufferTransaction(bufferBank_, rec, config_.minerId);
+      // A program call runs again on this slot's state: the record takes this run's effects.
+      std::string completed;
+      auto addResult = chain_.addBufferTransaction(bufferBank_, rec, config_.minerId, &completed);
       if (addResult) {
+        if (!completed.empty()) {
+          rec.data = std::move(completed);
+        }
         stillValid.push_back(std::move(rec));
       } else {
         log().warning << "Dropping pending transaction that no longer applies: " << addResult.error().message;
@@ -355,12 +360,17 @@ Miner::Roe<void> Miner::addTransaction(const Ledger::Record& record) {
   if (!slotCache_.isLeader) {
     return Error(9, "Not slot leader for slot " + std::to_string(slot));
   }
-  auto result = chain_.addBufferTransaction(bufferBank_, record, config_.minerId);
+  // The leader completes a program call: the block carries what the call did (projects/programs).
+  std::string completed;
+  auto result = chain_.addBufferTransaction(bufferBank_, record, config_.minerId, &completed);
   if (!result) {
     return Error(9, result.error().message);
   }
 
   pendingTxes_.push_back(record);
+  if (!completed.empty()) {
+    pendingTxes_.back().data = std::move(completed);
+  }
   // A seed reveal arriving after the renewals took the budget: rebuild the slot so it gets its place.
   if (isSeedReveal(record) && !slotCache_.seedRevealReserved) {
     if (auto rebuilt = initSlotCache(slot); !rebuilt) {

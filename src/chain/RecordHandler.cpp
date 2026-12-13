@@ -17,6 +17,7 @@
 #include "chain/MinerTxHandler.h"
 #include "chain/GenesisTxHandler.h"
 #include "chain/NewUserTxHandler.h"
+#include "chain/ProgramTxHandler.h"
 #include "chain/RenewalTxHandler.h"
 #include "chain/UserUpdateTxHandler.h"
 
@@ -43,6 +44,8 @@ RecordHandler::RecordHandler() {
   install(Ledger::T_ACCOUNT_RECOVERY, std::make_unique<AccountRecoveryTxHandler>());
   install(Ledger::T_DOMAIN_ASSIGN, std::make_unique<DomainAssignTxHandler>());
   install(Ledger::T_BEACON_SEED, std::make_unique<BeaconSeedTxHandler>());
+  install(Ledger::T_PROGRAM_CREATE, std::make_unique<ProgramCreateTxHandler>());
+  install(Ledger::T_PROGRAM_CALL, std::make_unique<ProgramCallTxHandler>());
 }
 
 ITxHandler* RecordHandler::get(std::size_t type) {
@@ -128,6 +131,8 @@ chain_tx::Roe<void> RecordHandler::checkNotFrozen(const Ledger::Record& rec, con
     case Ledger::T_MINER_REGISTER:
     case Ledger::T_MINER_REVOKE:
     case Ledger::T_MINER_PRODUCER_KEY:
+    case Ledger::T_PROGRAM_CREATE:
+    case Ledger::T_PROGRAM_CALL:
       break;
     default: // signed by a leader, a recovery set, the admin set, or not at all
       return {};
@@ -216,10 +221,11 @@ chain_tx::Roe<uint64_t> minimumFeeFor(const BlockChainConfig& config, const Ledg
                                                          [](const BlockChainConfig& cfg, const Ledger::TypedTx& t) {
                                                            return handler.getBillableCustomMetaSizeForFee(cfg, t);
                                                          });
-  if (!fee || !afterGenesis || !std::holds_alternative<Ledger::TxNewUser>(tx)) {
+  if (!fee || !afterGenesis ||
+      !(std::holds_alternative<Ledger::TxNewUser>(tx) || std::holds_alternative<Ledger::TxProgramCreate>(tx))) {
     return fee;
   }
-  // NewUserTxHandler: an account created after genesis also pays the flat newAccountFee.
+  // NewUserTxHandler, ProgramCreateTxHandler: an account created after genesis also pays the flat newAccountFee.
   if (config.newAccountFee > std::numeric_limits<uint64_t>::max() - fee.value()) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION, "New account fee overflows");
   }

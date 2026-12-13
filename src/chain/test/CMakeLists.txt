@@ -20,3 +20,8 @@ gtest_discover_tests(test_tx_idempotency)
 add_executable(test_ledger_scale test_ledger_scale.cpp)
 target_link_libraries(test_ledger_scale PRIVATE pp_chain pp_testing GTest::gtest_main)
 gtest_discover_tests(test_ledger_scale)
+
+# The program slot (projects/programs pg1), with a program that exists only in the test.
+add_executable(test_programs test_programs.cpp)
+target_link_libraries(test_programs PRIVATE pp_chain pp_testing GTest::gtest_main)
+gtest_discover_tests(test_programs)

@@ -52,6 +52,8 @@ inline Chain::BlockChainConfig makeChainConfig(int64_t genesisTime) {
   cfg.heartbeatSlots = 10; // == slotsPerEpoch default policy
   cfg.maxBlockBytes = 4 * 1024 * 1024;
   cfg.finalitySeconds = 3600; // the floor (projects/finality FN001)
+  cfg.programs.maxCallDepth = 4;
+  cfg.programs.maxPledges = 16;
   return cfg;
 }
 

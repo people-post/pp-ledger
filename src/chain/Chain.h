@@ -374,9 +374,22 @@ public:
   /** Who `domain` is bound to in the committed state, if anyone. */
   std::optional<AccountBuffer::DomainEntry> findDomain(const std::string& domain) const;
 
-  Roe<void> addBufferTransaction(AccountBuffer& bank, const Ledger::Record& record, uint64_t slotLeaderId) const;
+  /**
+   * Apply `record` to the block draft `bank`. `completedData`, when given, takes the record's
+   * payload as the block must carry it if that is more than its signer sent (a T_PROGRAM_CALL's
+   * outcome and effects, projects/programs); left empty for every other record.
+   */
+  Roe<void> addBufferTransaction(AccountBuffer& bank, const Ledger::Record& record, uint64_t slotLeaderId,
+                                 std::string* completedData = nullptr) const;
 
   void initConsensus(const consensus::SlotCommittee::Config& config);
+
+  /**
+   * The programs this chain can run (projects/programs): the built-in registry unless replaced. A
+   * program runs only once the network's config also switches it on. `programs` must outlive the
+   * chain. Every node of a network needs the same set: a test's own registry stays in tests.
+   */
+  void setPrograms(const program::Registry& programs) { txContext_.programs = &programs; }
 
   /**
    * Test/sim injectors forwarded to SlotCommittee (see docs/architecture/TESTING.md).
@@ -463,8 +476,11 @@ private:
 
   Roe<uint64_t> calculateMinimumFeeForAccountMeta(const AccountBuffer& bank, uint64_t accountId) const;
 
-  /** Create a renewal or end-user transaction for a given account. */
-  Roe<Ledger::Record> createRenewalTx(uint64_t accountId, uint64_t slot) const;
+  /**
+   * The renewal of `account` as it stands when the record applies, or the record ending it when it
+   * cannot pay: its balances then go to `endTo`.
+   */
+  Roe<Ledger::Record> createRenewalTx(const AccountBuffer::Account& account, uint64_t slot, uint64_t endTo) const;
 
   /** Tip state outside the bank that block admission may change. */
   struct TipSnapshot {

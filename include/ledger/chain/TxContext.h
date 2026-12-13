@@ -5,6 +5,7 @@
 #include "ledger/chain/Types.h"
 #include "ledger/chain/AccountBuffer.h"
 #include "ledger/chain/AccountStateTree.h"
+#include "ledger/chain/Program.h"
 #include "ledger/chain/TxFees.h"
 #include "ledger/chain/TxIdempotency.h"
 #include "ledger/consensus/SlotCommittee.h"
@@ -87,6 +88,8 @@ struct TxContext {
   std::shared_ptr<chain_tx::IdempotencyScanCache> idempotencyScanCache{
       std::make_shared<chain_tx::IdempotencyScanCache>()};
   std::optional<chain_tx::FnBillableCustomMetaSizeForFee> fnBillableCustomMetaSizeForFee{std::nullopt};
+  /** The programs this node can run (projects/programs); the network's config says which are on. */
+  const program::Registry* programs{&program::Registry::builtIn()};
 };
 
 /** Scratch-buffer / mempool path after signature validation. */
@@ -95,6 +98,12 @@ struct BufferApplyContext {
   uint64_t blockId{0};
   uint64_t effectiveSlot{0};
   chain_block::BlockAdmissionMode admissionMode{chain_block::BlockAdmissionMode::Full};
+  /**
+   * Where a handler puts the record's payload as a block must carry it, when that is more than its
+   * signer sent: a T_PROGRAM_CALL's outcome and effects, which this draft computed (PG007). Left
+   * alone by every other record; null when the caller keeps the record as it is.
+   */
+  std::string* completedData{nullptr};
 };
 
 /** Committed-chain (block replay) path after signature validation. */

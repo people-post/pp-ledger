@@ -147,7 +147,8 @@ chain_tx::Roe<void> NewUserTxHandler::applyNewUser(const Ledger::TxNewUser& tx, 
     }
   }
 
-  const bool toWalletExists = bank.hasAccount(tx.toWalletId) || (isBufferMode && ctx.bank.hasAccount(tx.toWalletId));
+  const bool toWalletExists =
+      isBufferMode ? bank.heldOrCommitted(ctx.bank, tx.toWalletId) : bank.hasAccount(tx.toWalletId);
   if (toWalletExists) {
     return chain_tx::TxError(chain_err::E_ACCOUNT_EXISTS, "Account already exists: " + std::to_string(tx.toWalletId));
   }
@@ -201,6 +202,11 @@ chain_tx::Roe<void> NewUserTxHandler::applyNewUser(const Ledger::TxNewUser& tx, 
   if (userAccount.wallet.miner != expectedMiner) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION,
                              "A new account cannot carry miner state (register with T_MINER_REGISTER)");
+  }
+
+  // A pledge is made by a program call, never carried in (projects/programs).
+  if (userAccount.wallet.pledgedTo != 0) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "A new account carries no pledge");
   }
 
   // Domains (projects/domains): the genesis block names system accounts and genesis miners; after it,

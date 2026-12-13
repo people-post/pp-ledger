@@ -1,0 +1,147 @@
+#ifndef PP_LEDGER_PROGRAM_H
+#define PP_LEDGER_PROGRAM_H
+
+#include "ledger/chain/TxError.h"
+#include "ledger/client/Client.h"
+#include "ledger/ledger/ProgramAccount.h"
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/**
+ * The program slot (projects/programs DESIGN § 5): what a program is to the ledger, and the host
+ * functions, which are all a program reaches the ledger through (PG004). A built-in program is code
+ * in the node behind this interface; a contract engine later runs behind the same one.
+ */
+namespace pp::ledger::program {
+
+/** The block a call runs in: every deadline is read against it, lazily (PG014). */
+struct Now {
+  uint64_t height{0};
+  uint64_t slot{0};
+  /** The slot's start, Unix seconds. */
+  int64_t slotTime{0};
+  uint64_t epoch{0};
+};
+
+/** An account as a program reads it: current state only. */
+struct AccountView {
+  /** Its keys, balances and `pledgedTo`. */
+  Client::Wallet wallet;
+  /** A program account's program, terms, `held`, pledges and storage; none for any other account. */
+  std::shared_ptr<const ProgramAccount> program;
+};
+
+/** An account pledged to the running account, and the native balance it holds now. */
+struct Pledge {
+  uint64_t accountId{0};
+  int64_t balance{0};
+};
+
+/** A program account to make. */
+struct NewAccount {
+  uint64_t program{0};
+  std::string terms;
+  /** Where its balances go if it ends. */
+  uint64_t onEnd{AccountIds::ID_RECYCLE};
+  uint64_t capacity{0};
+  /** Native funding from its creator, and how much of it starts held. */
+  uint64_t amount{0};
+  uint64_t held{0};
+};
+
+/**
+ * The host functions, for one running call. Every function that changes something is all or nothing
+ * with the transaction: an error from any of them undoes the whole transaction, whatever the program
+ * does with it after. Reading fails without that: a program may ask for an account that is not
+ * there. Checks of statements and paths join the list with their formats.
+ */
+class Host {
+public:
+  virtual ~Host() = default;
+
+  /** The account whose program runs. */
+  virtual uint64_t self() const = 0;
+  /** Who called: the transaction's signer, or the program account that called (never the signer behind one). */
+  virtual uint64_t caller() const = 0;
+  /** The signer called directly: no program in between. */
+  virtual bool callerIsSigner() const = 0;
+  /** Native tokens the caller paid into the running account with this call. */
+  virtual uint64_t value() const = 0;
+  virtual Now now() const = 0;
+
+  /** The running account's own program fields, as the call has left them so far. */
+  virtual const ProgramAccount& state() const = 0;
+  /** Any account, as the transaction has left it so far. */
+  virtual chain_tx::Roe<AccountView> readAccount(uint64_t accountId) = 0;
+  /** The accounts pledged to the running account (each names it back), ascending. */
+  virtual chain_tx::Roe<std::vector<Pledge>> pledges() = 0;
+
+  /** Moves the running account's tokens to an account that exists; never its `held` native balance. */
+  virtual chain_tx::Roe<void> transfer(uint64_t toAccountId, uint64_t tokenId, uint64_t amount) = 0;
+  /** The running account's `held`: at most its native balance. */
+  virtual chain_tx::Roe<void> setHeld(uint64_t held) = 0;
+  /** Writes a range of the running account's storage (`ProgramAccount::write`), within its capacity. */
+  virtual chain_tx::Roe<void> writeStorage(std::string_view key, uint64_t offset, std::string_view bytes) = 0;
+  /**
+   * Creates a program account at the next id the transaction named, funded from the running account,
+   * which is its creator. The id.
+   */
+  virtual chain_tx::Roe<uint64_t> create(const NewAccount& account) = 0;
+  /**
+   * Calls another program account's method, paying `value` native tokens into it first. The callee
+   * sees the running account as its caller. Refused for an account already running in this
+   * transaction (no re-entry) and past the network's call depth.
+   */
+  virtual chain_tx::Roe<void> call(uint64_t accountId, uint16_t method, std::string_view args, uint64_t value) = 0;
+  /**
+   * The signer's pledge: to the running account, or cleared. Only when the signer called directly:
+   * its signature is its consent. Setting needs the signer to be an ordinary account with no pledge
+   * that counts, and room in the running account (its capacity, the network's `maxPledges`).
+   */
+  virtual chain_tx::Roe<void> setPledge(bool pledged) = 0;
+};
+
+/** What a program is asked before an account running it is made. */
+struct Creation {
+  const NewAccount& account;
+  uint64_t accountId{0};
+  /** Who makes it: the transaction's signer, or the program account that called `create`. */
+  uint64_t creator{0};
+  bool creatorIsSigner{true};
+  Now now;
+};
+
+/**
+ * A program: fixed behaviour under one id (PG003). Deterministic, with no state of its own: all it
+ * knows is its arguments and what the host functions return.
+ */
+class Program {
+public:
+  virtual ~Program() = default;
+  /** May this account be made? Its terms, capacity and funding, and who makes it. Changes nothing. */
+  virtual chain_tx::Roe<void> checkCreate(const Creation& creation) const = 0;
+  /** Runs `method`; an unknown method is an error. */
+  virtual chain_tx::Roe<void> call(Host& host, uint16_t method, std::string_view args) const = 0;
+};
+
+/** The programs a node can run, by id. A network runs the ones its config switches on. */
+class Registry {
+public:
+  void add(uint64_t programId, std::shared_ptr<const Program> program);
+  const Program* find(uint64_t programId) const;
+
+  /** The built-in programs. */
+  static const Registry& builtIn();
+
+private:
+  std::map<uint64_t, std::shared_ptr<const Program>> programs_;
+};
+
+} // namespace pp::ledger::program
+
+#endif
