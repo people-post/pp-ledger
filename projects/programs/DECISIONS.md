@@ -581,28 +581,32 @@ and leaves only as:
   covers, then distributions over it.
 
 A payout is paid only once a commitment covering its debit has stood the bond's `checkWindow`, the series stands
-`current` (or `closed`), no challenge of the bond is open, and it fits the period's cap (PG037). A series with a vault
+`current` (or `closed`), no timely challenge is open against that commitment's period or an earlier one, and it fits
+the period's cap (PG037). A series with a vault
 commits only when its total is at most the vault's `held` less the payouts its commitment covers. A deposit record
-stays until it is final and no return of it is pending, and a `holds` challenge may make a leaf show the final
-deposits for its owner. An authorization pays once: its period is pinned by its key, and its record stays until that
+stays until the first period that can count it has stood the check window and no return of it is pending, and a
+`holds` challenge may make a leaf show the final deposits for its owner. An authorization pays once: its period is pinned by its key, and its record stays until that
 period leaves the series' ring. A payout the ledger can't pay stays owed and its owner re-points it. No method pays
 the owner; `onEnd` is the recycle account.  
 **Rationale:** Cover proves a holder has the money; a holder could still move it between commitments, and on a fault
 the holders of the leaves got the bond, not their money. In a vault the money can't leave except as its owners sign,
 in public and after a delay, and a fault returns the money itself. The delay is the check window, from the
 commitment that shows a debit, since that is when its owner can see it, and with PG038 it is also what makes a paid
-payout final. No payout while a challenge is open is the simplest freeze: an honest holder answers in minutes, and
-the challenger's deposit pays it for the pause. Deposits commit to their owner and can't be erased before they are
+payout final. A payout is held only by what could undo it, a timely challenge against its covering period or an
+earlier one, so its wait is bounded (about the check window, an answer window and the finality lag) whatever anyone
+opens, and a holder can't stall withdrawals by challenging itself. Deposits commit to their owner and can't be erased before they are
 final, so a deposit the holder neither credits nor returns is provable, and every deposit a settlement rolls back can
 be refunded.  
-**Costs accepted:** a withdrawal waits at least the check window after the next commitment, and pauses while any
-challenge is open; an owner who doesn't check a commitment within the window can lose to a forged debit (PG038);
+**Costs accepted:** a withdrawal waits at least the check window after the next commitment, and pauses while a
+timely challenge on its period or an earlier one is open (the vault keeps the lowest such period, so overlapping
+challenges may hold a little more than each alone); an owner who doesn't check a commitment within the window can lose to a forged debit (PG038);
 a full deposit ring refuses deposits until records are final (the holder prices it by its least deposit); an id
 ended and taken anew before a payout is paid pays the new holder of the id; a new account needs an opening statement
 to challenge with.  
 **Alternatives rejected:** a bond as large as what is held (the same safety, but the holder locks its own money equal
 to everything it holds); pledged cover alone (PG021: a fault is caught, the money is gone); a freeze only after a
-challenge goes unanswered for hours (a payout could be paid in that time and then undone); an expiry signed into
+challenge goes unanswered for hours (a payout could be paid in that time and then undone); no payout while any
+challenge is open (a holder challenging itself through another account could stall every payout with no fault); an expiry signed into
 each payout (pinning the debit's period does the same with no field); a cancelled payout credited back by the holder
 (another credit it could withhold); a leaf proof by `debited` alone (a later or idle leaf would prove an old
 authorization again).
@@ -675,7 +679,8 @@ timely challenge is answered or past its deadline, the holder still able to answ
 commitment is the newest with no timely challenge left unanswered against its period or an earlier one; `settle`
 drains the vault and makes the distributions from it. A late challenge, unanswered, slashes and is paid from the bond
 alone, its prover's share and, for `holds`, the credits the leaf lost (the statement's `amount + debited` less the
-leaf's in the last good commitment, shown by the challenger), but never moves the last good commitment back. This
+leaf's in the last good commitment, shown present there by the challenger; an absent leaf proves nothing, since an
+emptied account needn't keep one), but never moves the last good commitment back. This
 amends the slash for every bond.  
 **Rationale:** The last good commitment decides who gets all the money, so it must be one its owners had time to
 check. Taken as the newest when the fault is proven, a holder could commit a tree moving balances to its own leaves

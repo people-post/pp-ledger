@@ -424,7 +424,8 @@ Money locked against faults, in `held`.
   past its deadline. The **last good commitment** is the newest one with no timely challenge left unanswered against
   its period or an earlier one. A late challenge, unanswered, slashes and is paid from the bond alone (its prover's
   share, and for a `holds` challenge the credits the leaf lost: the statement's `amount + debited` less the leaf's in
-  the last good commitment, which the challenger shows), but never moves the last good commitment back: so what a
+  the last good commitment, which the challenger shows present there; a leaf absent proves nothing, as an emptied
+  account needn't keep one), but never moves the last good commitment back: so what a
   slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
   window first, the remainder as their `held` pots. A tree deeper than a shard is split into one distribution per
   non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. With no good commitment
@@ -556,8 +557,9 @@ where a leaf's owner signed, or back to whoever paid it in.
   at least the least deposit, with a `reference`: `H("pp-ledger/deposit-ref/v1" ‖ accountId ‖ refNonce)`, the
   Account ID of the leaf owner it is for and a nonce the holder gave, so the ledger can later hold the holder to
   crediting it without anyone seeing whose it is. It records `(sender, amount left, height, reference)`. A record
-  stays until it is final (a commitment made after it has stood `checkWindow` with no timely challenge open) and no
-  return of it is pending; it can't be dropped before, so a full ring refuses deposits, and the least deposit prices
+  stays while it can still be named: until the commitment of the first period that starts after the deposit is final
+  has stood `checkWindow` with no timely challenge open against it or an earlier period, and no return of it is
+  pending; it can't be dropped before, so a full ring refuses deposits, and the least deposit prices
   the ring. A leaf's owner needs a statement from before its first deposit to challenge with: an opening statement
   (0 credited) when the account is made.
 - **`withdraw`** (anyone; the holder in practice, or the leaf's owner itself): the owner's authorization with its
@@ -581,17 +583,20 @@ where a leaf's owner signed, or back to whoever paid it in.
   - that commitment (the oldest that covers it, read from the series' ring; one the ring dropped is older than the
     ring's oldest) has stood `checkWindow`;
   - the series stands `current`, or `closed` after its final commitment, at the tip;
-  - no challenge of the bond is open;
+  - no timely challenge is open against its covering commitment's period or an earlier one (the vault keeps a count
+    of open timely challenges and the lowest such period, told by the bond as each opens and ends);
   - for a withdrawal, it fits the **period's cap**: the withdrawals paid in the series period of the paying block's
     slot add up to at most the bond's `held` less the prover's share of it, read when paying
     ([PG037](DECISIONS.md#pg037--a-vault-pays-out-at-most-its-bonds-stake-a-period)). Due withdrawals are paid in
     the order of their debits' sequence, whoever proposes or pays them; one that doesn't fit waits for the next
     period, and those after it wait too. Returns go to whoever paid in and don't count.
 
-  Nothing paid can be undone by a slash: a payout waits until its commitment has stood the window in which a timely
-  challenge could move the last good commitment behind it, and while any challenge is open
-  ([PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)). An honest holder
-  answers a challenge in minutes, and the challenger's deposit pays it for the pause. While the series is `late`,
+  Nothing paid can be undone by a slash: only a timely challenge against its covering commitment's period or an
+  earlier one could move the last good commitment behind it, a payout waits while one is open, and once that
+  commitment has stood `checkWindow` no new one can be opened
+  ([PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)). So a payout waits at
+  most about `checkWindow`, an answer window and the finality lag, whatever anyone opens: late challenges and
+  challenges of newer commitments never hold it, and an honest holder answers in minutes. While the series is `late`,
   payouts wait; `missed` is a fault, and its settlement ends them (below). A payment the ledger refuses (the
   destination ended, say) leaves the payout owed and skipped, not blocking the others; the leaf's owner re-points it
   by signing `"pp-ledger:payout-redirect" ‖ … ‖ u64 vault ‖ the payout's key and prevDebited ‖ u64 destination`.
