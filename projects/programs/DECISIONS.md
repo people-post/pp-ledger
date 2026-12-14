@@ -428,3 +428,61 @@ client each verify one kind of path.
 **Costs accepted:** a plain tree's nodes and paths are 8 bytes a level larger.  
 **Alternatives rejected:** plain and sum trees as separate formats (as § 8 first said); an optional sum flagged per
 tree (the same two formats behind one tag).
+
+## PG028 — A bond counts the challenges it opened
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14)  
+**Decision:** A challenge is opened only through its bond (`challenge`), and a challenge account can only be made by
+the bond its terms name. The bond keeps a count of the challenges it opened that are not answered; an answer lowers it
+(the challenge tells its bond, which checks the caller is its own answered challenge). `release` needs the count at 0.
+An unanswered challenge stays counted: the bond is slashable instead.  
+**Rationale:** § 9.3 had the bond list its challenges in storage. A list needs capacity, and a full list would refuse new
+challenges: an owner could fill it with challenges it answers itself, paying itself the deposits, and so block every
+real one. A count has no limit and costs four bytes. Only a bond making challenges is what lets the count be trusted: a
+challenge made by hand could tell the bond it was answered.  
+**Alternatives rejected:** a list of open challenges in the bond (above); the bond reading every challenge account at
+release (it would need the list to find them).
+
+## PG029 — A bond's money never goes back to its owner when it ends
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14)  
+**Decision:** Two rules. (1) Nothing a slash moves reaches the bond's `onEnd`: the rest with no good commitment to
+pay against, the rest when the distributions' rents take it all, and what rounding leaves go to the recycle account,
+and the distributions a slash makes have the recycle account as `onEnd`, so what holders leave unclaimed goes there
+too. (2) A bond's own `onEnd` must be the recycle account: creation is refused otherwise. So a bond's stake leaves in
+one of three ways: to a prover and holders (or `payTo`) by a slash, to the owner by `release` after the delay, or to
+the recycle account.  
+**Rationale:** Rule 1 keeps slashed money from returning to the owner by any path, independent of rule 2. Rule 2 is
+still needed: renewal ends an account that can't pay its rent and sends all its balances, `held` included, to
+`onEnd`. With the owner (or any account it controls) as `onEnd`, an owner could stop paying rent and take the stake
+back at the next renewal, with no release delay, before a fault is found and slashed. The release delay is what makes
+a bond worth relying on, so the lapse path must not bypass it. A client could check the terms, but only clients that
+check would be protected; a ledger rule protects every service's holders.  
+**Costs accepted:** an owner who simply forgets the rent loses the stake. Funding a period of rent above `held` when
+the bond is made avoids that.  
+**Alternatives rejected:** rule 1 alone, leaving `onEnd` free for a lapsed bond (the lapse is the escape above);
+refusing only the owner as `onEnd` (any account the owner controls does the same);
+`payTo` restricted the same way (it names where a slash pays by the bond's own terms, which a reader judges; an owner
+naming itself there is plain to see).
+
+## PG030 — Each program owns its network parameters
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14)  
+**Decision:** The chain's `ProgramsConfig` keeps only what is the ledger's: the programs on and closed, call depth,
+`maxPledges` and the cost table. Every other parameter belongs to one program, which defines its bytes (`u8` version,
+then fields), its defaults (a new network starts with every built-in program's), its bounds (`Program::checkParams`)
+and how a person reads it (`Program::describeParams`). The config carries one `{program, bytes}` entry per program; a
+`T_CONFIG` is refused unless each entry passes its program's check and every program that is on and takes parameters
+has one. A program reads parameters, its own or another's, from `Network::params` through the same check. A parameter
+two programs use belongs to the one it describes: the answer window is the challenge's, which the bond reads.  
+**Rationale:** With a field per parameter in the chain's config, every program added changed the chain's code in some
+ten places (the field, its byte order, bounds, defaults, two descriptions, the program's view, the copy between them)
+and the config's bytes, and the chain named concepts that are the programs'. Now a program added later brings its
+parameters with it and the chain doesn't change; a program's bounds sit beside the code that relies on them. Done
+before the config bytes were released, so it cost no format version.  
+**Alternatives rejected:** fields in the chain's config (above); a free key–value map of numbers (no types, and bounds
+that span fields, like least ≤ most, would sit outside the program).
+

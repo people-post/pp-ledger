@@ -9,7 +9,6 @@ namespace pp::ledger::program {
 namespace {
 
 constexpr size_t kHashBytes = 32;
-constexpr uint64_t kMaxAmount = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
 
 constexpr std::string_view kLeafTag = "pp-ledger/tree-leaf/v1";
 constexpr std::string_view kNodeTag = "pp-ledger/tree-node/v1";

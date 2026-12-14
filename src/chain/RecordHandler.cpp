@@ -106,7 +106,9 @@ chain_tx::Roe<void> RecordHandler::applyBuffer(const Ledger::Record& rec, Accoun
   if (auto open = checkNotFrozen(rec, *decoded.value().first, decoded.value().second, bank, ctx.ctx.bank); !open) {
     return open;
   }
-  return decoded.value().first->applyBuffer(decoded.value().second, bank, ctx);
+  BufferApplyContext withRecord = ctx;
+  withRecord.record = &rec;
+  return decoded.value().first->applyBuffer(decoded.value().second, bank, withRecord);
 }
 
 chain_tx::Roe<void> RecordHandler::applyBlock(const Ledger::Record& rec, AccountBuffer& bank,
@@ -118,7 +120,9 @@ chain_tx::Roe<void> RecordHandler::applyBlock(const Ledger::Record& rec, Account
   if (auto open = checkNotFrozen(rec, *decoded.value().first, decoded.value().second, bank, ctx.ctx.bank); !open) {
     return open;
   }
-  return decoded.value().first->applyBlock(decoded.value().second, bank, ctx);
+  BlockApplyContext withRecord = ctx;
+  withRecord.record = &rec;
+  return decoded.value().first->applyBlock(decoded.value().second, bank, withRecord);
 }
 
 chain_tx::Roe<void> RecordHandler::checkNotFrozen(const Ledger::Record& rec, const ITxHandler& handler,

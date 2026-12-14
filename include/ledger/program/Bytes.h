@@ -2,6 +2,7 @@
 #define PP_LEDGER_PROGRAM_BYTES_H
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -65,6 +66,12 @@ private:
 
 /** SHA-256 of `tag` then `bytes`: every hash of these formats starts with its own tag. */
 std::string taggedHash(std::string_view tag, std::string_view bytes);
+
+/** The most a native amount or a sum is: 2^63 - 1. */
+constexpr uint64_t kMaxAmount = (uint64_t{1} << 63) - 1;
+
+/** `a · b / c` in 128 bits, rounded down, or up with `up`; `c` > 0. None when it passes 64 bits. */
+std::optional<uint64_t> mulDiv(uint64_t a, uint64_t b, uint64_t c, bool up);
 
 } // namespace pp::ledger::program
 

@@ -4,6 +4,8 @@
 
 #include "ledger/chain/Types.h"
 #include "ledger/ledger/AccountIds.h"
+#include "ledger/program/BuiltIn.h"
+#include "ledger/program/Series.h"
 #include "ledger/common/Utilities.h"
 
 #include "crypto/MlDsa.h"
@@ -228,6 +230,9 @@ std::vector<Ledger::Record> genesisRecords(const Keys& admins) {
   GenesisAccountMeta meta;
   meta.config.networkId = "test-net";
   meta.config.genesisTime = 1'800'000'000;
+  // One program's own parameters, and bytes for a program this build doesn't know.
+  meta.config.programs.params = {{program::BuiltIn::SERIES, program::series::Params{}.encode()},
+                                 {program::BuiltIn::SERIES + 100, "abc"}};
   meta.genesis.wallet.publicKeys = admins.publicKeys();
   meta.genesis.wallet.minSignatures = 2;
   Ledger::TxGenesis genesisTx;
@@ -297,10 +302,17 @@ TEST(OperationTest, AGenesisIsSignedRecordByRecordAndMerged) {
   ASSERT_TRUE(s) << s.error().message;
   EXPECT_EQ(s.value().title, "Start the chain (genesis)");
   bool reserve = false;
+  bool kept = false;
+  bool unknown = false;
   for (const auto& [label, value] : s.value().lines) {
     reserve = reserve || (label == "Reserve" && value.rfind("1,000,000; keys 1 of 1:", 0) == 0);
+    kept = kept || (label == "Commitments a series keeps, most" && value == "30");
+    unknown =
+        unknown || (label == "Params, program " + std::to_string(program::BuiltIn::SERIES + 100) && value == "3 bytes");
   }
   EXPECT_TRUE(reserve);
+  EXPECT_TRUE(kept) << "a program describes its own parameters";
+  EXPECT_TRUE(unknown) << "bytes no program here reads show as their size";
 }
 
 TEST(OperationTest, MoreRecordsAreAGenesissAccountsOrABatchsTransfers) {

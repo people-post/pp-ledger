@@ -11,6 +11,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /**
@@ -45,20 +46,27 @@ struct Now {
 };
 
 /**
- * The network's parameters a program reads (projects/programs § 12), from the config in force for
- * the block. Seconds are converted to slots by the program with `slotDuration`.
+ * What a program reads of the network (projects/programs § 12), from the config in force for the
+ * block. The ledger's own facts are fields; each program's parameters are its own bytes, which only
+ * it reads and checks (`Program::checkParams`, PG030). Seconds are converted to slots by the program
+ * with `slotDuration`.
  */
 struct Network {
   uint64_t slotDuration{0};
   /** The most accounts pledged to one program account. */
   uint32_t maxPledges{0};
-  /** The most commitments a series keeps (its *K*). */
-  uint32_t seriesMaxKept{0};
-  /** A series' `grace`, least and most, in seconds. */
-  uint64_t graceMinSeconds{0};
-  uint64_t graceMaxSeconds{0};
-  /** The least `lateFee` a series with a bond states, in parts in 10 000 of the bond's `held` a day. */
-  uint32_t lateFeeMin{0};
+  /** How often an account renews and pays its rent, in seconds (the checkpoint's least age). */
+  uint64_t renewalSeconds{0};
+  /** The network a signature binds to. */
+  std::string networkId;
+  /** Each program's parameters, by program id: bytes its program wrote. */
+  std::map<uint64_t, std::string> params;
+
+  /** `program`'s parameter bytes; none when the network sets none. */
+  const std::string* paramsOf(uint64_t program) const {
+    const auto it = params.find(program);
+    return it == params.end() ? nullptr : &it->second;
+  }
 };
 
 /** An account as a program reads it: current state only. */
@@ -107,6 +115,19 @@ public:
   virtual uint64_t value() const = 0;
   virtual Now now() const = 0;
   virtual const Network& network() const = 0;
+  /**
+   * The finalized slot, as the chain's headers say (never a node's clock): the slot of the highest
+   * block whose `finalAt` is at or before the start of the slot `now()` names; 0 when none is. A limit
+   * this slot has passed can no longer move by a rewind.
+   */
+  virtual Roe<uint64_t> finalizedSlot() = 0;
+  /**
+   * Key `index` of the transaction's signer, when that key signed this transaction: refused for a key
+   * the signer's account doesn't have, or one whose signature the record doesn't carry.
+   */
+  virtual Roe<std::string> signerKey(uint32_t index) = 0;
+  /** What one renewal period of `account`'s rent costs, as the network charges it. */
+  virtual Roe<uint64_t> rentOf(const NewAccount& account) = 0;
 
   /** The running account's own program fields, as the call has left them so far. */
   virtual const ProgramAccount& state() const = 0;
@@ -162,13 +183,51 @@ public:
   virtual Roe<void> checkCreate(const Creation& creation) const = 0;
   /** Runs `method`; an unknown method is an error. */
   virtual Roe<void> call(Host& host, uint16_t method, std::string_view args) const = 0;
+
+  /**
+   * Its network parameters (PG030): the bytes a new network starts with. Empty for a program that
+   * takes none.
+   */
+  virtual std::string defaultParams() const { return {}; }
+  /** May a network set these parameter bytes? They read, exactly, and keep to the program's bounds. */
+  virtual Roe<void> checkParams(std::string_view params) const;
+  /** These parameter bytes as a person reads them: a name and a value a line. Bytes that don't read: none. */
+  virtual std::vector<std::pair<std::string, std::string>> describeParams(std::string_view params) const;
 };
+
+/**
+ * Parameter bytes read as `P` (PG030): `P::decode` takes exactly these bytes, and `P::check` the
+ * program's bounds. A program's `checkParams` and every read of its parameters go through here.
+ */
+template <typename P>
+Roe<P> readParams(std::string_view bytes) {
+  auto read = P::decode(bytes);
+  if (!read) {
+    return Error(read.error().message);
+  }
+  if (auto kept = read.value().check(); !kept) {
+    return kept.error();
+  }
+  return std::move(read).value();
+}
+
+/** Program `id`'s parameters as the network sets them: refused when it sets none. */
+template <typename P>
+Roe<P> paramsOf(const Network& network, uint64_t id) {
+  const std::string* bytes = network.paramsOf(id);
+  if (bytes == nullptr) {
+    return Error("The network sets no parameters for program " + std::to_string(id));
+  }
+  return readParams<P>(*bytes);
+}
 
 /** The programs a node can run, by id. A network runs the ones its config switches on. */
 class Registry {
 public:
   void add(uint64_t programId, std::shared_ptr<const Program> program);
   const Program* find(uint64_t programId) const;
+  /** Every program's id, ascending. */
+  std::vector<uint64_t> ids() const;
 
   /** The built-in programs. */
   static const Registry& builtIn();

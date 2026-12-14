@@ -48,10 +48,11 @@ Network networkOf(const BlockChainConfig& config) {
   Network network;
   network.slotDuration = config.slotDuration;
   network.maxPledges = config.programs.maxPledges;
-  network.seriesMaxKept = config.programs.seriesMaxKept;
-  network.graceMinSeconds = config.programs.graceMinSeconds;
-  network.graceMaxSeconds = config.programs.graceMaxSeconds;
-  network.lateFeeMin = config.programs.lateFeeMin;
+  for (const auto& entry : config.programs.params) {
+    network.params.emplace(entry.program, entry.bytes);
+  }
+  network.renewalSeconds = config.checkpoint.minAgeSeconds;
+  network.networkId = config.networkId;
   return network;
 }
 
@@ -134,6 +135,49 @@ public:
   uint64_t value() const override { return frame_.value; }
   Now now() const override { return engine_.scope().now; }
   const Network& network() const override { return engine_.network(); }
+
+  Roe<uint64_t> finalizedSlot() override {
+    if (!engine_.scope().finalizedSlot) {
+      return Error(chain_err::E_TX_PROGRAM, "The finalized slot is not known here");
+    }
+    auto slot = engine_.scope().finalizedSlot();
+    if (!slot) {
+      return toProgram(slot.error());
+    }
+    return slot.value();
+  }
+
+  Roe<std::string> signerKey(uint32_t index) override {
+    const uint64_t signer = engine_.signer();
+    const auto found = engine_.scope().bank.getAccount(signer);
+    if (!found) {
+      return Error(chain_err::E_ACCOUNT_NOT_FOUND, "Account not found: " + std::to_string(signer));
+    }
+    const auto& keys = found.value().wallet.publicKeys;
+    if (index >= keys.size()) {
+      return Error(chain_err::E_TX_PROGRAM,
+                   "Account " + std::to_string(signer) + " has no key " + std::to_string(index));
+    }
+    if (!engine_.scope().signedBy || !engine_.scope().signedBy(keys[index])) {
+      return Error(chain_err::E_TX_PROGRAM, "Key " + std::to_string(index) + " of account " + std::to_string(signer) +
+                                                " did not sign this transaction");
+    }
+    return keys[index];
+  }
+
+  Roe<uint64_t> rentOf(const NewAccount& account) override {
+    ProgramAccount made;
+    made.program = account.program;
+    made.terms = account.terms;
+    made.onEnd = account.onEnd;
+    made.capacity = account.capacity;
+    made.held = account.held;
+    auto rent = chain_tx::programRentFee(engine_.scope().config, made);
+    if (!rent) {
+      return toProgram(rent.error());
+    }
+    return rent.value();
+  }
 
   const ProgramAccount& state() const override { return *engine_.state(frame_.self); }
 

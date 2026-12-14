@@ -5,6 +5,7 @@
 #include "ledger/chain/AccountPolicy.h"
 #include "ledger/chain/RecordHandler.h"
 #include "ledger/chain/TxFees.h"
+#include "ledger/program/Program.h"
 #include "ledger/client/AccountAttachment.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Crypto.h"
@@ -138,10 +139,14 @@ ProgramsConfig defaultPrograms() {
   ProgramsConfig programs;
   programs.maxCallDepth = defaults::kProgramCallDepth;
   programs.maxPledges = defaults::kProgramMaxPledges;
-  programs.seriesMaxKept = defaults::kSeriesMaxKept;
-  programs.graceMinSeconds = defaults::kGraceMinSeconds;
-  programs.graceMaxSeconds = defaults::kGraceMaxSeconds;
-  programs.lateFeeMin = defaults::kLateFeeMin;
+  // Each program's own defaults (PG030), whether or not it is on: switching one on needs no more.
+  const program::Registry& registry = program::Registry::builtIn();
+  for (uint64_t id : registry.ids()) {
+    std::string bytes = registry.find(id)->defaultParams();
+    if (!bytes.empty()) {
+      programs.params.push_back(ProgramParams{id, std::move(bytes)});
+    }
+  }
   return programs;
 }
 

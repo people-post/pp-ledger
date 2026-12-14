@@ -28,6 +28,15 @@ uint64_t ProgramsConfig::costOf(uint64_t program, uint16_t method) const {
   return 0;
 }
 
+const std::string* ProgramsConfig::paramsOf(uint64_t program) const {
+  for (const auto& entry : params) {
+    if (entry.program == program) {
+      return &entry.bytes;
+    }
+  }
+  return nullptr;
+}
+
 std::ostream& operator<<(std::ostream& os, const BlockChainConfig& config) {
   os << "BlockChainConfig{genesisTime: " << config.genesisTime << ", "
      << "slotDuration: " << config.slotDuration << ", "
@@ -51,9 +60,8 @@ std::ostream& operator<<(std::ostream& os, const BlockChainConfig& config) {
      << "finalitySeconds: " << config.finalitySeconds << ", "
      << "programs: {enabled: [" << utl::join(config.programs.enabled, ", ") << "], closed: ["
      << utl::join(config.programs.closed, ", ") << "], maxCallDepth: " << config.programs.maxCallDepth
-     << ", maxPledges: " << config.programs.maxPledges << ", seriesMaxKept: " << config.programs.seriesMaxKept
-     << ", grace: " << config.programs.graceMinSeconds << "-" << config.programs.graceMaxSeconds
-     << " s, lateFeeMin: " << config.programs.lateFeeMin << ", costs: " << config.programs.costs.size() << "}}";
+     << ", maxPledges: " << config.programs.maxPledges << ", params: " << config.programs.params.size()
+     << ", costs: " << config.programs.costs.size() << "}}";
   return os;
 }
 

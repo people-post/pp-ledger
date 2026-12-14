@@ -1,0 +1,136 @@
+#ifndef PP_LEDGER_PROGRAM_CHALLENGE_H
+#define PP_LEDGER_PROGRAM_CHALLENGE_H
+
+#include "ledger/program/Program.h"
+#include "ledger/program/Series.h"
+#include "ledger/program/Statement.h"
+#include "ledger/program/Tree.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+/**
+ * The challenge (projects/programs § 9.4): "show me this is in your commitment", opened through a
+ * bond with a deposit, answered by a path (or a later statement) before its deadline, or the proof
+ * for a slash after it. Bytes in docs/contracts/WIRE_SCHEMA.md § Programs: the challenge.
+ */
+namespace pp::ledger::program::challenge {
+
+constexpr uint16_t M_ANSWER = 1;
+/** After an unanswered deadline is final: the deposit goes back to the challenger. */
+constexpr uint16_t M_SETTLE = 2;
+
+/**
+ * The challenge's network parameters (PG030), read by the bond that opens one. A member's initial
+ * value is a new network's default.
+ */
+struct Params {
+  constexpr static uint8_t VERSION = 1;
+  /** An answer window of an hour to 30 days. */
+  constexpr static uint64_t MIN_ANSWER_WINDOW_SECONDS = 3600;
+  constexpr static uint64_t MAX_ANSWER_WINDOW_SECONDS = 30ULL * 24 * 3600;
+
+  /** The least deposit a challenge holds, beside its rent, in the native token (§ 12). */
+  uint64_t minDeposit{100};
+  /** How long a challenge waits for its answer, in seconds: the same for every challenge (PG026). */
+  uint64_t answerWindowSeconds{72ULL * 3600};
+
+  std::string encode() const;
+  /** Exactly these bytes. */
+  static Roe<Params> decode(std::string_view bytes);
+  /** Within the bounds above. */
+  Roe<void> check() const;
+  /** A name and a value a line, as a person reads them. */
+  std::vector<std::pair<std::string, std::string>> describe() const;
+};
+
+enum class Kind : uint8_t {
+  /** "This statement is in your commitment." */
+  Included = 1,
+  /** "Leaf `key` holds at least `amount`": the statement names the leaf. */
+  Holds = 2,
+};
+
+/** What a challenge says, as its challenger asks the bond. */
+struct Opening {
+  constexpr static uint8_t VERSION = 1;
+
+  Kind kind{Kind::Included};
+  Statement statement;
+  /** `Holds`: the leaf the statement names (its content hash is `leafStatementHash(key, amount, other)`). */
+  std::string key;
+  uint64_t amount{0};
+  std::string other;
+
+  std::string encode() const;
+  static ResultOrError<Opening, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** Set by the bond at creation, never changed. */
+struct Terms {
+  constexpr static uint8_t VERSION = 1;
+
+  uint64_t bond{0};
+  uint64_t challenger{0};
+  Opening opening;
+  /** The statement's period's commitment, and the one before it while the series kept it. */
+  series::Kept commitment;
+  std::optional<series::Kept> before;
+  /** The last slot an answer can be in. */
+  uint64_t deadlineSlot{0};
+
+  std::string encode() const;
+  static ResultOrError<Terms, RoeErrorBase> decode(std::string_view bytes);
+};
+
+enum class Status : uint8_t {
+  Open = 0,
+  Answered = 1,
+  /** Unanswered past a final deadline, its deposit back with the challenger. */
+  Settled = 2,
+};
+
+Status statusOf(const ProgramAccount& account);
+/** What a challenge's account needs for its state. */
+uint64_t capacityNeeded();
+
+/** An answer: a leaf and its path, or (for `Holds`) a later statement naming the same leaf. */
+struct Answer {
+  constexpr static uint8_t VERSION = 1;
+
+  enum class Form : uint8_t { Path = 1, Later = 2 };
+
+  Form form{Form::Path};
+  /** `Path`, for `Holds`: the leaf's content hash and amount (for `Included` the leaf is the statement's). */
+  std::string contentHash;
+  uint64_t amount{0};
+  Path path;
+  /** `Later`: the statement, and the amount and other hash it names the leaf with. */
+  Statement later;
+  uint64_t laterAmount{0};
+  std::string laterOther;
+
+  std::string encode() const;
+  static ResultOrError<Answer, RoeErrorBase> decode(std::string_view bytes);
+};
+
+class Program final : public program::Program {
+public:
+  Roe<void> checkCreate(const Creation& creation) const override;
+  Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
+  std::string defaultParams() const override;
+  Roe<void> checkParams(std::string_view params) const override;
+  std::vector<std::pair<std::string, std::string>> describeParams(std::string_view params) const override;
+
+private:
+  Roe<void> answer(Host& host, std::string_view args) const;
+  Roe<void> settle(Host& host) const;
+};
+
+} // namespace pp::ledger::program::challenge
+
+#endif

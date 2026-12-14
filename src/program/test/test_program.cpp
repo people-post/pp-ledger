@@ -48,6 +48,9 @@ public:
   uint64_t value() const override { return 0; }
   Now now() const override { return {}; }
   const Network& network() const override { return network_; }
+  Roe<uint64_t> finalizedSlot() override { return uint64_t{0}; }
+  Roe<std::string> signerKey(uint32_t) override { return Error("no keys here"); }
+  Roe<uint64_t> rentOf(const NewAccount&) override { return uint64_t{1}; }
   const ProgramAccount& state() const override { return account; }
   Roe<AccountView> readAccount(uint64_t accountId) override {
     return Error(1, "Account not found: " + std::to_string(accountId));
@@ -79,10 +82,28 @@ TEST(ProgramRegistryTest, FindsWhatWasAddedAndNothingElse) {
 }
 
 TEST(ProgramRegistryTest, TheBuiltInProgramsAreTheOnesBuilt) {
-  EXPECT_NE(Registry::builtIn().find(BuiltIn::SERIES), nullptr);
-  for (uint64_t id : {BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION, BuiltIn::DISTRIBUTION + 1}) {
-    EXPECT_EQ(Registry::builtIn().find(id), nullptr) << id;
+  for (uint64_t id : {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION}) {
+    EXPECT_NE(Registry::builtIn().find(id), nullptr) << id;
   }
+  EXPECT_EQ(Registry::builtIn().find(BuiltIn::DISTRIBUTION + 1), nullptr);
+}
+
+// Each program owns its network parameters (PG030): its defaults pass its own check and read as lines.
+TEST(ProgramTest, EachBuiltInOwnsItsParameters) {
+  const Registry& registry = Registry::builtIn();
+  for (uint64_t id : registry.ids()) {
+    const Program* program = registry.find(id);
+    const std::string defaults = program->defaultParams();
+    ASSERT_FALSE(defaults.empty()) << id;
+    EXPECT_TRUE(program->checkParams(defaults).isOk()) << id;
+    EXPECT_FALSE(program->describeParams(defaults).empty()) << id;
+    EXPECT_FALSE(program->checkParams(defaults.substr(1)).isOk()) << id << ": bytes that don't read";
+    EXPECT_TRUE(program->describeParams(defaults + "x").empty()) << id;
+  }
+  const Counter none;
+  EXPECT_TRUE(none.defaultParams().empty()) << "a program may take none";
+  EXPECT_TRUE(none.checkParams("").isOk());
+  EXPECT_FALSE(none.checkParams("x").isOk());
 }
 
 // A program is run with a host and nothing else: no chain, no block, no ledger on disk.

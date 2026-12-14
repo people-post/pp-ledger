@@ -112,6 +112,12 @@ std::string sha256(const std::string& input);
  */
 std::string sha256Raw(const std::string& input);
 
+/**
+ * pp's Account ID of a raw public key: BLAKE2b-256 of its bytes, 32 raw bytes (pp-specs
+ * contracts/sharing/CARD.md).
+ */
+std::string accountIdOf(const std::string& publicKey);
+
 /** SHA-256 digest length in bytes. */
 constexpr size_t SHA256_DIGEST_SIZE = 32;
 

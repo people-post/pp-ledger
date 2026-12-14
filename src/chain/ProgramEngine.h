@@ -8,6 +8,7 @@
 #include "ledger/ledger/Ledger.h"
 
 #include <cstdint>
+#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -31,6 +32,13 @@ struct Scope {
    */
   const AccountBuffer* committed{nullptr};
   Now now;
+  /**
+   * The finalized slot for `now` (`Host::finalizedSlot`), read from the chain's headers when a
+   * program asks. None where there is no chain: the host refuses.
+   */
+  std::function<chain_tx::Roe<uint64_t>()> finalizedSlot{};
+  /** Whether `publicKey` signed the transaction (`Host::signerKey`). None: no key did. */
+  std::function<bool(const std::string& publicKey)> signedBy{};
 };
 
 /** Account `id` is in `scope.bank`, taken from the committed state first if the draft lacks it. */

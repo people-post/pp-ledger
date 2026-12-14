@@ -1,5 +1,6 @@
 #include "ledger/program/Series.h"
 
+#include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Bytes.h"
 #include "ledger/program/Statement.h"
@@ -13,7 +14,6 @@ namespace pp::ledger::program::series {
 namespace {
 
 constexpr size_t kHashBytes = 32;
-constexpr uint64_t kMaxAmount = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
 /** Any one span of slots a series states: about 35 000 years of 1 s slots. */
 constexpr uint64_t kMaxSlots = uint64_t{1} << 40;
 constexpr uint64_t kSecondsPerDay = 86'400;
@@ -33,44 +33,19 @@ std::optional<uint64_t> add(uint64_t a, uint64_t b) {
   return a + b;
 }
 
-/** ⌈a · b / c⌉ in 128 bits, c > 0; none when it passes 64. */
-std::optional<uint64_t> mulDivCeil(uint64_t a, uint64_t b, uint64_t c) {
-  // a · b as hi:lo, from 32-bit halves.
-  const uint64_t aLo = a & 0xFFFFFFFFu, aHi = a >> 32, bLo = b & 0xFFFFFFFFu, bHi = b >> 32;
-  const uint64_t ll = aLo * bLo, lh = aLo * bHi, hl = aHi * bLo, hh = aHi * bHi;
-  const uint64_t mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
-  uint64_t lo = (ll & 0xFFFFFFFFu) | (mid << 32);
-  uint64_t hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
-  if (hi >= c) {
-    return std::nullopt; // the quotient passes 64 bits
-  }
-  // Long division, one bit at a time: the remainder stays below c.
-  uint64_t quotient = 0, remainder = hi;
-  for (int bit = 63; bit >= 0; --bit) {
-    const bool carry = (remainder >> 63) != 0;
-    remainder = (remainder << 1) | ((lo >> bit) & 1);
-    quotient <<= 1;
-    if (carry || remainder >= c) {
-      remainder -= c;
-      quotient |= 1;
-    }
-  }
-  if (remainder != 0) {
-    if (quotient == std::numeric_limits<uint64_t>::max()) {
-      return std::nullopt;
-    }
-    ++quotient;
-  }
-  return quotient;
+std::optional<uint64_t> mulDivUp(uint64_t a, uint64_t b, uint64_t c) {
+  return mulDiv(a, b, c, true);
 }
 
-std::string encodeKept(const Kept& k) {
+} // namespace
+
+std::string Kept::encode() const {
   Writer out;
-  out.u64(k.period).raw(k.root).u64(k.total).u8(k.depth).u64(k.lastSequence).u64(k.height);
+  out.u64(period).raw(root).u64(total).u8(depth).u64(lastSequence).u64(height).u64(slot);
   return out.take();
 }
 
-Kept decodeKept(std::string_view bytes) {
+ResultOrError<Kept, RoeErrorBase> Kept::decode(std::string_view bytes) {
   Reader in(bytes);
   Kept k;
   k.period = in.u64();
@@ -79,10 +54,12 @@ Kept decodeKept(std::string_view bytes) {
   k.depth = in.u8();
   k.lastSequence = in.u64();
   k.height = in.u64();
+  k.slot = in.u64();
+  if (!in.done()) {
+    return RoeErrorBase("A commitment does not read");
+  }
   return k;
 }
-
-} // namespace
 
 std::string Terms::encode() const {
   Writer out;
@@ -126,7 +103,7 @@ std::optional<uint64_t> Terms::endOf(uint64_t period) const {
   if (periodSlots == 0 || period >= kMaxSlots) {
     return std::nullopt;
   }
-  const auto span = mulDivCeil(period + 1, periodSlots, 1);
+  const auto span = mulDivUp(period + 1, periodSlots, 1);
   return span ? add(startSlot, *span) : std::nullopt;
 }
 
@@ -202,11 +179,11 @@ ResultOrError<State, RoeErrorBase> State::read(const Terms& terms, const Program
     if (ring->second.size() < at + Kept::BYTES) {
       return RoeErrorBase("A series' commitments do not read");
     }
-    Kept kept = decodeKept(std::string_view(ring->second).substr(static_cast<size_t>(at), Kept::BYTES));
-    if (kept.period != period) {
+    auto read = Kept::decode(std::string_view(ring->second).substr(static_cast<size_t>(at), Kept::BYTES));
+    if (!read || read.value().period != period) {
       return RoeErrorBase("A series' commitments do not read");
     }
-    state.kept.push_back(std::move(kept));
+    state.kept.push_back(std::move(read).value());
   }
   return state;
 }
@@ -258,11 +235,11 @@ std::string_view toString(Standing standing) {
 uint64_t lateFee(const Terms& terms, uint64_t held, uint64_t slotsLate, uint64_t slotDuration) {
   const uint64_t t = std::min(slotsLate, terms.periodSlots);
   // lateFee ≤ 10 000, t ≤ 2^40 slots, slotDuration small: the product fits.
-  const auto perHeld = mulDivCeil(uint64_t{terms.lateFee} * t, slotDuration, 1);
+  const auto perHeld = mulDivUp(uint64_t{terms.lateFee} * t, slotDuration, 1);
   if (!perHeld) {
     return kMaxAmount;
   }
-  const auto fee = mulDivCeil(held, *perHeld, uint64_t{kPartsPerWhole} * kSecondsPerDay);
+  const auto fee = mulDivUp(held, *perHeld, uint64_t{kPartsPerWhole} * kSecondsPerDay);
   return fee ? std::min(*fee, kMaxAmount) : kMaxAmount;
 }
 
@@ -285,14 +262,19 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (net.slotDuration == 0) {
     return refused("The network states no slot duration");
   }
-  const uint64_t graceLeast = (net.graceMinSeconds + net.slotDuration - 1) / net.slotDuration;
-  const uint64_t graceMost = (net.graceMaxSeconds + net.slotDuration - 1) / net.slotDuration;
+  auto params = paramsOf<Params>(net, BuiltIn::SERIES);
+  if (!params) {
+    return params.error();
+  }
+  const Params& p = params.value();
+  const uint64_t graceLeast = (p.graceMinSeconds + net.slotDuration - 1) / net.slotDuration;
+  const uint64_t graceMost = (p.graceMaxSeconds + net.slotDuration - 1) / net.slotDuration;
   if (t.graceSlots < graceLeast || t.graceSlots > graceMost) {
     return refused("A series' grace is " + std::to_string(graceLeast) + " to " + std::to_string(graceMost) +
                    " slots on this network");
   }
-  if (t.kept == 0 || t.kept > net.seriesMaxKept) {
-    return refused("A series keeps 1 to " + std::to_string(net.seriesMaxKept) + " commitments on this network");
+  if (t.kept == 0 || t.kept > p.maxKept) {
+    return refused("A series keeps 1 to " + std::to_string(p.maxKept) + " commitments on this network");
   }
   if (t.domain.empty()) {
     return refused("A series names the domain of its statements");
@@ -308,8 +290,8 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
     if (t.bond < AccountIds::ID_FIRST_USER || t.bond >= AccountIds::ID_LIMIT) {
       return refused("A series' bond is a program account");
     }
-    if (t.lateFee < net.lateFeeMin || t.lateFee > kPartsPerWhole) {
-      return refused("A series with a bond pays a late fee of " + std::to_string(net.lateFeeMin) + " to " +
+    if (t.lateFee < p.lateFeeMin || t.lateFee > kPartsPerWhole) {
+      return refused("A series with a bond pays a late fee of " + std::to_string(p.lateFeeMin) + " to " +
                      std::to_string(kPartsPerWhole) + " parts in 10 000 a day");
     }
   }
@@ -371,11 +353,16 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     if (!bond || !bond.value().program || bond.value().program->program != BuiltIn::BOND) {
       return refused("The series' bond " + std::to_string(t.bond) + " is not there");
     }
+    // The bond answers for this series only if it names it back.
+    auto bondTerms = bond::Terms::decode(bond.value().program->terms);
+    if (!bondTerms || bondTerms.value().series != host.self()) {
+      return refused("The series' bond " + std::to_string(t.bond) + " answers for another series");
+    }
     held = bond.value().program->held;
   }
   if (t.coverRatio > 0) {
     // What a commitment owes is no more than the bond backs, nor what the accounts pledged to it hold.
-    const auto backed = mulDivCeil(held, t.coverRatio, 1); // none: past any total
+    const auto backed = mulDivUp(held, t.coverRatio, 1); // none: past any total
     if (backed && c.total > *backed) {
       return refused("A total of " + std::to_string(c.total) + " passes " + std::to_string(t.coverRatio) +
                      " times the bond's " + std::to_string(held));
@@ -421,7 +408,8 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   kept.depth = c.depth;
   kept.lastSequence = c.lastSequence;
   kept.height = host.now().height;
-  if (auto wrote = host.writeStorage(kRingKey, (state.next % t.kept) * Kept::BYTES, encodeKept(kept)); !wrote) {
+  kept.slot = slot;
+  if (auto wrote = host.writeStorage(kRingKey, (state.next % t.kept) * Kept::BYTES, kept.encode()); !wrote) {
     return wrote;
   }
   // The commitment this one drops from the ring bounds what the oldest kept covers.
@@ -429,6 +417,66 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   Writer head;
   head.u64(state.next + 1).u8(c.final ? 1 : 0).u64(floor);
   return host.writeStorage(kStateKey, 0, head.bytes());
+}
+
+std::string Params::encode() const {
+  Writer out;
+  out.u8(VERSION).u32(maxKept).u64(graceMinSeconds).u64(graceMaxSeconds).u32(lateFeeMin);
+  return out.take();
+}
+
+Roe<Params> Params::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return refused("The series' parameters are of another version: update needed");
+  }
+  Params p;
+  p.maxKept = in.u32();
+  p.graceMinSeconds = in.u64();
+  p.graceMaxSeconds = in.u64();
+  p.lateFeeMin = in.u32();
+  if (!in.done()) {
+    return refused("The series' parameters do not read");
+  }
+  return p;
+}
+
+Roe<void> Params::check() const {
+  if (maxKept < 1 || maxKept > MAX_KEPT) {
+    return refused("A series keeps 1 to " + std::to_string(MAX_KEPT) + " commitments at most");
+  }
+  if (graceMinSeconds > graceMaxSeconds || graceMaxSeconds > MAX_GRACE_SECONDS) {
+    return refused("A series' grace runs from its least to its most, at most " + std::to_string(MAX_GRACE_SECONDS) +
+                   " s");
+  }
+  if (lateFeeMin > FEE_PARTS) {
+    return refused("A series' least late fee is at most " + std::to_string(FEE_PARTS) + " parts");
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Params::describe() const {
+  return {{"Commitments a series keeps, most", std::to_string(maxKept)},
+          {"A series' grace, least (s)", std::to_string(graceMinSeconds)},
+          {"A series' grace, most (s)", std::to_string(graceMaxSeconds)},
+          {"A series' late fee, least (parts in 10 000 a day)", std::to_string(lateFeeMin)}};
+}
+
+std::string Program::defaultParams() const {
+  return Params{}.encode();
+}
+
+Roe<void> Program::checkParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  if (!read) {
+    return read.error();
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
 }
 
 } // namespace pp::ledger::program::series

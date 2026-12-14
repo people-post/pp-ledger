@@ -118,7 +118,11 @@ A program reaches the ledger only through the **host functions**
 | `verifyPath` | checks a Merkle or sum-tree path ([§ 8](#8-shared-formats)) against a root |
 | `readAccount` | an account's keys, balances and `pledgedTo`, and, for a program account, its program, terms, `held`, pledges and storage, as the transaction has left them so far. |
 | `pledges` | the accounts pledged to the running account (each naming it back), and their native balances |
-| `now` | the block's height, slot, slot time and epoch, for deadlines read lazily. The finalized slot is added with the first rule that reads it, the bond's ([§ 9.3](#93-bond), [LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height), [PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)) |
+| `now` | the block's height, slot, slot time and epoch, for deadlines read lazily ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)) |
+| `finalizedSlot` | the slot of the highest block whose `finalAt` is at or before the start of the call's slot, from the headers: what a fault past a deadline is read at ([§ 9.3](#93-bond)) |
+| `signerKey` | one of the signer's keys, only when it signed the transaction: a claim from an account ([§ 9.5](#95-distribution)) |
+| `rentOf` | one renewal period of an account's rent: what a challenge's deposit and a distribution's window must cover |
+| `network` | the network's parameters ([§ 12](#12-network-parameters)), its slot duration, renewal period and id |
 | `transfer` | moves tokens out of the account whose program runs, to any account that exists; never below its `held`, and never more than it has |
 | `setHeld`, `writeStorage` | the running account's own `held` (at most its native balance), and a range of its storage (`key`, `offset`, `bytes`) |
 | `create` | a program account, at the next id the transaction named, funded from the running account |
@@ -127,7 +131,9 @@ A program reaches the ledger only through the **host functions**
 | `setPledge` | the signer's own pledge: to the running account, or cleared; only when the signer called directly |
 
 Programs read **current state only**, never past blocks: a node started from a checkpoint doesn't have them. Anything a
-program checks later must be in some account now ([§ 7](#7-renewal-and-state)).
+program checks later must be in some account now ([§ 7](#7-renewal-and-state)). The one reading of history is the
+finalized slot, from the last day or so of headers, which every node running calls holds; a node warming up applies
+recorded effects and doesn't read it.
 
 Execution is deterministic and **all or nothing**: a failure anywhere undoes the whole transaction. A host function
 that changes something and fails ends the transaction whatever the program does with the error, so a program can't go
@@ -387,9 +393,15 @@ Money locked against faults, in `held`.
   account or into distributions: the rent for their window first, the remainder as their `held` pots. Their root is
   the **last good commitment**: for an unanswered challenge, the newest one before the challenged period, which the
   challenge carries; otherwise the newest one. A tree deeper than a shard is split into one distribution per
-  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. A bond is slashed once.
+  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. With no good commitment
+  (none made, or a total of 0), or a rest too small to pay the distributions' rents, the rest is recycled; so are
+  what rounding leaves and, as the distributions' `onEnd` is the recycle account, what holders leave unclaimed. A
+  bond's own `onEnd` must be the recycle account too, so a bond left to lapse at renewal can't hand its stake back
+  past the release delay
+  ([PG029](DECISIONS.md#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends)). A bond is slashed once.
 - **`release`** (the owner): claimable once its series has made a final commitment and the release delay has passed
-  since, with no challenge open against it (the challenges it knows are in its storage). A series that is late, or
+  since, with no challenge open against it (it counts the challenges it opened,
+  [PG028](DECISIONS.md#pg028--a-bond-counts-the-challenges-it-opened)). A series that is late, or
   that missed a commitment, releases nothing; and after the final commitment holders have the delay to check its tree
   and challenge it. A claim, not a timer.
 
@@ -426,13 +438,14 @@ Money locked against faults, in `held`.
 
 A pot paid out pro rata against a sum-tree root.
 
-- **Terms:** the root, its total and its depth; created with the pot in `held` and its rent above it.
+- **Terms:** the root, its total, its depth and its pot; created with the pot in `held` and its rent above it.
+  Anyone may make one (a refund, a grant); a bond's slash makes them for its faults.
 - **`claim`**: a claimable (`0x02`) leaf and its path. Pays `pot × amount / total` to the leaf's claimant, once per
   leaf: a bitmap in storage, by the leaf's index, each claim a 1-byte write ([§ 6](#6-effects-in-the-record)).
 - **Lives** as long as its rent is paid; what is unclaimed when it ends goes where its `onEnd` says.
 
 **Shards** ([PG016](DECISIONS.md#pg016--a-large-distribution-is-sharded-by-subtree-when-it-is-made)). One
-distribution covers at most `distributionShardLeaves` leaves (2²⁰ by default: a 128 KiB bitmap). Over a deeper tree,
+distribution covers at most `shardLeaves` leaves, its network parameter (2²⁰ by default: a 128 KiB bitmap). Over a deeper tree,
 the creator (a bond's `slash`) passes every node at the shard level, each a hash and its sum; the ledger checks they
 hash up to the root, and each node with a non-zero sum becomes a distribution of its own, its root that node and its
 pot `pot × node sum / total`. A node with sum 0 (the padding past the last leaf) gets none. The number of shards is
@@ -505,20 +518,24 @@ as today.
 ## 12. Network parameters
 
 Per network ([LS010](../ledger-services/DECISIONS.md#ls010--every-feature-is-per-network)), changed by `T_CONFIG` at an
-epoch boundary like any config:
+epoch boundary like any config. The ledger's own (the programs on and closed, call depth, `maxPledges`, the cost table)
+are config fields. Every other parameter belongs to one program, which owns its bytes, defaults, bounds and description
+([PG030](DECISIONS.md#pg030--each-program-owns-its-network-parameters)); the config carries them as one entry per
+program, and a program added later brings its own without changing the chain. The owner is named in brackets:
 
 | Parameter | Proposed default |
 |---|---|
 | The programs switched on | none |
 | Call depth | 4 |
-| *K*, a series' commitments kept (maximum) | 30 |
-| A challenge's minimum deposit | 100 × `minFeeCoefficients[0]` |
-| A challenge's answer window | 72 hours (259 200 s), the same for every challenge |
-| A series' `grace`, least and most | 24 hours and 7 days; `pp-client` offers 72 hours |
-| A series' `lateFee`, least | 100 parts in 10 000 (1 %) of the bond's `held` a day |
-| A bond's release delay, least | 7 days |
-| `distributionShardLeaves`, the most leaves one distribution covers | 2²⁰ |
+| *K*, a series' commitments kept, most (series `maxKept`) | 30 |
+| A challenge's minimum deposit (challenge `minDeposit`) | 100 × `minFeeCoefficients[0]` |
+| A challenge's answer window (challenge `answerWindowSeconds`) | 72 hours (259 200 s), the same for every challenge |
+| A series' `grace`, least and most (series `graceMinSeconds`, `graceMaxSeconds`) | 24 hours and 7 days; `pp-client` offers 72 hours |
+| A series' `lateFee`, least (series `lateFeeMin`) | 100 parts in 10 000 (1 %) of the bond's `held` a day |
+| A bond's release delay, least (bond `releaseDelayMinSeconds`) | 7 days |
+| The most leaves one distribution covers (distribution `shardLeaves`) | 2²⁰ |
 | `maxPledges`, the most accounts pledged to one program account | 16 |
+| The least renewal periods of rent a bond gives each distribution it makes (bond `minRentPeriods`, [PG013](DECISIONS.md#pg013--a-distributions-window-is-its-paid-rent)) | 1 |
 | The programs closed to new accounts | none |
 | The cost table | one entry per method that costs more than its size fee; empty until a program is switched on |
 

@@ -1,3 +1,5 @@
+#include "ledger/common/Utilities.h"
+#include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Series.h"
 
@@ -22,10 +24,7 @@ Network testNetwork() {
   Network n;
   n.slotDuration = kSlotDuration;
   n.maxPledges = 4;
-  n.seriesMaxKept = 30;
-  n.graceMinSeconds = 86'400;
-  n.graceMaxSeconds = 7 * 86'400;
-  n.lateFeeMin = 100;
+  n.params[BuiltIn::SERIES] = series::Params{}.encode(); // K 30, grace a day to a week, late fee 1 %
   return n;
 }
 
@@ -63,6 +62,11 @@ struct FakeHost : Host {
     account.capacity = t.capacityNeeded(network_.maxPledges);
     bondAccount.program = BuiltIn::BOND;
     bondAccount.held = 1'000'000;
+    bond::Terms named; // the bond names this series back
+    named.owner = kOwner;
+    named.series = kSeries;
+    named.keys = {std::string(utl::kMlDsaPublicKeyBytes, 'k')};
+    bondAccount.terms = named.encode();
   }
 
   uint64_t self() const override { return kSeries; }
@@ -71,6 +75,9 @@ struct FakeHost : Host {
   uint64_t value() const override { return value_; }
   Now now() const override { return now_; }
   const Network& network() const override { return network_; }
+  Roe<uint64_t> finalizedSlot() override { return uint64_t{0}; }
+  Roe<std::string> signerKey(uint32_t) override { return Error("no keys here"); }
+  Roe<uint64_t> rentOf(const NewAccount&) override { return uint64_t{1}; }
   const ProgramAccount& state() const override { return account; }
   Roe<AccountView> readAccount(uint64_t accountId) override {
     if (accountId != kBond || bondAccount.program == 0) {
@@ -136,7 +143,7 @@ TEST(SeriesTest, TermsReadBackExactly) {
   EXPECT_EQ(*t.endOf(0), 1'000 + kDay);
   EXPECT_EQ(*t.deadlineOf(1), 1'000 + 2 * kDay + 720);
   EXPECT_EQ(*t.graceEndOf(1), 1'000 + 5 * kDay + 720);
-  EXPECT_EQ(t.capacityNeeded(4), (16u + 5 + 17) + (16 + 4 + 2 * 65));
+  EXPECT_EQ(t.capacityNeeded(4), (16u + 5 + 17) + (16 + 4 + 2 * 73));
   Terms covered = t;
   covered.coverRatio = 3;
   EXPECT_EQ(covered.capacityNeeded(4), t.capacityNeeded(4) + 4 * 8) << "room for the pledges it counts";
