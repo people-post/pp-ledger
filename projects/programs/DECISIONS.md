@@ -428,3 +428,19 @@ client each verify one kind of path.
 **Costs accepted:** a plain tree's nodes and paths are 8 bytes a level larger.  
 **Alternatives rejected:** plain and sum trees as separate formats (as § 8 first said); an optional sum flagged per
 tree (the same two formats behind one tag).
+
+## PG028 — A bond counts the challenges it opened
+
+**Date:** 2026-12-14  
+**Status:** Proposed  
+**Decision:** A challenge is opened only through its bond (`challenge`), and a challenge account can only be made by
+the bond its terms name. The bond keeps a count of the challenges it opened that are not answered; an answer lowers it
+(the challenge tells its bond, which checks the caller is its own answered challenge). `release` needs the count at 0.
+An unanswered challenge stays counted: the bond is slashable instead.  
+**Rationale:** § 9.3 had the bond list its challenges in storage. A list needs capacity, and a full list would refuse new
+challenges: an owner could fill it with challenges it answers itself, paying itself the deposits, and so block every
+real one. A count has no limit and costs four bytes. Only a bond making challenges is what lets the count be trusted: a
+challenge made by hand could tell the bond it was answered.  
+**Alternatives rejected:** a list of open challenges in the bond (above); the bond reading every challenge account at
+release (it would need the list to find them).
+

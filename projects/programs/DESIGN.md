@@ -118,7 +118,11 @@ A program reaches the ledger only through the **host functions**
 | `verifyPath` | checks a Merkle or sum-tree path ([§ 8](#8-shared-formats)) against a root |
 | `readAccount` | an account's keys, balances and `pledgedTo`, and, for a program account, its program, terms, `held`, pledges and storage, as the transaction has left them so far. |
 | `pledges` | the accounts pledged to the running account (each naming it back), and their native balances |
-| `now` | the block's height, slot, slot time and epoch, for deadlines read lazily. The finalized slot is added with the first rule that reads it, the bond's ([§ 9.3](#93-bond), [LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height), [PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)) |
+| `now` | the block's height, slot, slot time and epoch, for deadlines read lazily ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)) |
+| `finalizedSlot` | the slot of the highest block whose `finalAt` is at or before the start of the call's slot, from the headers: what a fault past a deadline is read at ([§ 9.3](#93-bond)) |
+| `signerKey` | one of the signer's keys, only when it signed the transaction: a claim from an account ([§ 9.5](#95-distribution)) |
+| `rentOf` | one renewal period of an account's rent: what a challenge's deposit and a distribution's window must cover |
+| `network` | the network's parameters ([§ 12](#12-network-parameters)), its slot duration, renewal period and id |
 | `transfer` | moves tokens out of the account whose program runs, to any account that exists; never below its `held`, and never more than it has |
 | `setHeld`, `writeStorage` | the running account's own `held` (at most its native balance), and a range of its storage (`key`, `offset`, `bytes`) |
 | `create` | a program account, at the next id the transaction named, funded from the running account |
@@ -127,7 +131,9 @@ A program reaches the ledger only through the **host functions**
 | `setPledge` | the signer's own pledge: to the running account, or cleared; only when the signer called directly |
 
 Programs read **current state only**, never past blocks: a node started from a checkpoint doesn't have them. Anything a
-program checks later must be in some account now ([§ 7](#7-renewal-and-state)).
+program checks later must be in some account now ([§ 7](#7-renewal-and-state)). The one reading of history is the
+finalized slot, from the last day or so of headers, which every node running calls holds; a node warming up applies
+recorded effects and doesn't read it.
 
 Execution is deterministic and **all or nothing**: a failure anywhere undoes the whole transaction. A host function
 that changes something and fails ends the transaction whatever the program does with the error, so a program can't go
@@ -387,9 +393,12 @@ Money locked against faults, in `held`.
   account or into distributions: the rent for their window first, the remainder as their `held` pots. Their root is
   the **last good commitment**: for an unanswered challenge, the newest one before the challenged period, which the
   challenge carries; otherwise the newest one. A tree deeper than a shard is split into one distribution per
-  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. A bond is slashed once.
+  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. With no good commitment
+  (none made, or a total of 0), or a rest too small to pay the distributions' rents, the rest goes to the bond's
+  `onEnd`. A bond is slashed once.
 - **`release`** (the owner): claimable once its series has made a final commitment and the release delay has passed
-  since, with no challenge open against it (the challenges it knows are in its storage). A series that is late, or
+  since, with no challenge open against it (it counts the challenges it opened,
+  [PG028](DECISIONS.md#pg028--a-bond-counts-the-challenges-it-opened)). A series that is late, or
   that missed a commitment, releases nothing; and after the final commitment holders have the delay to check its tree
   and challenge it. A claim, not a timer.
 
@@ -426,7 +435,8 @@ Money locked against faults, in `held`.
 
 A pot paid out pro rata against a sum-tree root.
 
-- **Terms:** the root, its total and its depth; created with the pot in `held` and its rent above it.
+- **Terms:** the root, its total, its depth and its pot; created with the pot in `held` and its rent above it.
+  Anyone may make one (a refund, a grant); a bond's slash makes them for its faults.
 - **`claim`**: a claimable (`0x02`) leaf and its path. Pays `pot × amount / total` to the leaf's claimant, once per
   leaf: a bitmap in storage, by the leaf's index, each claim a 1-byte write ([§ 6](#6-effects-in-the-record)).
 - **Lives** as long as its rent is paid; what is unclaimed when it ends goes where its `onEnd` says.
@@ -519,6 +529,7 @@ epoch boundary like any config:
 | A bond's release delay, least | 7 days |
 | `distributionShardLeaves`, the most leaves one distribution covers | 2²⁰ |
 | `maxPledges`, the most accounts pledged to one program account | 16 |
+| `distributionMinRentPeriods`, the least renewal periods of rent a bond gives each distribution it makes ([PG013](DECISIONS.md#pg013--a-distributions-window-is-its-paid-rent)) | 1 |
 | The programs closed to new accounts | none |
 | The cost table | one entry per method that costs more than its size fee; empty until a program is switched on |
 

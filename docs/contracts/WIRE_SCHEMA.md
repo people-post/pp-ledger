@@ -625,7 +625,7 @@ block; an absent domain is proven absent. `pp-client domain NAME`, `verified-dom
 ## Programs (records 24 and 25)
 
 Design and reasons: [projects/programs](../../projects/programs/DESIGN.md). **No network has a program on**: the
-built-in registry holds the series (more come), and until a `T_CONFIG` adds a program id to `programs.enabled`, both
+built-in registry holds the four programs, and until a `T_CONFIG` adds a program id to `programs.enabled`, both
 types are refused like an unknown record. The formats below are what a network that switches one on will carry.
 
 **Program account.** An account in the user range with no keys (`publicKeys` empty, `minSignatures` 0) whose
@@ -669,12 +669,22 @@ new accounts take, in order; each used), `fee`, `meta` (the arguments), `idempot
 program ids are `[2¹⁶, 2²⁰)`; `closed` within `enabled`), `maxCallDepth` (`uint32`, 1–16, default 4), `maxPledges`
 (`uint32`, ≤ 1024, default 16), `seriesMaxKept` (`uint32`, 1–1024, default 30), `graceMinSeconds` and
 `graceMaxSeconds` (`uint64`, least ≤ most ≤ one year, defaults 86 400 and 604 800), `lateFeeMin` (`uint32`, parts in
-10 000, ≤ 10 000, default 100), `costs` (`{program, method, cost}[]`, by program then method). A `T_CONFIG` never
+10 000, ≤ 10 000, default 100), `distributionShardLeaves` (`uint64`, a power of two ≤ 2²³, default 2²⁰),
+`distributionMinRentPeriods` (`uint32`, 1–100, default 1), `challengeMinDeposit` (`uint64`, ≥ 1, default 100),
+`answerWindowSeconds` (`uint64`, 3 600–2 592 000, default 259 200), `releaseDelayMinSeconds` (`uint64`, ≤ one year,
+default 604 800), `costs` (`{program, method, cost}[]`, by program then method). A `T_CONFIG` never
 takes a program out of `enabled` or `closed` (`chain_tx::validatePrograms`, `validateProgramsChange`). Genesis meta
 version **17**.
 
 **Built-in program ids:** series `2¹⁶ + 1`, bond `2¹⁶ + 2`, challenge `2¹⁶ + 3`, distribution `2¹⁶ + 4`
-(`ledger/program/BuiltIn.h`; only the series is built so far).
+(`ledger/program/BuiltIn.h`).
+
+**What a program sees of the network** (`program::Network`): the parameters above, `slotDuration`, the renewal period
+(`checkpoint.minAgeSeconds`) and the `networkId`. **The finalized slot** (`Host::finalizedSlot`): the slot of the
+highest block below the call's whose `finalAt` is at or before the start of the call's slot, read from the headers
+(0 when none is). **A signer's key** (`Host::signerKey(i)`): key `i` of the signer's account, only when one of the
+record's signatures verifies under it. **Rent** (`Host::rentOf`): the size fee on an account's rent bytes, one renewal
+period.
 
 Code: `ProgramAccount`, `program::Host` / `Program` / `Registry` (`ledger/program/Program.h`, the `pp_program` library), `ProgramEngine`,
 `ProgramTxHandler`, `EndUserTxHandler`.
@@ -732,24 +742,111 @@ is refused unless: the creator is `owner`; `startSlot` ≥ the creation's slot; 
 and `graceSlots` ≤ 2⁴⁰; `graceSlots` within `⌈graceMinSeconds / slotDuration⌉` to `⌈graceMaxSeconds /
 slotDuration⌉`; `kept` 1 to `seriesMaxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee` and `coverRatio` 0;
 with one, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
-day); `coverRatio` a whole multiple, 0 for no cover; `capacity` ≥ `38 + (20 + 65 × kept)`, plus `8 × maxPledges` with
+day); `coverRatio` a whole multiple, 0 for no cover; `capacity` ≥ `38 + (20 + 73 × kept)`, plus `8 × maxPledges` with
 cover.
 
 **`commit`** (method 1, from `owner`): `u8 version (1) ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64 lastSequence ‖
 u8 final (0 or 1)`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63. For the next period, judged by the slot of the block that
 includes it: refused before the period's end, after a final commitment, past the grace's end (missed: never again),
 and when `lastSequence` is below the last commitment's. With a bond, read when the commitment is late or the series
-has cover, the bond must be an account running the bond program. With cover, `total` ≤ `coverRatio × held` and ≤ the
+has cover, the bond must be an account running the bond program whose terms name this series. With cover, `total` ≤ `coverRatio × held` and ≤ the
 sum of the pledged accounts' native balances (a negative one counts 0). Late with a bond, the call's `amount` must be
 at least the fee `⌈lateFee × held × min(t, periodSlots) × slotDuration / (10 000 × 86 400)⌉`, `t` the slots past the
 deadline; the fee goes to the fee account. The rest of `amount` goes back to the caller.
 
 **Storage.** `"state"`: `u64 next ‖ u8 ended ‖ u64 floor` (`floor`: the `lastSequence` of the newest commitment no
-longer kept). `"ring"`: commitment `p` at byte `(p mod kept) × 65`: `u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth
-‖ u64 lastSequence ‖ u64 height`. A statement's period is the oldest kept commitment whose `lastSequence` ≥ its
+longer kept). `"ring"`: commitment `p` at byte `(p mod kept) × 73`: `u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth
+‖ u64 lastSequence ‖ u64 height ‖ u64 slot` (the block it was written in, and that block's slot). A statement's period is the oldest kept commitment whose `lastSequence` ≥ its
 sequence; none at or below `floor` once a commitment was dropped; past the newest, the final one once the series
 ended, else none yet. Standing (read, never stored): `closed` after a final commitment, else for the next period
 `current` up to its deadline, `late` up to its grace's end, `missed` after.
+
+### The bond
+
+Program `2¹⁶ + 2` (design § 9.3). Code: `program::bond`.
+
+**Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u8 keyCount (1–8) ‖ keyCount × LenBytes key ‖ u8 faults ‖
+u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods`. Each key is a raw ML-DSA-65 public key (1 952
+bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one); `proverShare` in parts in
+10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless: the creator is `owner`;
+`held` > 0; `series` a user-range id; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
+`rentPeriods` from `distributionMinRentPeriods` to 100; `capacity` ≥ 26. The series and the bond name each other: a
+series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it.
+
+**Storage:** `"state"`: `u8 status (0 open, 1 slashed, 2 released) ‖ u32 openChallenges`.
+
+**`slash`** (method 1, anyone): `u8 version (1) ‖ u8 fault ‖ proof ‖ u32 count ‖ count × (Bytes32 hash ‖ u64 sum)`,
+the last part the shard nodes. Refused unless the bond is open and its terms slash for the fault. The proofs:
+
+| Fault | Proof | Accepted when | Last good commitment |
+|---|---|---|---|
+| 1 equivocation | `LenBytes statement ‖ LenBytes statement` | one of the bond's keys signed both, in the series' domain, one sequence, two content hashes | the series' newest |
+| 2 missed | none | the series hasn't ended and the finalized slot is past its next period's grace | the series' newest |
+| 3 unanswered | `u64 challenge` | a challenge of this bond, not answered, its deadline before the finalized slot; settled in the same call if still open | the one the challenge copied before its own |
+
+Then: `held` is freed; the prover's share (`⌊held × proverShare / 10 000⌋`) goes to the caller; the rest goes to
+`payTo`, or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
+the rest goes to the bond's `onEnd`. A tree no deeper than a shard (`log2 distributionShardLeaves`) makes one
+distribution, and the slash carries no nodes; a deeper one needs every node at the shard level, left to right, that
+join up to the commitment's root and total, and each node with a sum above 0 makes one. Each distribution: terms as
+below, `onEnd` the bond's, its bitmap's `capacity`, `held` its pot, and `rentPeriods × rentOf` above it. Pots are
+`⌊(rest − all rents) × sum / total⌋`; if the rents take all of the rest, it goes to `onEnd`. What rounding leaves stays
+in the bond, for its `onEnd`. The call names an id for each new account.
+
+**`release`** (method 2, the owner): refused unless the bond is open, no challenge is open, the series has made a final
+commitment, and the call's slot is at least `releaseDelaySlots` after that commitment's slot. Pays the bond's whole
+native balance to the owner.
+
+**`challenge`** (method 3, anyone; the call's `amount` is the deposit): `u8 version (1) ‖ u8 kind ‖ LenBytes statement
+‖ (holds only) LenBytes key ‖ u64 amount ‖ Bytes32 other`. Kind 1 `included`, kind 2 `holds` (the statement's content
+hash must be the leaf-statement hash of `key`, `amount`, `other`). Refused unless the bond is open, one of its keys
+signed the statement, in the series' domain, and the series finds the statement a period. Makes a challenge account
+(terms below, `onEnd` the challenger, `capacity` 22) funded with the whole `amount`, which must be at least
+`challengeMinDeposit` plus `(⌈answerWindowSeconds / renewal⌉ + 1) × rentOf` (every renewal the window can meet);
+`held` is `amount` less that rent. The deadline is the call's slot plus `⌈answerWindowSeconds / slotDuration⌉`.
+`openChallenges` counts it.
+
+**`answered`** (method 4): only from a challenge of this bond, once it is answered; `openChallenges` goes down by one.
+
+### The challenge
+
+Program `2¹⁶ + 3` (design § 9.4). Code: `program::challenge`. Made only by its bond (creation refused when the creator
+is the signer, or not the bond its terms name).
+
+**Terms:** `u8 version (1) ‖ u64 bond ‖ u64 challenger ‖ LenBytes opening ‖ commitment (73 bytes, as the series' ring) ‖
+u8 hasBefore ‖ (if 1) the commitment before (73 bytes) ‖ u64 deadlineSlot`, the opening as the bond's `challenge`
+arguments. **Storage:** `"state"`: `u8 status (0 open, 1 answered, 2 settled)`.
+
+**`answer`** (method 1, anyone, up to the deadline slot): `u8 version (1) ‖ u8 form ‖ …`:
+
+- form 1, a path: `Bytes32 contentHash ‖ u64 amount ‖ path` (the shared path format). For `included` the leaf is the
+  statement's (`statementKey`, its content hash, amount 0) and the first two fields are not read; for `holds` it is
+  `key` with this content hash and an amount at least the challenged one. The path has the commitment's depth and
+  reaches its root and total.
+- form 2, `holds` only, a later statement: `LenBytes statement ‖ u64 amount ‖ Bytes32 other`: in the same domain, its
+  sequence above the challenged one and at most the commitment's `lastSequence`, signed by one of the bond's keys, its
+  content hash the leaf-statement hash of the same `key` with this `amount` and `other`.
+
+The challenge's whole balance goes to the caller, and it calls the bond's `answered`.
+
+**`settle`** (method 2, anyone): once the finalized slot is past the deadline and it is still open, its whole balance
+goes back to the challenger. A slash for it settles it too.
+
+### The distribution
+
+Program `2¹⁶ + 4` (design § 9.5). Code: `program::distribution`. Anyone may make one; a bond's slash does.
+
+**Terms:** `u8 version (1) ‖ Bytes32 root ‖ u64 total (1 to 2⁶³ − 1) ‖ u8 depth ‖ u64 pot`. Creation is refused
+unless `depth` ≤ `log2 distributionShardLeaves`, `held` = `pot`, and `capacity` ≥ `23 + ⌈2^depth / 8⌉`.
+**Storage:** `"claimed"`: leaf `i` is bit `i mod 8` (least first) of byte `⌊i / 8⌋`.
+
+**`claim`** (method 1): `u8 version (1) ‖ u8 form ‖ Bytes32 salt ‖ Bytes32 contentHash ‖ u64 amount ‖ path ‖ …`, the
+path of the distribution's depth. The leaf is `claimKey(salt, accountIdOf(key))` with that content hash and amount,
+and must reach the root and total. Form 1, from an account: `u32 keyIndex`; the signer calls directly, key
+`keyIndex` of its account signed the transaction, and the signer is paid. Form 2, with the key: `LenBytes publicKey ‖
+u64 destination ‖ LenBytes signature`, the signature `u8 1 ‖ ML-DSA-65` over `"pp-ledger:claim" ‖ 00 ‖ u8 1 ‖
+LenUtf8 networkId ‖ u64 distribution ‖ u64 leafIndex ‖ u64 destination`; the destination is paid. Each leaf once (its
+bit set by a one-byte write); the share is `⌊pot × amount / total⌋`, out of `held`.
 
 ## Producer statistics
 
