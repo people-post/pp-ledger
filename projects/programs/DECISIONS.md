@@ -603,7 +603,8 @@ per payout); a list of open challenges in the vault (capacity that a challenger 
 `holds` challenge of an owned leaf may name a **target** period later than its statement's, still in the series'
 ring, with the statement's salt and the owner's ids (for a hold, both parties' and the expiry). The ledger derives the
 leaf's key for the target, and the holder answers with that leaf and its path, or with a later statement naming the
-leaf's key for its own period, by PG033's test. The challenge's period is the target: an unanswered one is slashed
+leaf's key for its own period, by PG033's test: one in the target period, or an earlier one with `amount` 0 (an
+emptied account needn't keep a leaf). The challenge's period is the target: an unanswered one is slashed
 with the commitment before the target as the last good one, and its freeze floor is that commitment's.  
 **Rationale:** Salts change each period so leaves don't link across commitments, and a challenge is judged in its
 statement's period. So an account with no entry in a period had nothing to challenge that period's tree with: a
@@ -611,9 +612,11 @@ holder could lower a dormant balance in a new period, and the owner's check woul
 to prove it. A chain lets one revealed salt prove the keys of every later period and none of the earlier ones, so a
 dispute links an account's leaves only from the statement on, and only when its owner chooses to challenge. A
 holder that breaks the chain can't answer, so the chain needs no other enforcement.  
-**Costs accepted:** a dispute links the challenger's leaves from its statement's period on; a holder must keep the
-chain for every owned leaf; a target older than the series' ring can't be reached, so an owner checks at least once
-per *K* periods.  
+**Costs accepted:** a dispute publicly links the challenger's leaves from its statement's period on; an app that
+wants them unlinked again re-keys, its owner authorizing a move of the whole balance to a leaf on a fresh salt (the
+old chain then ends in a statement of 0, which answers any later challenge of it). A holder must keep the chain for
+every owned leaf. A target that has left the series' ring can't be reached, so an owner checks at least once within
+the ring's span (*K* periods).  
 **Alternatives rejected:** a carry-over statement to every account each period (a signature per account per period,
 and a holder can simply not issue it); salts from a per-account seed, `H(seed ‖ p)` (one reveal links every period,
 earlier ones included); one salt for all periods (every leaf linked always).
