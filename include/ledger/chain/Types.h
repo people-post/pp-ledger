@@ -60,6 +60,13 @@ struct ProgramsConfig {
   uint32_t maxCallDepth{0};
   /** The most accounts pledged to one program account. */
   uint32_t maxPledges{0};
+  /** The most commitments a series keeps (its *K*). */
+  uint32_t seriesMaxKept{0};
+  /** A series' `grace`, least and most, in seconds. */
+  uint64_t graceMinSeconds{0};
+  uint64_t graceMaxSeconds{0};
+  /** The least late fee a series with a bond states: parts in 10 000 of the bond's `held` a day. */
+  uint32_t lateFeeMin{0};
   /** By program, then method, ascending. A method not listed costs no more than its size fee. */
   std::vector<ProgramMethodCost> costs;
 
@@ -71,7 +78,8 @@ struct ProgramsConfig {
 
   template <typename Archive>
   void serialize(Archive& ar) {
-    ar & enabled & closed & maxCallDepth & maxPledges & costs;
+    ar & enabled & closed & maxCallDepth & maxPledges & seriesMaxKept & graceMinSeconds & graceMaxSeconds & lateFeeMin &
+        costs;
   }
 };
 
@@ -363,7 +371,7 @@ struct GenesisImport {
 struct GenesisAccountMeta {
   // 14: config.finalitySeconds (projects/finality); 15: the account's miner state carries its producer key;
   // 16: config.programs and the wallet's `pledgedTo` (projects/programs)
-  constexpr static const uint32_t VERSION = 16;
+  constexpr static const uint32_t VERSION = 17;
 
   BlockChainConfig config;
   UserAccount genesis;

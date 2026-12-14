@@ -44,6 +44,23 @@ struct Now {
   uint64_t epoch{0};
 };
 
+/**
+ * The network's parameters a program reads (projects/programs § 12), from the config in force for
+ * the block. Seconds are converted to slots by the program with `slotDuration`.
+ */
+struct Network {
+  uint64_t slotDuration{0};
+  /** The most accounts pledged to one program account. */
+  uint32_t maxPledges{0};
+  /** The most commitments a series keeps (its *K*). */
+  uint32_t seriesMaxKept{0};
+  /** A series' `grace`, least and most, in seconds. */
+  uint64_t graceMinSeconds{0};
+  uint64_t graceMaxSeconds{0};
+  /** The least `lateFee` a series with a bond states, in parts in 10 000 of the bond's `held` a day. */
+  uint32_t lateFeeMin{0};
+};
+
 /** An account as a program reads it: current state only. */
 struct AccountView {
   /** Its keys, balances and `pledgedTo`. */
@@ -89,6 +106,7 @@ public:
   /** Native tokens the caller paid into the running account with this call. */
   virtual uint64_t value() const = 0;
   virtual Now now() const = 0;
+  virtual const Network& network() const = 0;
 
   /** The running account's own program fields, as the call has left them so far. */
   virtual const ProgramAccount& state() const = 0;
@@ -130,6 +148,7 @@ struct Creation {
   uint64_t creator{0};
   bool creatorIsSigner{true};
   Now now;
+  Network network;
 };
 
 /**

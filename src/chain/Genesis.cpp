@@ -130,9 +130,19 @@ BlockChainConfig defaultConfig(const std::string& networkId) {
   config.minerDueAfterSlots = (defaults::kMinerDueSeconds + defaults::kSlotDuration - 1) / defaults::kSlotDuration;
   config.minerMaxMissedSlots = defaults::kMinerMaxMissedSlots;
   config.finalitySeconds = defaults::kFinalitySeconds;
-  config.programs.maxCallDepth = defaults::kProgramCallDepth;
-  config.programs.maxPledges = defaults::kProgramMaxPledges;
+  config.programs = defaultPrograms();
   return config;
+}
+
+ProgramsConfig defaultPrograms() {
+  ProgramsConfig programs;
+  programs.maxCallDepth = defaults::kProgramCallDepth;
+  programs.maxPledges = defaults::kProgramMaxPledges;
+  programs.seriesMaxKept = defaults::kSeriesMaxKept;
+  programs.graceMinSeconds = defaults::kGraceMinSeconds;
+  programs.graceMaxSeconds = defaults::kGraceMaxSeconds;
+  programs.lateFeeMin = defaults::kLateFeeMin;
+  return programs;
 }
 
 uint64_t defaultRecoveryDelayEpochs(const BlockChainConfig& config) {

@@ -7,7 +7,7 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
 - [x] **pg1** The slot: the program account in the attachment, `T_PROGRAM_CREATE`, `T_PROGRAM_CALL` with `outcome` and
   `effects`, host functions, chained calls, Full recompute and warm-up apply, ranged writes within `capacity`, pledges
   (`pledgedTo`), renewal above `held` and `onEnd`; no program switched on; unit tests with a test-only program
-- [ ] **pg2** The shared formats (statement, the leaf kinds, plain and sum trees) and the series, with `lastSequence`,
+- [x] **pg2** The shared formats (statement, the leaf kinds, plain and sum trees) and the series, with `lastSequence`,
   its cover check over pledges, late commitments within `grace` for the late fee, and the final commitment
 - [ ] **pg3** Bond, challenge (`included` and `holds`) and distribution: the three faults read at the finalized slot
   (from headers), the answer window and the commitments a challenge carries, slash (shards by subtree), release after

@@ -49,6 +49,12 @@ Roe<void> validateFinality(const BlockChainConfig& config);
 /** The deepest a network may let calls chain, and the most pledges it may let one account take. */
 inline constexpr uint32_t kMaxProgramCallDepth = 16;
 inline constexpr uint32_t kMaxProgramPledges = 1024;
+/** A series' ring is a storage value: 1024 commitments are about 66 KB. */
+inline constexpr uint32_t kMaxSeriesKept = 1024;
+/** A series' grace: a year at most, so a bond is never held up longer. */
+inline constexpr uint64_t kMaxGraceSeconds = 365ULL * 24 * 3600;
+/** A late fee's parts: 10 000 are all of `held`. */
+inline constexpr uint32_t kLateFeeParts = 10'000;
 
 /**
  * Program settings, at genesis init and in every T_CONFIG (projects/programs): `enabled` ascending

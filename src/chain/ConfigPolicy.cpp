@@ -77,6 +77,16 @@ Roe<void> validatePrograms(const ProgramsConfig& programs) {
   if (programs.maxPledges > kMaxProgramPledges) {
     return invalid("maxPledges must be at most " + std::to_string(kMaxProgramPledges));
   }
+  if (programs.seriesMaxKept < 1 || programs.seriesMaxKept > kMaxSeriesKept) {
+    return invalid("seriesMaxKept must be between 1 and " + std::to_string(kMaxSeriesKept));
+  }
+  if (programs.graceMinSeconds > programs.graceMaxSeconds || programs.graceMaxSeconds > kMaxGraceSeconds) {
+    return invalid("the grace's least must be at most its most, and its most at most " +
+                   std::to_string(kMaxGraceSeconds) + " s");
+  }
+  if (programs.lateFeeMin > kLateFeeParts) {
+    return invalid("lateFeeMin must be at most " + std::to_string(kLateFeeParts) + " (all of `held` a day)");
+  }
   for (size_t i = 0; i < programs.costs.size(); ++i) {
     const ProgramMethodCost& entry = programs.costs[i];
     if (!programs.isEnabled(entry.program)) {

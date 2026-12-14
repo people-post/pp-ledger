@@ -203,6 +203,10 @@ void describeConfig(const BlockChainConfig& c, Summary& s) {
   }
   line("Program call depth, most", c.programs.maxCallDepth);
   line("Pledges per program account, most", c.programs.maxPledges);
+  line("Commitments a series keeps, most", c.programs.seriesMaxKept);
+  line("A series' grace, least (s)", c.programs.graceMinSeconds);
+  line("A series' grace, most (s)", c.programs.graceMaxSeconds);
+  line("A series' late fee, least (parts in 10 000 a day)", c.programs.lateFeeMin);
   for (const auto& entry : c.programs.costs) {
     s.lines.emplace_back("Cost, program " + std::to_string(entry.program) + " method " + std::to_string(entry.method),
                          groupDigits(entry.cost));

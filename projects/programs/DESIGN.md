@@ -269,9 +269,10 @@ and commits off the ledger, and gets the ledger's checks for free.
   as pp-cpp-common's, the signature typed by the algorithm registry (`u8 alg ‖ bytes`, 1 = ML-DSA-65). "Two statements
   with the same key, domain and sequence and different `contentHash`" is equivocation, whatever the content means. A
   statement signed by several keys, or by a threshold of them, would be a new statement version.
-- **Leaf and trees:** a leaf is `key` (bytes), `contentHash` (32 bytes) and an optional `amount` (u64; none counts 0
-  in a sum). A **plain tree** is a binary Merkle tree over leaves sorted by key; a **sum tree** also carries each
-  subtree's total amount, so a path proves a leaf's amount and the root carries the total. Hashing is SHA-256 with
+- **Leaf and tree:** a leaf is `key` (bytes), `contentHash` (32 bytes) and an `amount` (u64; 0 for a leaf that
+  carries none). The tree is a binary Merkle tree over leaves sorted by key that also carries each subtree's total
+  amount, so a path proves a leaf's amount and the root carries the total; a tree whose leaves carry no amount is the
+  plain tree, with every sum 0 ([PG027](DECISIONS.md#pg027--one-tree-format-the-sum-tree)). Hashing is SHA-256 with
   domain tags, as the ledger's other trees ([WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md)).
 - **Leaf kinds** ([PG019](DECISIONS.md#pg019--the-ledger-defines-the-leaf-kinds-and-keeps-them-apart)). The ledger
   fixes the keys of the leaves it checks, and a 1-byte prefix keeps each kind in a run of its own (leaves sort by key):
@@ -288,11 +289,12 @@ and commits off the ledger, and gets the ledger's checks for free.
   Statement leaves add nothing to a sum, so one tree holds a period's statements and its balances: the total is still
   the balances', and a subtree holding only statements sums to 0, so a distribution gives it no shard.
 - **A statement can name a leaf** ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)):
-  its `contentHash` is `H("pp-ledger/leaf-statement/v1" ‖ key ‖ u64 amount ‖ Bytes32 other)`, `other` the service's
+  its `contentHash` is `H("pp-ledger/leaf-statement/v1" ‖ LenBytes key ‖ u64 amount ‖ Bytes32 other)`, `other` the service's
   (the hash of what the statement is about). It says "after this, leaf `key` holds `amount`", and a challenge can hold
   the signer to it ([§ 9.4](#94-challenge)).
 
-Exact bytes, tags and the sort order are fixed in the implementation's WIRE_SCHEMA section, reviewed with the code.
+Exact bytes, tags, the sort order and known answers are in
+[WIRE_SCHEMA § Shared formats](../../docs/contracts/WIRE_SCHEMA.md#shared-formats-statements-leaves-the-tree).
 
 ## 9. The first programs
 
@@ -312,12 +314,12 @@ Four programs, and the statement format above. Each lists the services that need
 
 A sequence of commitments by one account, one per period.
 
-- **Terms:** the owner (the account that commits), the `period` (in seconds, ⌈s / slotDuration⌉ slots), the `deadline`
-  after a period's end, the `grace` after the deadline (in seconds, within the network's bounds,
-  [§ 12](#12-network-parameters)), *K* (how many commitments it keeps, up to a network maximum), the `domain` of the
+- **Terms:** the owner (the account that commits), the first period's start, the `period`, the `deadline` after a
+  period's end, the `grace` after the deadline (within the network's bounds, [§ 12](#12-network-parameters)), all in
+  slots (a client converts seconds as ⌈s / slotDuration⌉), *K* (how many commitments it keeps, up to a network maximum), the `domain` of the
   statements it commits (numbered in one sequence, whichever of the bond's keys signs), and optionally its **bond**.
   With a bond it states `lateFee`, what a day of lateness costs in parts in 10 000 of the bond's `held` (at least the
-  network's minimum), and it may state **cover**: a ratio to the bond's `held`, and that the accounts pledged to the
+  network's minimum), and it may state **cover**: a ratio to the bond's `held` (a whole multiple), and that the accounts pledged to the
   series cover the declared total ([§ 2](#2-program-accounts),
   [PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)).
 - **`commit`** (from the owner): `root`, `total`, the tree's `depth` (`u8`), `lastSequence`, the last statement
@@ -344,8 +346,9 @@ A sequence of commitments by one account, one per period.
   statement past its `lastSequence` counts in the final period, since nothing later will cover it, so it can still be
   challenged ([§ 9.4](#94-challenge),
   [PG025](DECISIONS.md#pg025--a-series-ends-with-a-final-commitment-a-bond-is-released-after-it)).
-- **Storage:** the next period, whether the series has ended, and a ring of the last *K*
-  `(period, root, total, depth, lastSequence, height)`.
+- **Storage:** the next period, whether the series has ended, the `lastSequence` of the newest commitment the ring
+  dropped, and a ring of the last *K* `(period, root, total, depth, lastSequence, height)`
+  ([WIRE_SCHEMA § The series](../../docs/contracts/WIRE_SCHEMA.md#the-series)).
 - **A statement's period** is the oldest commitment in the ring whose `lastSequence` is at or above the statement's
   sequence. A statement past the newest commitment's `lastSequence` has no period yet (after a final commitment, the
   final period); one below the ring's oldest range has none any more. Nobody names a period, so nobody can name a

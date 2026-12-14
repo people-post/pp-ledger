@@ -625,8 +625,8 @@ block; an absent domain is proven absent. `pp-client domain NAME`, `verified-dom
 ## Programs (records 24 and 25)
 
 Design and reasons: [projects/programs](../../projects/programs/DESIGN.md). **No network has a program on**: the
-built-in registry is empty, and until a `T_CONFIG` adds a program id to `programs.enabled`, both types are refused like
-an unknown record. The formats below are what a network that switches one on will carry.
+built-in registry holds the series (more come), and until a `T_CONFIG` adds a program id to `programs.enabled`, both
+types are refused like an unknown record. The formats below are what a network that switches one on will carry.
 
 **Program account.** An account in the user range with no keys (`publicKeys` empty, `minSignatures` 0) whose
 attachment (`UserAccount.meta`) is `ProgramAccount`: `uint32` tag `0x70670001` (never an ordinary attachment's
@@ -667,11 +667,89 @@ new accounts take, in order; each used), `fee`, `meta` (the arguments), `idempot
 
 **`programs`** (`ProgramsConfig`, in `BlockChainConfig`): `enabled` and `closed` (`uint64[]`, ascending; built-in
 program ids are `[2¹⁶, 2²⁰)`; `closed` within `enabled`), `maxCallDepth` (`uint32`, 1–16, default 4), `maxPledges`
-(`uint32`, ≤ 1024, default 16), `costs` (`{program, method, cost}[]`, by program then method). A `T_CONFIG` never
-takes a program out of `enabled` or `closed` (`chain_tx::validatePrograms`, `validateProgramsChange`).
+(`uint32`, ≤ 1024, default 16), `seriesMaxKept` (`uint32`, 1–1024, default 30), `graceMinSeconds` and
+`graceMaxSeconds` (`uint64`, least ≤ most ≤ one year, defaults 86 400 and 604 800), `lateFeeMin` (`uint32`, parts in
+10 000, ≤ 10 000, default 100), `costs` (`{program, method, cost}[]`, by program then method). A `T_CONFIG` never
+takes a program out of `enabled` or `closed` (`chain_tx::validatePrograms`, `validateProgramsChange`). Genesis meta
+version **17**.
+
+**Built-in program ids:** series `2¹⁶ + 1`, bond `2¹⁶ + 2`, challenge `2¹⁶ + 3`, distribution `2¹⁶ + 4`
+(`ledger/program/BuiltIn.h`; only the series is built so far).
 
 Code: `ProgramAccount`, `program::Host` / `Program` / `Registry` (`ledger/program/Program.h`, the `pp_program` library), `ProgramEngine`,
 `ProgramTxHandler`, `EndUserTxHandler`.
+
+### Shared formats: statements, leaves, the tree
+
+What programs check and services sign and commit off the ledger (design § 8). Integers are big-endian; `LenBytes` and
+`LenUtf8` are a `u64` length, then the bytes; `Bytes32` is 32 bytes as they are. `H(tag ‖ x)` is SHA-256 over the tag's
+ASCII bytes followed by `x`, no separator. Every reader refuses bytes left over.
+
+**Statement.** Signed bytes: `"pp-ledger:statement" ‖ 00 ‖ u8 1 ‖ LenUtf8 domain ‖ u64 sequence ‖ Bytes32 contentHash ‖
+ext area` (the ext area as pp-cpp-common's `ExtArea`: `u64` length, then entries sorted by type, bit 15 critical).
+Carried: `u8 version (1) ‖ LenUtf8 domain ‖ u64 sequence ‖ Bytes32 contentHash ‖ ext area ‖ LenBytes signature`, the
+signature `u8 alg ‖ bytes` (1 = ML-DSA-65, 3 309 bytes) over the signed bytes. `domain` is 1–128 bytes. Another
+version, another algorithm or a critical ext entry the reader doesn't know: "update needed". Code: `program::Statement`.
+
+**Leaf.** `key` (1–128 bytes), `contentHash` (32 bytes), `amount` (`u64` ≤ 2⁶³ − 1; 0 for a leaf that carries none).
+`leafHash = H("pp-ledger/tree-leaf/v1" ‖ LenBytes key ‖ Bytes32 contentHash ‖ u64 amount)`. The first key byte is the
+kind: `0x01` a statement and `0x02` a claimable leaf (each exactly 33 bytes), `0x80`–`0xFF` a service's own; `0x00`
+and `0x03`–`0x7F` are refused.
+
+- `0x01`: `0x01 ‖ H("pp-ledger/statement-leaf/v1" ‖ LenUtf8 domain ‖ u64 sequence)`
+- `0x02`: `0x02 ‖ H("pp-ledger/claim-leaf/v1" ‖ Bytes32 salt ‖ Bytes32 accountId)`
+- A statement that names a leaf has `contentHash = H("pp-ledger/leaf-statement/v1" ‖ LenBytes key ‖ u64 amount ‖
+  Bytes32 other)`.
+
+**Tree.** One binary sum tree; a tree whose leaves all carry 0 is the plain tree. Leaves sorted by key, ascending,
+bytewise, each key once. A node is `(hash, sum)`: a leaf's is `(leafHash, amount)`; two nodes join as
+`(H("pp-ledger/tree-node/v1" ‖ Bytes32 L ‖ u64 Lsum ‖ Bytes32 R ‖ u64 Rsum), Lsum + Rsum)`, a sum past 2⁶³ − 1
+refused; the empty node is `(H("pp-ledger/tree-empty/v1"), 0)`. `depth` is the least `d` with `2^d ≥ n` leaves (at most
+63); the leaves fill from the left and the level is padded with empty nodes. No leaves: depth 0, the empty node as the
+root; one leaf: depth 0, the leaf as the root. A **path**: `u64 index ‖ u8 count ‖ count × (Bytes32 hash ‖ u64 sum)`,
+siblings from the leaf up; bit `i` of `index` says whether the node at level `i` is a right child. Code:
+`program::Leaf`, `Node`, `Path`, `Tree`.
+
+Known answers (`src/program/test/test_formats.cpp`, computed apart from the code):
+
+| Input | Output (hex) |
+|---|---|
+| statement key, domain `example:balance`, sequence 7 | `0145b5db6b0d97f786ab6be8a7781c2189102946f2317a018aa297885ece77cd24` |
+| claim key, salt 32 × `s`, account id 32 × `a` | `02c2b1fb4e58f5956d98368d26949dde10cb82652738722f92fa4b104804ddf680` |
+| that claim key named, amount 40, other 32 × `o` | `1d37e6f1f4345d7155da5496cb9ae8c78c96cd59a5bec3811a86df60b3b05845` |
+| the empty node | `cdc584763ad39ba2a4ccb81f5881cc4be79b35a7477d942dc6a1373855a2cf77` |
+| a tree of keys `80 61`, `80 62`, `80 63`, content 32 × `a`/`b`/`c`, amounts 0, 10, 20 | root `77daa51552afbf35fb6d35b147c7ec1a123c0e129ee6b7264eb38d3775a5f0f4`, sum 30 |
+
+### The series
+
+Program `2¹⁶ + 1` (design § 9.2). Code: `program::series`.
+
+**Terms** (the creation's `meta`), times in slots (a client converts seconds as `⌈s / slotDuration⌉`): `u8 version (1)
+‖ u64 owner ‖ u64 startSlot ‖ u64 periodSlots ‖ u64 deadlineSlots ‖ u64 graceSlots ‖ u32 kept ‖ LenUtf8 domain ‖
+u64 bond ‖ u32 lateFee ‖ u32 coverRatio`. Period `n` covers slots `[startSlot + n·periodSlots, startSlot +
+(n+1)·periodSlots)`; its deadline is `deadlineSlots` after its end, its grace's end `graceSlots` after that. Creation
+is refused unless: the creator is `owner`; `startSlot` ≥ the creation's slot; `periodSlots` 1 to 2⁴⁰, `deadlineSlots`
+and `graceSlots` ≤ 2⁴⁰; `graceSlots` within `⌈graceMinSeconds / slotDuration⌉` to `⌈graceMaxSeconds /
+slotDuration⌉`; `kept` 1 to `seriesMaxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee` and `coverRatio` 0;
+with one, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
+day); `coverRatio` a whole multiple, 0 for no cover; `capacity` ≥ `38 + (20 + 65 × kept)`, plus `8 × maxPledges` with
+cover.
+
+**`commit`** (method 1, from `owner`): `u8 version (1) ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64 lastSequence ‖
+u8 final (0 or 1)`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63. For the next period, judged by the slot of the block that
+includes it: refused before the period's end, after a final commitment, past the grace's end (missed: never again),
+and when `lastSequence` is below the last commitment's. With a bond, read when the commitment is late or the series
+has cover, the bond must be an account running the bond program. With cover, `total` ≤ `coverRatio × held` and ≤ the
+sum of the pledged accounts' native balances (a negative one counts 0). Late with a bond, the call's `amount` must be
+at least the fee `⌈lateFee × held × min(t, periodSlots) × slotDuration / (10 000 × 86 400)⌉`, `t` the slots past the
+deadline; the fee goes to the fee account. The rest of `amount` goes back to the caller.
+
+**Storage.** `"state"`: `u64 next ‖ u8 ended ‖ u64 floor` (`floor`: the `lastSequence` of the newest commitment no
+longer kept). `"ring"`: commitment `p` at byte `(p mod kept) × 65`: `u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth
+‖ u64 lastSequence ‖ u64 height`. A statement's period is the oldest kept commitment whose `lastSequence` ≥ its
+sequence; none at or below `floor` once a commitment was dropped; past the newest, the final one once the series
+ended, else none yet. Standing (read, never stored): `closed` after a final commitment, else for the next period
+`current` up to its deadline, `late` up to its grace's end, `missed` after.
 
 ## Producer statistics
 
