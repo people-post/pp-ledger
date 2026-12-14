@@ -155,7 +155,15 @@ for n in 1 2 3; do
   after=$(status_field "$(beacon_multiaddr)" nextBlockId)
   ((after > before)) || die "churn: the chain stopped while miner${n} was down (${before} → ${after})"
   start_miner "$n" || die "miner${n} did not come back"
-  echo -e "${GREEN}  ✓ miner${n} down 8 s: the chain went on (${before} → ${after}); back${NC}"
+  # Back means producing again: until then, stopping the next miner leaves two of three out and the
+  # chain may rightly pause past the 8 s window (#207).
+  for i in $(seq 1 90); do
+    sealed=$(health_field "$(miner_multiaddr "$n")" blocksCommitted)
+    ((${sealed:-0} >= 1)) && break
+    sleep 1
+  done
+  ((${sealed:-0} >= 1)) || die "churn: miner${n} made no block within 90 s of its restart"
+  echo -e "${GREEN}  ✓ miner${n} down 8 s: the chain went on (${before} → ${after}); back and producing (${i} s)${NC}"
 done
 wait "$rolling" || die "load (rolling restart) failed"
 load_check "${TEST_DIR}/topology-rolling.json" "r['taken'] == r['validSent'] == r['included']" \
