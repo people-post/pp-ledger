@@ -417,7 +417,7 @@ need a most as well as a least, for no need we have); reading the ring when answ
 ## PG027 — One tree format: the sum tree
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-14)  
 **Decision:** The ledger has one tree format, the sum tree: every node carries its subtree's total, and a leaf with no
 amount carries 0. What § 8 called a plain tree is a sum tree whose sums are all 0. One leaf hash, one node hash, one
 path format and one depth rule (the least `d` with `2^d ≥ n`, padded on the right with a fixed empty node).  
