@@ -517,3 +517,80 @@ past finality.
 (`kMinFinalitySeconds`), longer than a smoke should run. Lowering that bound for tests would test a chain no network
 runs. The chain tests run the same code with the clock moved.  
 **Alternatives rejected:** a test-only finality (above); an hour-long smoke in L1.
+
+## PG033 — No leaf is lowered without its owner
+
+**Date:** 2026-12-14  
+**Status:** Proposed  
+**Decision:** A statement naming a leaf also states `debited`, the leaf's total lowering so far, which only grows. A
+leaf's owner (the key that rebuilds its key) lowers it by signing an authorization: `prevDebited`, `decrease` and a
+`purpose`. A `holds` challenge is answered by a later statement only when its `amount` is at least the challenged
+`amount` less the growth of `debited`, and, when `debited` grew, with the owner's authorization that brought it to
+the later value. Two statements naming one leaf, the later with the lower `debited`, are equivocation. A service's own
+leaf (`0x80`+) has no owner the ledger knows and keeps PG020's answer. This narrows PG020's answer by a later
+statement.  
+**Rationale:** Under PG020 a holder could lower a balance with an entry the owner never asked for and answer any
+challenge with it; with a vault ([PG035](#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)) that is the
+one theft left (lower a leaf, credit a key the holder made, withdraw). A running total makes one authorization
+answer for every debit between the challenged statement and the later one, so an answer is two signatures and a
+public key, about 9 KB, however busy the leaf. The owner counts its own debits, so it signs without knowing what was
+credited (no re-signing when a credit lands first), and it vouches only for its debits: a credit statement someone
+else holds keeps its force, because the owner never signed a balance that leaves it out. A credit statement that
+understated `debited` to make room would contradict the owner's own receipts, which is the equivocation above.  
+**Costs accepted:** a credit never stated to anyone (a payer's money the holder keeps, telling neither side) is not
+caught by this; the payer's authorization could name the payee and amount in its `purpose` for a later challenge kind,
+left for when a service needs it ([PG010](#pg010--no-wider-than-the-first-programs-need)). The leaf statement's
+content gains 8 bytes.  
+**Alternatives rejected:** the owner signing each step, the answer carrying the chain of statements (size grows with
+the leaf's activity); the owner signing the previous statement's hash or balance (one signature answers too, but the
+owner then vouches for a whole balance, credits it never saw included, and must sign again whenever a credit lands
+first); a size cap on answers (an answer the honest holder can't give would slash it).
+
+## PG034 — A hold leaf has two owners
+
+**Date:** 2026-12-14  
+**Status:** Proposed  
+**Decision:** A leaf kind `0x03`, a hold: `H(tag ‖ salt ‖ payerId ‖ payeeId ‖ u64 expirySlot)`, the amount a payer set
+aside for a payee. The payee's authorization lowers it at any time (a capture). The payer's lowers it only in a period
+that starts after `expirySlot` (a release), read from the series' terms and the statement's period. On a slash the
+payer claims it.  
+**Rationale:** A promise to pay needs money that neither side can take alone: the payer can't spend it before it
+expires, the holder can't move it without one of them, and if the holder fails the money goes back to the payer, who
+set it aside. The ledger can't pair two statements (a release proven by a matching credit), but it can check a
+signature, so the release is the payer's; an app can sign the release when it places the hold, and a hold nobody
+releases stays the payer's to claim.  
+**Alternatives rejected:** a release proven by a matching credit to the payer's leaf (the ledger would have to read
+two statements as one entry); a release with no signature after expiry (the holder could move it anywhere).
+
+## PG035 — A vault holds money that leaves only as its owners ask
+
+**Date:** 2026-12-14  
+**Status:** Proposed  
+**Decision:** A fifth program, the vault: money held for others in `held`, linked to a series and its bond. It comes in
+from anyone (`deposit`, with a reference the ledger doesn't read, recorded for a bounded window) and leaves only as:
+
+- a payout to the destination a leaf's owner signed (`withdraw`, carrying the debit statement and the owner's
+  authorization, PG033);
+- a return of a recorded deposit to its sender;
+- on a slash or at the end, refunds of deposits no good tree has, then distributions over the last good (or final)
+  commitment.
+
+A payout is paid only once a commitment covers its debit, `payoutDelay` has passed since that commitment, the series
+stands `current` (or `closed`), and no freeze holds it. A challenge unanswered for the freeze window holds back the
+payouts debited after the challenged period's previous commitment. A series with a vault commits only when its total
+is at most the vault's `held` less the payouts its commitment covers. No method pays the owner; `onEnd` is the
+recycle account.  
+**Rationale:** Cover proves a holder has the money; a holder could still move it between commitments, and on a fault
+the holders of the leaves got the bond, not their money. In a vault the money can't leave except as its owners sign,
+in public and after a delay, and a fault returns the money itself. The delay runs from the commitment that shows a
+debit, since that is when its owner can see it; payouts wait out a late series, because a holder that stops
+committing can't be challenged; a freeze needs a challenge the holder failed to answer for hours, so one it can
+answer costs it nothing. Deposits after the last good commitment are refunded, not distributed, since no good tree
+credits them.  
+**Costs accepted:** a withdrawal waits at least the delay after the next commitment; an owner who doesn't check a
+commitment within the delay can lose to a forged debit; the freeze floor is the lowest of overlapping freezes; a
+deposit record dropped (by age, or by a full ring) can't be returned or refunded through the vault.  
+**Alternatives rejected:** a bond as large as what is held (the same safety, but the holder locks its own money equal
+to everything it holds); pledged cover alone (PG021: a fault is caught, the money is gone); a payout proving its
+leaf in the newest commitment (the holder makes the tree, so it adds little to the delay and the challenge, at a proof
+per payout); a list of open challenges in the vault (capacity that a challenger could fill).

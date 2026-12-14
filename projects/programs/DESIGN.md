@@ -287,24 +287,36 @@ and commits off the ledger, and gets the ledger's checks for free.
   |---|---|---|---|---|
   | `0x01` | a statement | `0x01 ‖ H("pp-ledger/statement-leaf/v1" ‖ LenUtf8 domain ‖ u64 sequence)` | the statement's | none |
   | `0x02` | a claimable leaf | `0x02 ‖ H("pp-ledger/claim-leaf/v1" ‖ salt ‖ accountId)` ([§ 9.5](#95-distribution)) | the service's | the amount owed |
+  | `0x03` | a hold | `0x03 ‖ H("pp-ledger/hold-leaf/v1" ‖ salt ‖ payerId ‖ payeeId ‖ u64 expirySlot)` ([PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners)) | the service's | the amount held |
   | `0x80`–`0xFF` | a service's own leaf | the prefix, then the service's own bytes | the service's | the amount owed, or none |
 
-  `0x03`–`0x7F` are the ledger's, kept for later kinds. A service's own leaves are for what the ledger needn't name: it
+  `0x04`–`0x7F` are the ledger's, kept for later kinds. A service's own leaves are for what the ledger needn't name: it
   checks only their order and their sum; a statement can name one and a `holds` challenge reach it (below), but no one
   can claim it: its share of a pot stays there until the pot ends.
   Statement leaves add nothing to a sum, so one tree holds a period's statements and its balances: the total is still
   the balances', and a subtree holding only statements sums to 0, so a distribution gives it no shard.
 - **A statement can name a leaf** ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)):
-  its `contentHash` is `H("pp-ledger/leaf-statement/v1" ‖ LenBytes key ‖ u64 amount ‖ Bytes32 other)`, `other` the service's
-  (the hash of what the statement is about). It says "after this, leaf `key` holds `amount`", and a challenge can hold
-  the signer to it ([§ 9.4](#94-challenge)).
+  its `contentHash` is `H("pp-ledger/leaf-statement/v1" ‖ LenBytes key ‖ u64 amount ‖ u64 debited ‖ Bytes32 other)`,
+  `other` the service's (the hash of what the statement is about). It says "after this, leaf `key` holds `amount`, and
+  has been lowered by `debited` in all", and a challenge can hold the signer to it ([§ 9.4](#94-challenge)). `debited`
+  only grows: two statements by the bond's keys naming one leaf, the later in sequence with the lower `debited`, are
+  a fault like equivocation ([§ 9.3](#93-bond),
+  [PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)).
+- **An owner's authorization** ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)): what the owner
+  of a leaf signs to lower it, by its key, in pp's signed shape:
+  `"pp-ledger:leaf-debit" ‖ 00 ‖ u8 1 ‖ LenUtf8 domain ‖ LenBytes key ‖ u64 prevDebited ‖ u64 decrease ‖ Bytes32 purpose ‖ ext area`.
+  It says "my leaf, lowered by `prevDebited` so far, is lowered by `decrease` more, for `purpose`" (the service's, or
+  a payout's, [§ 9.6](#96-vault)). The owner counts its own debits, so it signs `prevDebited` without knowing what was
+  credited, and credits never make it sign again. A leaf's **owner** is the key whose Account ID, with the salt,
+  rebuilds its key: a claimable leaf's claimant; a hold's payee, or its payer once it has expired. A service's own leaf
+  has no owner the ledger knows.
 
 Exact bytes, tags, the sort order and known answers are in
 [WIRE_SCHEMA § Shared formats](../../docs/contracts/WIRE_SCHEMA.md#shared-formats-statements-leaves-the-tree).
 
 ## 9. The first programs
 
-Four programs, and the statement format above. Each lists the services that need it: the reason it is generic.
+Five programs, and the statement format above. Each lists the services that need it: the reason it is generic.
 
 ### 9.1 What they serve
 
@@ -315,6 +327,7 @@ Four programs, and the statement format above. Each lists the services that need
 | Money at stake against stated faults | bond | custodians, sequencers, keepers, oracles, relays |
 | "You left this out" | challenge | anyone committing to what it signed: receipts, batches, service records |
 | A pay-out anyone claims by proof | distribution | a slash's victims, refunds, insurance, pro-rata grants |
+| Money held for others that only leaves as its owners ask | vault | anyone holding others' money who should never be able to spend it: custodians, escrow, prepaid credit |
 
 ### 9.2 Series
 
@@ -324,6 +337,8 @@ A sequence of commitments by one account, one per period.
   period's end, the `grace` after the deadline (within the network's bounds, [§ 12](#12-network-parameters)), all in
   slots (a client converts seconds as ⌈s / slotDuration⌉), *K* (how many commitments it keeps, up to a network maximum), the `domain` of the
   statements it commits (numbered in one sequence, whichever of the bond's keys signs), and optionally its **bond**.
+  It may name a **vault** ([§ 9.6](#96-vault)) instead of cover by ratio and pledges: then a commitment is refused
+  when its `total` exceeds the vault's `held` less the payouts it still owes whose debit the commitment covers.
   With a bond it states `lateFee`, what a day of lateness costs in parts in 10 000 of the bond's `held` (at least the
   network's minimum), and it may state **cover**: a ratio to the bond's `held` (a whole multiple), and that the accounts pledged to the
   series cover the declared total ([§ 2](#2-program-accounts),
@@ -377,7 +392,7 @@ Money locked against faults, in `held`.
 
 | Fault | Proof | The ledger checks |
 |---|---|---|
-| Equivocation | two signed statements | one of the bond's keys, the same domain and sequence, different contents |
+| Equivocation | two signed statements | one of the bond's keys, the same domain and sequence, different contents; or two naming the same leaf, the later in sequence with the lower `debited` ([§ 8](#8-shared-formats)) |
 | Missed commitment | the series | its next period's deadline + `grace` has passed with no commitment (read lazily, at the finalized slot) |
 | Unanswered challenge | a challenge account | its deadline has passed with no valid answer (the same read) |
 
@@ -399,6 +414,10 @@ Money locked against faults, in `held`.
   bond's own `onEnd` must be the recycle account too, so a bond left to lapse at renewal can't hand its stake back
   past the release delay
   ([PG029](DECISIONS.md#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends)). A bond is slashed once.
+- **With a vault** ([§ 9.6](#96-vault)), `slash` first calls it: the vault keeps what it still owes (refunds and the
+  payouts the last good commitment covers) and pays the rest to the bond, which adds it to the rest it puts into
+  distributions. The prover's share is the bond's alone. A bond whose series has a vault slashes for all three faults
+  and puts its rest into distributions, never into a named account.
 - **`release`** (the owner): claimable once its series has made a final commitment and the release delay has passed
   since, with no challenge open against it (it counts the challenges it opened,
   [PG028](DECISIONS.md#pg028--a-bond-counts-the-challenges-it-opened)). A series that is late, or
@@ -422,7 +441,7 @@ Money locked against faults, in `held`.
   | Kind | Says | Answered by |
   |---|---|---|
   | `included` | "this statement is in your commitment" | the statement's leaf ([§ 8](#8-shared-formats)) and its path to the period's root |
-  | `holds` (a statement naming a leaf, with its `key`, `amount` and `other`) | "leaf `key` holds at least `amount`" | the leaf `key` in the period's tree with at least `amount`, and its path; **or** a later statement in the same period (its sequence above the challenged one, at most the period's `lastSequence`) by one of the bond's keys, naming the same `key` |
+  | `holds` (a statement naming a leaf, with its `key`, `amount`, `debited` and `other`) | "leaf `key` holds at least `amount`, less what its owner lowered it by since" | the leaf `key` in the period's tree with at least `amount`, and its path; **or** a later statement in the same period (its sequence above the challenged one, at most the period's `lastSequence`) by one of the bond's keys, naming the same `key`, with `debited` at least the challenged one's and `amount` at least the challenged `amount` less the difference; when `debited` grew, with the owner's authorization whose `prevDebited + decrease` is the later `debited`, its public key and the salt (and, for a hold, the other party's Account ID and the expiry) |
 
 - A valid answer ends the challenge and pays the deposit to the answerer. An answer is refused once the block that
   would include it is past the deadline: there is no late answer and no fee for one, the window is long instead.
@@ -430,9 +449,17 @@ Money locked against faults, in `held`.
 - **`holds`** makes the fault a holder of others' money most needs to answer for punishable: a balance left out of
   its tree, or shown lower than it signed
   ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)). "At least", because a later credit
-  may raise it; a later debit is shown by the later statement. The ledger can't tell whether that later
-  statement was one the leaf's owner asked for: answering with it publishes it, signed by the bond's key, for the owner
-  and anyone else to see.
+  may raise it. A later debit lowers it only as far as the leaf's owner signed
+  ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)): the owner's authorizations carry a running
+  total, so one authorization, the one that brought `debited` to the later statement's, answers for every debit
+  between, and an answer is about 9 KB (two signatures and a public key) however busy the leaf. A hold's payer
+  authorizes only in a period that starts after the hold's expiry, read from the series' terms
+  ([PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners)). A service's own leaf has no owner the ledger knows: a
+  later statement lowers it with no authorization, as before.
+- **`freeze`** (anyone): once a challenge has gone unanswered for the network's freeze window (6 hours by default),
+  it tells the bond's vault, if the series has one, to hold back payouts debited after the challenged period's
+  previous commitment ([§ 9.6](#96-vault)); an answer tells it they may go. A challenge freezes once. An honest
+  owner answers in minutes, so a challenge it can answer freezes nothing.
 
 ### 9.5 Distribution
 
@@ -475,6 +502,9 @@ one of two ways:
 | From a ledger account holding the key | salt, leaf, path, which of the signer's keys | that key signed the transaction, and its Account ID rebuilds the leaf's key | the signer's account | ~4.3 KB |
 | With the key | salt, leaf, path, the public key, a destination, a signature by that key over the claim | the key's Account ID rebuilds the leaf's key, and the signature | the destination | ~9.5 KB |
 
+A hold (`0x03`) is claimed the same ways by its payer, the claim also carrying the payee's Account ID and the
+expiry that rebuild its key ([PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners)).
+
 The first is the normal case: the transaction's own signature is the proof, and the key is already on the ledger. The
 second serves a claimant without a ledger account, with anyone paying the fee. A multi-key account claims only with a
 key that signed, so its other keys can't claim a leaf that is one key's alone.
@@ -489,6 +519,65 @@ key that signed, so its other keys can't claim a leaf that is one key's alone.
 | Hashing per claim | at most 128 KiB (the shard's attachment), at most ~120 MiB per full block |
 | Renewal, per period | the 10 shards re-recorded, at most 1.25 MB; fee ≈ 153K units at the minimum coefficients (16,513 for a full shard, against ≈ 1.49M for one unsharded 1.25 MB account) |
 | The claims | ~43 GB and ~20 hours of full blocks if all claim from ledger accounts; up to ~95 GB with the key |
+
+### 9.6 Vault
+
+Money held for others that leaves only as they ask
+([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)). A series' cover says a holder
+has the money; a vault says it can't spend it. The money is in `held`; it comes in from anyone and goes out only to
+where a leaf's owner signed, or back to whoever paid it in.
+
+- **Terms:** the series it backs (which names it back, and names a bond), the `payoutDelay` (at least the network's
+  minimum), the `depositWindow` it keeps deposit records for (at least the network's minimum), and how many deposit
+  records and pending payouts it keeps (its capacity follows). Its `onEnd` must be the recycle account
+  ([PG029](DECISIONS.md#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends)). Its owner is the series'.
+  It refuses to be made unless the series' bond slashes for all three faults and puts its rest into distributions.
+- **`deposit`** (anyone): pays in (the call's `amount`, [PG023](DECISIONS.md#pg023--a-call-can-pay-into-the-account-it-calls)),
+  at least the network's minimum deposit, with a reference of up to 64 bytes the ledger doesn't read (what the holder
+  gave the depositor, never the depositor's account id). It records `(sender, amount, height)` in a ring; a record
+  is dropped once it is older than `depositWindow`, or when the ring is full and a deposit needs its place. The
+  minimum deposit makes filling the ring cost money.
+- **`withdraw`** (anyone; the holder in practice, or the leaf's owner itself): a debit statement (by one of the bond's
+  keys, in the series' domain, naming a claimable leaf), the owner's authorization with its public key and salt
+  ([§ 8](#8-shared-formats)), and the payout: `amount` and `destination`. The authorization's `purpose` is
+  `H("pp-ledger/payout/v1" ‖ u64 vault ‖ u64 amount ‖ u64 destination)`, the statement's `debited` its
+  `prevDebited + decrease`, and `amount` at most the `decrease` (the rest is the holder's fee, inside what the owner
+  signed). Queued as a payout covered by the statement's sequence. A hold is paid out from the leaf its capture or
+  release credits, not directly: whose authorization counts depends on the debit's period, which isn't known yet. An authorization already queued (the same leaf and
+  `prevDebited`) is refused; any other reuse lowers the leaf without its owner, which a challenge catches.
+- **`return`** (the owner): up to a deposit record's amount left, to its sender. Queued as a payout covered by the
+  sequence after the series' newest `lastSequence`, so it waits for a commitment made after it, whose cover counts it:
+  money both credited to a leaf and returned leaves that commitment short, and the series can't commit.
+- **A payout is paid** (`pay`, anyone, naming the payouts) once all of these hold:
+  - a commitment's `lastSequence` is at or past the sequence that covers it;
+  - `payoutDelay` has passed since that commitment's slot (the oldest that covers it, read from the series' ring; one
+    the ring dropped is older than the ring's oldest);
+  - the series stands `current`, or `closed` after its final commitment, at the tip;
+  - no freeze holds it.
+
+  While the series is `late`, payouts wait; `missed` is a fault, and the slash ends them (below). The delay runs from
+  the commitment that shows the debit, because that is when the leaf's owner can see it: an owner who checks each
+  commitment within the delay catches a forged debit before it is paid.
+- **Cover:** a series with a vault commits only when its `total` is at most the vault's `held` less the pending
+  payouts covered at or before the commitment's `lastSequence` (their debits are already out of the tree; later ones
+  are still in their leaves). A holder is never owed more than it holds.
+- **A freeze** ([§ 9.4](#94-challenge)): payouts covered past the frozen floor (the `lastSequence` of the commitment
+  before the challenged period) wait while it holds. The vault keeps a count of freezes and the lowest floor since
+  the count was last 0, not a list, so overlapping freezes may hold back a little more than each alone.
+- **`drain`** (from its bond's `slash` only), with the last good commitment's `lastSequence` and height: payouts
+  covered past it are cancelled (their money is still in the owners' leaves in that commitment); deposits recorded
+  after its height are kept for refunds, since no good tree has them; payouts it covers stay owed and are paid as
+  they come due; everything else goes to the bond for the distributions
+  ([§ 9.3](#93-bond)). The vault takes no deposit after.
+- **`refund`** (anyone, after a drain or a close): pays a kept deposit record's amount left back to its sender.
+- **`close`** (anyone): once the series' final commitment is older than the bond's release delay, with no challenge
+  open. As a drain over the final commitment, but the vault makes the distributions itself, as a slash does (the shard
+  nodes passed in for a deep tree, their rent from what it closes with). Nothing pays the owner.
+
+What the vault keeps: two rings in storage, deposit records of 24 bytes and payouts of 66 (state, covering sequence,
+amount, destination, the authorization's leaf and `prevDebited` hashed, height), the freeze count and floor, and
+whether it was drained or closed. A holder with 10 000 payouts pending and a day of 100 000 deposits keeps about 3 MB,
+paid for as rent.
 
 ## 10. Contracts later
 
@@ -536,6 +625,10 @@ program, and a program added later brings its own without changing the chain. Th
 | The most leaves one distribution covers (distribution `shardLeaves`) | 2²⁰ |
 | `maxPledges`, the most accounts pledged to one program account | 16 |
 | The least renewal periods of rent a bond gives each distribution it makes (bond `minRentPeriods`, [PG013](DECISIONS.md#pg013--a-distributions-window-is-its-paid-rent)) | 1 |
+| A vault's `payoutDelay`, least (vault `payoutDelayMinSeconds`) | 24 hours |
+| A vault's `depositWindow`, least (vault `depositWindowMinSeconds`) | 24 hours |
+| A vault's least deposit (vault `minDeposit`) | 100 × `minFeeCoefficients[0]` |
+| How long a challenge goes unanswered before it may freeze a vault's payouts (challenge `freezeWindowSeconds`) | 6 hours |
 | The programs closed to new accounts | none |
 | The cost table | one entry per method that costs more than its size fee; empty until a program is switched on |
 
