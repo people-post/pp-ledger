@@ -641,7 +641,9 @@ vault's insurance, sized by the holder to its usual withdrawals a period; it nee
 debit sequence takes the order out of the hands of whoever submits or pays, so a holder can't put chosen
 withdrawals first when the cap binds, beyond the order it gave their debits, which its statements show.  
 **Costs accepted:** a rush of withdrawals queues across periods (the money stays in the vault); a forgery unchallenged
-for *n* periods can take up to *n* caps; a large withdrawal is split into several, each with its own authorization;
+for *n* periods can take up to *n* caps; a large withdrawal is split into several, each with its own authorization; a holder can debit its own leaves (or
+leaves it made) first in a run, but as every leaf is fully covered, that delays the others by at most its own balance
+over the cap, in periods, and takes nothing from them;
 the ledger can't tell the holder's own leaf from the others' (a holder naming one could use another key), so it can't put it last.  
 **Alternatives rejected:** a cap by slot window rather than series period (a second clock beside the series'); counting
 returns (they go back to whoever paid in, and cover already guards them, PG035); the order withdrawals were proposed
