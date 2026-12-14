@@ -1,0 +1,141 @@
+#ifndef PP_LEDGER_PROGRAM_SERIES_H
+#define PP_LEDGER_PROGRAM_SERIES_H
+
+#include "ledger/program/Program.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/**
+ * The series (projects/programs § 9.2): one commitment per period by one owner, in order, each by
+ * its deadline, or late within its grace for a fee, or missed for good. Bytes in
+ * docs/contracts/WIRE_SCHEMA.md § Programs: the series.
+ */
+namespace pp::ledger::program::series {
+
+constexpr uint16_t M_COMMIT = 1;
+
+/** Set at creation, never changed. Times are in slots: the creator converts seconds with `⌈s / slotDuration⌉`. */
+struct Terms {
+  constexpr static uint8_t VERSION = 1;
+
+  /** The account that commits. */
+  uint64_t owner{0};
+  /** Period 0 starts here; period `n` covers `[startSlot + n·periodSlots, startSlot + (n+1)·periodSlots)`. */
+  uint64_t startSlot{0};
+  uint64_t periodSlots{0};
+  /** After a period's end: a commitment by then is on time. */
+  uint64_t deadlineSlots{0};
+  /** After the deadline: a commitment by then is late, and pays the late fee. */
+  uint64_t graceSlots{0};
+  /** *K*: how many commitments it keeps. */
+  uint32_t kept{0};
+  /** The statements it commits, numbered in one sequence. */
+  std::string domain;
+  /** The bond answering for it; 0 for none. */
+  uint64_t bond{0};
+  /** With a bond: what a day late costs, in parts in 10 000 of the bond's `held`. */
+  uint32_t lateFee{0};
+  /** With a bond, 0 for no cover: a commitment's total may not pass `coverRatio ×` the bond's `held`, nor what is pledged. */
+  uint32_t coverRatio{0};
+
+  std::string encode() const;
+  /** Exactly these bytes. */
+  static ResultOrError<Terms, RoeErrorBase> decode(std::string_view bytes);
+
+  /** The slot period `n` ends at (its last slot + 1), its deadline and its grace's end; none past range. */
+  std::optional<uint64_t> endOf(uint64_t period) const;
+  std::optional<uint64_t> deadlineOf(uint64_t period) const;
+  std::optional<uint64_t> graceEndOf(uint64_t period) const;
+  /** The capacity an account needs for this series' state, with room for `maxPledges` when it has cover. */
+  uint64_t capacityNeeded(uint32_t maxPledges) const;
+};
+
+/** What a commitment says, for the series' next period. */
+struct Commit {
+  constexpr static uint8_t VERSION = 1;
+
+  /** 32 bytes: the period's tree. */
+  std::string root;
+  uint64_t total{0};
+  uint8_t depth{0};
+  /** The last statement sequence the period covers: never below the commitment before. */
+  uint64_t lastSequence{0};
+  /** The series' last: nothing is due after it. */
+  bool final{false};
+
+  std::string encode() const;
+  static ResultOrError<Commit, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** A commitment as the series keeps it. */
+struct Kept {
+  constexpr static size_t BYTES = 8 + 32 + 8 + 1 + 8 + 8;
+
+  uint64_t period{0};
+  std::string root;
+  uint64_t total{0};
+  uint8_t depth{0};
+  uint64_t lastSequence{0};
+  /** The block it was written in. */
+  uint64_t height{0};
+
+  bool operator==(const Kept& other) const = default;
+};
+
+/** A series' state, read from its account's storage. */
+struct State {
+  /** The period due next: how many it has committed. */
+  uint64_t next{0};
+  /** It made a final commitment. */
+  bool ended{false};
+  /** The last sequence of the newest commitment no longer kept: the oldest kept covers what is above it. */
+  uint64_t floor{0};
+  /** Oldest first: periods `next - kept.size()` to `next - 1`. */
+  std::vector<Kept> kept;
+
+  static ResultOrError<State, RoeErrorBase> read(const Terms& terms, const ProgramAccount& account);
+  /**
+   * The commitment a statement of `sequence` falls in (PG018): the oldest kept whose `lastSequence`
+   * is at or above it; past the newest, the final one once the series ended. None: not committed yet,
+   * or no longer kept.
+   */
+  std::optional<Kept> periodOf(uint64_t sequence) const;
+};
+
+enum class Standing {
+  /** The next period's deadline hasn't passed. */
+  Current,
+  /** Past the deadline, within the grace: a commitment still comes, with the late fee. */
+  Late,
+  /** Past the grace: a fault anyone can prove. */
+  Missed,
+  /** It made a final commitment. */
+  Closed,
+};
+
+/** Read, never stored (§ 5): at `slot`, a tip's to show, a finalized one's to slash. */
+Standing standing(const Terms& terms, const State& state, uint64_t slot);
+std::string_view toString(Standing standing);
+
+/**
+ * The late fee for a commitment `slotsLate` past its deadline: `lateFee × held × t / 1 day`, `t` at
+ * most one period, rounded up.
+ */
+uint64_t lateFee(const Terms& terms, uint64_t held, uint64_t slotsLate, uint64_t slotDuration);
+
+class Program final : public program::Program {
+public:
+  Roe<void> checkCreate(const Creation& creation) const override;
+  Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
+
+private:
+  Roe<void> commit(Host& host, std::string_view args) const;
+};
+
+} // namespace pp::ledger::program::series
+
+#endif

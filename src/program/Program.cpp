@@ -1,5 +1,8 @@
 #include "ledger/program/Program.h"
 
+#include "ledger/program/BuiltIn.h"
+#include "ledger/program/Series.h"
+
 namespace pp::ledger::program {
 
 void Registry::add(uint64_t programId, std::shared_ptr<const Program> program) {
@@ -12,8 +15,12 @@ const Program* Registry::find(uint64_t programId) const {
 }
 
 const Registry& Registry::builtIn() {
-  // None yet: the first programs come with their formats (projects/programs PHASES pg2, pg3).
-  static const Registry registry;
+  // Known here once built; a network runs the ones its config switches on (projects/programs PHASES).
+  static const Registry registry = [] {
+    Registry built;
+    built.add(BuiltIn::SERIES, std::make_shared<series::Program>());
+    return built;
+  }();
   return registry;
 }
 

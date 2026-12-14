@@ -774,8 +774,7 @@ BeaconServer::Roe<Beacon::InitConfig> BeaconServer::prepareInit(const std::strin
   initConfig.chain.minerReregisterCooldownEpochs = initFileConfig.minerReregisterCooldownEpochs;
   initConfig.chain.finalitySeconds = initFileConfig.finalitySeconds;
   // Programs start off, with the default limits; a T_CONFIG switches one on (projects/programs).
-  initConfig.chain.programs.maxCallDepth = chain_genesis::defaults::kProgramCallDepth;
-  initConfig.chain.programs.maxPledges = chain_genesis::defaults::kProgramMaxPledges;
+  initConfig.chain.programs = chain_genesis::defaultPrograms();
   initConfig.chain.networkId = initFileConfig.networkId;
   if (!importStatePath.empty()) {
     // A re-genesis (B032): the old network's config, but for what init-config.json sets.

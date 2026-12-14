@@ -9,11 +9,14 @@
 #include "chain/EndUserTxHandler.h"
 #include "chain/ProgramEngine.h"
 #include "ledger/chain/ConfigPolicy.h"
+#include "ledger/program/BuiltIn.h"
 #include "ledger/program/Program.h"
+#include "ledger/program/Series.h"
 #include "ledger/ledger/ProgramAccount.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -70,7 +73,9 @@ struct Net {
   ~Net() { h.TearDown(); }
 
   std::string networkId() const { return h.producer.getNetworkId(); }
-  uint64_t nextSlot() const { return tip.block.slot + 1; }
+  /** The next block goes in this slot, if it is later than the one after the tip. */
+  uint64_t nextAt{0};
+  uint64_t nextSlot() const { return std::max(tip.block.slot + 1, nextAt); }
   /** Both clocks at the end of `slot`: the slot a leader then drafts and seals. */
   void clockAt(uint64_t slot) {
     h.producer.setClockOverride(h.producer.getSlotEndTime(slot));
@@ -326,11 +331,9 @@ TEST(ProgramEffectsTest, CarryOnlyThePartsACallChanged) {
 }
 
 TEST(ProgramConfigTest, ProgramSettingsAreChecked) {
-  ProgramsConfig good;
+  ProgramsConfig good = chain_genesis::defaultPrograms();
   good.enabled = {kProbe, kUnlisted};
   good.closed = {kUnlisted};
-  good.maxCallDepth = 4;
-  good.maxPledges = 16;
   good.costs = {{kProbe, 1, 5}, {kProbe, 2, 0}, {kUnlisted, 1, 9}};
   ASSERT_TRUE(chain_tx::validatePrograms(good).isOk());
   EXPECT_EQ(good.costOf(kProbe, 1), 5u);
@@ -348,6 +351,11 @@ TEST(ProgramConfigTest, ProgramSettingsAreChecked) {
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.maxCallDepth = chain_tx::kMaxProgramCallDepth + 1; }));
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.maxPledges = chain_tx::kMaxProgramPledges + 1; }));
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.costs = {{kProbe, 2, 0}, {kProbe, 1, 5}}; })) << "costs in order";
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.seriesMaxKept = 0; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.seriesMaxKept = chain_tx::kMaxSeriesKept + 1; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.graceMinSeconds = c.graceMaxSeconds + 1; })) << "least above most";
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.graceMaxSeconds = chain_tx::kMaxGraceSeconds + 1; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.lateFeeMin = chain_tx::kLateFeeParts + 1; }));
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.costs = {{kProbe + 7, 1, 5}}; })) << "a cost for a program not on";
 
   // A change: on stays on, closed stays closed; anything else may move.
@@ -1013,6 +1021,85 @@ TEST(ProgramsTest, RentIsPaidAboveHeldAndAnEndedAccountsBalancesGoToOnEnd) {
                                  net.calling(kAlice, pays, M_PUT, utl::binaryPack(PutArgs{"k", 4, "!"})));
   ASSERT_TRUE(net.lead(draft, more, &error).has_value()) << error;
   EXPECT_EQ(draft.getAccount(pays).value().program->storage.at("k"), "kept!");
+}
+
+// --- the series ---
+
+TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
+  using program::BuiltIn;
+  namespace series = program::series;
+  Net net([](Chain::BlockChainConfig& config) {
+    config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, kProbe};
+    config.programs.graceMinSeconds = 10; // two slots, so the test's periods stay short
+  });
+  net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
+  net.registry.add(BuiltIn::BOND, std::make_shared<Probe>()); // a bond's held, until the bond is built
+  net.addUser(kAlice, 1'000'000);
+  const uint64_t bond = kP;
+  const uint64_t id = kP + 1;
+
+  Ledger::TxProgramCreate bonding = net.creation(kAlice, bond, 100'000, 100'000);
+  bonding.program = BuiltIn::BOND;
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bonding)), "");
+
+  series::Terms terms;
+  terms.owner = kAlice;
+  terms.startSlot = net.nextSlot() + 2;
+  terms.periodSlots = 4;
+  terms.deadlineSlots = 1;
+  terms.graceSlots = 2;
+  terms.kept = 2;
+  terms.domain = "example:balance";
+  terms.bond = bond;
+  terms.lateFee = 10'000; // all of held a day: 100 000 × 5 s / 86 400 s ≈ 5.8 a slot late
+  Ledger::TxProgramCreate making = net.creation(kAlice, id);
+  making.program = BuiltIn::SERIES;
+  making.meta = terms.encode();
+  making.capacity = terms.capacityNeeded(0);
+  making.capacity = std::max<uint64_t>(making.capacity, 200);
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
+
+  auto commitment = [](uint64_t lastSequence) {
+    series::Commit c;
+    c.root = std::string(32, 'r');
+    c.depth = 2;
+    c.lastSequence = lastSequence;
+    return c.encode();
+  };
+  auto commit = [&](uint64_t slot, uint64_t lastSequence, uint64_t amount) {
+    net.nextAt = slot;
+    Ledger::TxProgramCall call = net.calling(kAlice, id, series::M_COMMIT, commitment(lastSequence));
+    call.amount = amount;
+    return net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, call));
+  };
+
+  // On time: the value comes back.
+  int64_t alice = net.balance(kAlice);
+  int64_t fees = net.balance(AccountIds::ID_FEE);
+  ASSERT_EQ(commit(*terms.endOf(0), 3, 50), "");
+  EXPECT_EQ(net.balance(kAlice), alice - 20);
+  const int64_t callFee = net.balance(AccountIds::ID_FEE) - fees;
+
+  // Two slots late: ⌈100 000 × 10 / 86 400⌉ = 12 to the fee account, the rest back.
+  alice = net.balance(kAlice);
+  fees = net.balance(AccountIds::ID_FEE);
+  ASSERT_EQ(commit(*terms.deadlineOf(1) + 2, 7, 50), "");
+  EXPECT_EQ(net.balance(kAlice), alice - 20 - 12);
+  EXPECT_EQ(net.balance(AccountIds::ID_FEE) - fees, callFee + 12);
+  EXPECT_EQ(net.balance(id), 0) << "the series keeps nothing";
+
+  auto state = series::State::read(terms, net.state(id));
+  ASSERT_TRUE(state.isOk());
+  EXPECT_EQ(state.value().next, 2u);
+  ASSERT_EQ(state.value().kept.size(), 2u);
+  EXPECT_EQ(state.value().kept[1].lastSequence, 7u);
+  EXPECT_EQ(state.value().kept[1].height, net.tip.block.index);
+
+  // Past period 2's grace: missed, for good.
+  net.nextAt = *terms.graceEndOf(2) + 1;
+  Ledger::TxProgramCall late = net.calling(kAlice, id, series::M_COMMIT, commitment(9));
+  late.amount = 1'000;
+  EXPECT_TRUE(contains(net.refusal(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, late)), "missed"));
 }
 
 } // namespace

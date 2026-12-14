@@ -413,3 +413,18 @@ challenges during an outage. A window that can outlast *K* periods can't rely on
 holds what it is judged by.  
 **Alternatives rejected:** late answers within a grace, for a fee (above); the window as a term of the bond (it would
 need a most as well as a least, for no need we have); reading the ring when answered (the commitment may be gone).
+
+## PG027 — One tree format: the sum tree
+
+**Date:** 2026-12-14  
+**Status:** Proposed  
+**Decision:** The ledger has one tree format, the sum tree: every node carries its subtree's total, and a leaf with no
+amount carries 0. What § 8 called a plain tree is a sum tree whose sums are all 0. One leaf hash, one node hash, one
+path format and one depth rule (the least `d` with `2^d ≥ n`, padded on the right with a fixed empty node).  
+**Rationale:** Two formats meant two hashes, two path formats and two sets of checks for programs to pick between,
+for a saving of 8 bytes a node. One tree already holds a period's statements beside its balances (§ 8), so a series
+can't know in advance which kind it commits; with one format it needn't. A distribution, a challenge and a service's
+client each verify one kind of path.  
+**Costs accepted:** a plain tree's nodes and paths are 8 bytes a level larger.  
+**Alternatives rejected:** plain and sum trees as separate formats (as § 8 first said); an optional sum flagged per
+tree (the same two formats behind one tag).

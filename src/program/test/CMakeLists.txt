@@ -4,3 +4,12 @@ include(GoogleTest)
 add_executable(test_program test_program.cpp)
 target_link_libraries(test_program PRIVATE pp_program GTest::gtest_main)
 gtest_discover_tests(test_program)
+
+# The shared formats (statements, leaves, the tree) and the series, each run alone.
+add_executable(test_program_formats test_formats.cpp)
+target_link_libraries(test_program_formats PRIVATE pp_program GTest::gtest_main)
+gtest_discover_tests(test_program_formats)
+
+add_executable(test_series test_series.cpp)
+target_link_libraries(test_series PRIVATE pp_program GTest::gtest_main)
+gtest_discover_tests(test_series)

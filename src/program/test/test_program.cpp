@@ -1,5 +1,7 @@
 #include "ledger/program/Program.h"
 
+#include "ledger/program/BuiltIn.h"
+
 #include <gtest/gtest.h>
 
 #include <map>
@@ -45,6 +47,7 @@ public:
   bool callerIsSigner() const override { return true; }
   uint64_t value() const override { return 0; }
   Now now() const override { return {}; }
+  const Network& network() const override { return network_; }
   const ProgramAccount& state() const override { return account; }
   Roe<AccountView> readAccount(uint64_t accountId) override {
     return Error(1, "Account not found: " + std::to_string(accountId));
@@ -64,6 +67,7 @@ public:
 
 private:
   static Error refused() { return Error(2, "The ledger refuses"); }
+  Network network_;
 };
 
 TEST(ProgramRegistryTest, FindsWhatWasAddedAndNothingElse) {
@@ -74,9 +78,10 @@ TEST(ProgramRegistryTest, FindsWhatWasAddedAndNothingElse) {
   EXPECT_EQ(registry.find(70001), nullptr);
 }
 
-TEST(ProgramRegistryTest, NoProgramIsBuiltInYet) {
-  for (uint64_t id = AccountIds::ID_FIRST_PROGRAM; id < AccountIds::ID_FIRST_PROGRAM + 64; ++id) {
-    EXPECT_EQ(Registry::builtIn().find(id), nullptr);
+TEST(ProgramRegistryTest, TheBuiltInProgramsAreTheOnesBuilt) {
+  EXPECT_NE(Registry::builtIn().find(BuiltIn::SERIES), nullptr);
+  for (uint64_t id : {BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION, BuiltIn::DISTRIBUTION + 1}) {
+    EXPECT_EQ(Registry::builtIn().find(id), nullptr) << id;
   }
 }
 
@@ -91,7 +96,7 @@ TEST(ProgramTest, RunsBehindAHostAlone) {
 
   NewAccount small;
   small.capacity = 8;
-  const auto refusedCreate = counter.checkCreate(Creation{small, 7, 9, true, {}});
+  const auto refusedCreate = counter.checkCreate(Creation{small, 7, 9, true, {}, {}});
   ASSERT_FALSE(refusedCreate.isOk());
   EXPECT_LT(refusedCreate.error().code, 0) << "a program's own refusal carries no ledger code";
 }

@@ -43,6 +43,18 @@ TxRoe<void> fromBuffer(const AccountBuffer::Roe<void>& result, const std::string
   return {};
 }
 
+/** The network's parameters as a program reads them. */
+Network networkOf(const BlockChainConfig& config) {
+  Network network;
+  network.slotDuration = config.slotDuration;
+  network.maxPledges = config.programs.maxPledges;
+  network.seriesMaxKept = config.programs.seriesMaxKept;
+  network.graceMinSeconds = config.programs.graceMinSeconds;
+  network.graceMaxSeconds = config.programs.graceMaxSeconds;
+  network.lateFeeMin = config.programs.lateFeeMin;
+  return network;
+}
+
 /** One call on the stack. */
 struct Frame {
   uint64_t self{0};
@@ -54,11 +66,13 @@ struct Frame {
 /** One transaction's run: the call stack, the program states it changed, and what it did. */
 class Engine {
 public:
-  Engine(const Scope& scope, const CallInput& input) : scope_(scope), input_(input) {}
+  Engine(const Scope& scope, const CallInput& input)
+      : scope_(scope), input_(input), network_(networkOf(scope.config)) {}
 
   TxRoe<CallOutput> run();
 
   const Scope& scope() const { return scope_; }
+  const Network& network() const { return network_; }
   uint64_t signer() const { return input_.signer; }
 
   /** A held program account's state as the transaction has left it; none for any other account. */
@@ -97,6 +111,7 @@ private:
 
   const Scope& scope_;
   const CallInput& input_;
+  const Network network_;
   /** The accounts running, outermost first. */
   std::vector<uint64_t> stack_;
   /** Every program account that ran, as the transaction has left it; `dirty_` names the changed ones. */
@@ -118,6 +133,7 @@ public:
   bool callerIsSigner() const override { return frame_.callerIsSigner; }
   uint64_t value() const override { return frame_.value; }
   Now now() const override { return engine_.scope().now; }
+  const Network& network() const override { return engine_.network(); }
 
   const ProgramAccount& state() const override { return *engine_.state(frame_.self); }
 
@@ -457,7 +473,9 @@ chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccou
   if (auto rent = chain_tx::programRentFee(scope.config, made); !rent) {
     return rent.error();
   }
-  if (auto allowed = program->checkCreate(Creation{account, id, creator, creatorIsSigner, scope.now}); !allowed) {
+  if (auto allowed =
+          program->checkCreate(Creation{account, id, creator, creatorIsSigner, scope.now, networkOf(scope.config)});
+      !allowed) {
     return fromProgram(allowed.error());
   }
   return made;
