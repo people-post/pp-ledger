@@ -304,9 +304,10 @@ and commits off the ledger, and gets the ledger's checks for free.
   [PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)).
 - **An owner's authorization** ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)): what the owner
   of a leaf signs to lower it, by its key, in pp's signed shape:
-  `"pp-ledger:leaf-debit" ‖ 00 ‖ u8 1 ‖ LenUtf8 domain ‖ LenBytes key ‖ u64 prevDebited ‖ u64 decrease ‖ Bytes32 purpose ‖ ext area`.
-  It says "my leaf, lowered by `prevDebited` so far, is lowered by `decrease` more, for `purpose`" (the service's, or
-  a payout's, [§ 9.6](#96-vault)). The owner counts its own debits, so it signs `prevDebited` without knowing what was
+  `"pp-ledger:leaf-debit" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenUtf8 domain ‖ LenBytes key ‖ u64 prevDebited ‖ u64 decrease ‖ Bytes32 purpose ‖ ext area`.
+  It says "my leaf in this series, lowered by `prevDebited` so far, is lowered by `decrease` more, for `purpose`" (the
+  service's, or a payout's, [§ 9.6](#96-vault)). The series account, its domain and the leaf key are all signed, so
+  an authorization counts for one leaf of one series only, even where a key and salt are used again elsewhere. The owner counts its own debits, so it signs `prevDebited` without knowing what was
   credited, and credits never make it sign again. A leaf's **owner** is the key whose Account ID, with the salt,
   rebuilds its key: a claimable leaf's claimant; a hold's payee, or its payer once it has expired. A service's own leaf
   has no owner the ledger knows.

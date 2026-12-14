@@ -523,8 +523,8 @@ runs. The chain tests run the same code with the clock moved.
 **Date:** 2026-12-14  
 **Status:** Proposed  
 **Decision:** A statement naming a leaf also states `debited`, the leaf's total lowering so far, which only grows. A
-leaf's owner (the key that rebuilds its key) lowers it by signing an authorization: `prevDebited`, `decrease` and a
-`purpose`. A `holds` challenge is answered by a later statement only when its `amount` is at least the challenged
+leaf's owner (the key that rebuilds its key) lowers it by signing an authorization: the series, the leaf, `prevDebited`,
+`decrease` and a `purpose`. A `holds` challenge is answered by a later statement only when its `amount` is at least the challenged
 `amount` less the growth of `debited`, and, when `debited` grew, with the owner's authorization that brought it to
 the later value. Two statements naming one leaf, the later with the lower `debited`, are equivocation. A service's own
 leaf (`0x80`+) has no owner the ledger knows and keeps PG020's answer. This narrows PG020's answer by a later
