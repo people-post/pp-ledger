@@ -84,13 +84,16 @@ inline constexpr uint64_t kMinerDueSeconds = 86400; ///< a day of slots
 inline constexpr uint64_t kMinerMaxMissedSlots = 3;
 inline constexpr uint64_t kRecoveryDelaySeconds = 30ULL * 24 * 60 * 60; ///< about a month
 inline constexpr uint64_t kFinalitySeconds = 24ULL * 3600;              ///< a day (FN001)
+inline constexpr uint32_t kProgramCallDepth = 4;                        ///< projects/programs PG005
+inline constexpr uint32_t kProgramMaxPledges = 16;                      ///< projects/programs PG021
 /** Genesis miners without a stake share 1/kGenesisMinerStakeShare of the supply. */
 inline constexpr uint64_t kGenesisMinerStakeShare = 10;
 } // namespace defaults
 
 /**
  * The default config of network `networkId`: the defaults above; heartbeats every epoch, miners due
- * after a day of slots, no minting until a config update allows it, no flat new-account fee.
+ * after a day of slots, no minting until a config update allows it, no flat new-account fee, no
+ * program switched on.
  */
 BlockChainConfig defaultConfig(const std::string& networkId);
 /** About kRecoveryDelaySeconds of `config`'s epochs, at least 1. */

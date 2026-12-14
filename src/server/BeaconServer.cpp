@@ -773,6 +773,9 @@ BeaconServer::Roe<Beacon::InitConfig> BeaconServer::prepareInit(const std::strin
   initConfig.chain.minerMaxMissedSlots = initFileConfig.minerMaxMissedSlots;
   initConfig.chain.minerReregisterCooldownEpochs = initFileConfig.minerReregisterCooldownEpochs;
   initConfig.chain.finalitySeconds = initFileConfig.finalitySeconds;
+  // Programs start off, with the default limits; a T_CONFIG switches one on (projects/programs).
+  initConfig.chain.programs.maxCallDepth = chain_genesis::defaults::kProgramCallDepth;
+  initConfig.chain.programs.maxPledges = chain_genesis::defaults::kProgramMaxPledges;
   initConfig.chain.networkId = initFileConfig.networkId;
   if (!importStatePath.empty()) {
     // A re-genesis (B032): the old network's config, but for what init-config.json sets.
@@ -807,6 +810,9 @@ BeaconServer::Roe<Beacon::InitConfig> BeaconServer::prepareInit(const std::strin
   }
   if (auto finality = chain_tx::validateFinality(initConfig.chain); !finality) {
     return Error("Invalid init config: " + finality.error().message);
+  }
+  if (auto programs = chain_tx::validatePrograms(initConfig.chain.programs); !programs) {
+    return Error("Invalid init config: " + programs.error().message);
   }
   initConfig.miners = initFileConfig.genesisMiners;
   log().info << "  Genesis miners: " << initConfig.miners.size();

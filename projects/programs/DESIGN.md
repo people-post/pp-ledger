@@ -28,13 +28,19 @@ model](../../docs/contracts/WIRE_SCHEMA.md#account--ledger-model)) whose record 
 | `terms` | at creation, never changed | the program's parameters for this account, in the program's own format |
 | `held` | by the program | native balance the account holds for others: renewal never takes it ([§ 7](#7-renewal-and-state)). Native only; other tokens later, at a rule epoch |
 | `storage` | by the program | the account's state, keyed, in the program's own format; written in ranges ([§ 6](#6-effects-in-the-record)) |
-| `capacity` | at creation, never changed | the most bytes `storage` may hold; the account's rent is charged as if it were full ([§ 7](#7-renewal-and-state)) |
-| `onEnd` | at creation, never changed | where the balances go if the account ends: recycle (default), the creator, or a named account |
+| `pledges` | by the accounts that pledge | the accounts pledged to this one, ascending (below) |
+| `capacity` | at creation, never changed | the most bytes `storage` and `pledges` may hold (16 beside each entry's key and value, 8 a pledge); the account's rent is charged as if they were full ([§ 7](#7-renewal-and-state)) |
+| `onEnd` | at creation, never changed | where the balances go if the account ends: an account id, the recycle account by default. Any user account may be named (the creator names itself); never an issuer, whose own token would leave circulation |
 
 They live in the account's attachment (`UserAccount.meta`), so the state root covers them through `attachmentHash` as it
-covers any attachment today, and a renewal carries them unchanged. A program account has no keys of its own and signs
+covers any attachment today, and a renewal carries them unchanged. The attachment leads with a tag of its own
+(`0x70670001`), never an ordinary attachment's version, so the bytes say which they are; an ordinary account can't
+turn into a program account by updating its attachment. A program account has no keys of its own and signs
 nothing: only its program moves its balances. The `program` field, not the id, says what an account is: no id range
 is set apart.
+
+Creation writes no storage: the program is only asked whether the account may be made (its terms, capacity, funding
+and who makes it), so the account's first record follows from the request alone.
 
 An account proof (`ACCOUNT_PROOF`'s path, and the attachment its hash names) proves a program account's state like
 any other, so a light client can check, say, a series' latest root without running anything.
@@ -42,8 +48,12 @@ any other, so a light client can check, say, a series' latest root without runni
 **Pledges** ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)). An ordinary account may
 pledge itself to one program account at a time: `pledgedTo`, a field in its record that the ledger changes in place,
 as it does the miner state. It is set only by the account's own call (`pledge`, signed by its keys: its consent), only
-when empty, and cleared by its own `unpledge`; a pledge to an account that no longer exists counts as none, so nothing
-is swept when a program account ends. A pledge moves no money: the account spends freely, and what reads it (a
+while it has no pledge that counts, and cleared by its own `unpledge`; no account update or creation sets or lifts
+it. **A pledge is recorded on both sides and counts only while both agree**: the account names the program account
+(`pledgedTo`), and the program account lists it (`pledges`). So when either account ends nothing is swept, and an id
+taken anew after its account ended inherits nothing: the new account lists nobody, and the accounts that named the old
+one are free to pledge elsewhere. Entries left behind in a list take no place: they are dropped when the next pledge
+is set. A pledge moves no money: the account spends freely, and what reads it (a
 series' cover, [§ 9.2](#92-series)) reads its native balance when it checks. One field, so one account's money never
 backs two promises. A program account takes at most `maxPledges` pledges.
 
@@ -72,11 +82,21 @@ backs two promises. A program account takes at most `maxPledges` pledges.
 
 | Id | Name | Carries |
 |---|---|---|
-| 24 | `T_PROGRAM_CREATE` | `program`, `terms`, `onEnd`, the new account's id, its funding (native, and `held`), the fee |
-| 25 | `T_PROGRAM_CALL` | the account called, `method`, `args`, the ids of the accounts the call creates, the fee, `outcome`, `effects` |
+| 24 | `T_PROGRAM_CREATE` | `program`, `terms`, `onEnd`, `capacity`, the new account's id, its funding (native, and `held`), the fee |
+| 25 | `T_PROGRAM_CALL` | the account called, `method`, `args`, `amount` (native tokens the signer pays into the account with the call), the ids of the accounts the call creates, the fee, `outcome`, `effects` |
 
-Both are signed by an ordinary account (the **signer**), which pays the fee and any funding. Types 0–23 stay as they
-are; nothing moves into programs ([PG002](DECISIONS.md#pg002--two-transactions-not-one-per-feature)).
+Both are signed by an ordinary account (the **signer**), which pays the fee and any funding. The genesis account
+signs neither: its balance is the supply it has yet to issue, so what it paid a program would be minted. Types 0–23
+stay as they are; nothing moves into programs ([PG002](DECISIONS.md#pg002--two-transactions-not-one-per-feature)).
+
+- **The signer signs a call without `outcome` and `effects`; the leader that includes it fills them**
+  ([PG022](DECISIONS.md#pg022--the-leader-fills-a-calls-outcome-and-effects)). What a call does depends on the state
+  it runs on, which the signer can't know; the leader runs it on its draft of the block and records what it did. The
+  signature covers everything the signer chose, so a leader can change none of it.
+- **The fee is paid in advance** and is the signer's own, taken before the call runs. A creation pays at least the
+  account's first rent and the network's new-account fee. A call pays at least the size fee on its `args` and
+  `effects`, the cost of every method it runs ([chained calls](#chained-calls)), and, for each account it creates,
+  that account's first rent and the new-account fee.
 
 - **The new ids are the signer's choice**, as `T_NEW_USER`'s is today: the creating transaction names them, in the
   order its calls create accounts, and an id that exists refuses the transaction. No allocator, nothing to guess.
@@ -96,24 +116,26 @@ A program reaches the ledger only through the **host functions**
 |---|---|
 | `verifyStatement` | checks a signed statement ([§ 8](#8-shared-formats)) against a key |
 | `verifyPath` | checks a Merkle or sum-tree path ([§ 8](#8-shared-formats)) against a root |
-| `readAccount` | an account's keys, balances and `pledgedTo`, and, for a program account, its program, terms, `held` and storage, at the finalized height or the tip, as the rule names ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)) |
-| `pledges` | the accounts pledged to the running account, and their native balances |
-| `now` | the block's height, slot time and epoch, for deadlines read lazily |
-| `transfer` | moves tokens out of the account whose program runs, to any account |
-| `setHeld`, `writeStorage` | the running account's own `held`, and a range of its storage (`key`, `offset`, `bytes`) |
-| `create` | a program account, at the next id the transaction named |
-| `call` | another program account's method ([chained calls](#chained-calls)) |
-| `caller` | who called: the signer, or the program account that called |
-| `setPledge` | the signer's own `pledgedTo`: to the running account, or cleared; only when the signer called directly |
+| `readAccount` | an account's keys, balances and `pledgedTo`, and, for a program account, its program, terms, `held`, pledges and storage, as the transaction has left them so far. A read at the finalized height is added when a rule names one ([LS002](../ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height), [PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)) |
+| `pledges` | the accounts pledged to the running account (each naming it back), and their native balances |
+| `now` | the block's height, slot, slot time and epoch, for deadlines read lazily |
+| `transfer` | moves tokens out of the account whose program runs, to any account that exists; never below its `held`, and never more than it has |
+| `setHeld`, `writeStorage` | the running account's own `held` (at most its native balance), and a range of its storage (`key`, `offset`, `bytes`) |
+| `create` | a program account, at the next id the transaction named, funded from the running account |
+| `call` | another program account's method, paying `value` native tokens into it first ([chained calls](#chained-calls)) |
+| `caller`, `value` | who called (the signer, or the program account that called), and what it paid in with the call |
+| `setPledge` | the signer's own pledge: to the running account, or cleared; only when the signer called directly |
 
 Programs read **current state only**, never past blocks: a node started from a checkpoint doesn't have them. Anything a
 program checks later must be in some account now ([§ 7](#7-renewal-and-state)).
 
-Execution is deterministic and **all or nothing**: a failure anywhere undoes the whole transaction.
+Execution is deterministic and **all or nothing**: a failure anywhere undoes the whole transaction. A host function
+that changes something and fails ends the transaction whatever the program does with the error, so a program can't go
+on from a change that was part done. Reading may fail without that: a program may ask for an account that isn't there.
 
 ### Chained calls
 
-A program calls another with `call(account, method, args)`
+A program calls another with `call(account, method, args, value)`
 ([PG005](DECISIONS.md#pg005--chained-calls-the-caller-is-who-called)):
 
 - **The callee sees its caller, not the signer.** Authority is "who called me" (a distribution accepts being created by
@@ -121,8 +143,11 @@ A program calls another with `call(account, method, args)`
 - **No re-entry:** a call to an account already on the call stack fails. It removes the classic contract bug, and the
   built-in programs never need it.
 - **A depth limit** (4 by default, per network).
-- **Costs add up** along the chain: each method has a cost in the cost table, the signer pays the sum in advance, and a
-  call that would cost more than the fee offered is refused. Metering replaces the table for contracts later.
+- **Costs add up** along the chain: each method has a cost in the cost table (a method not listed costs nothing
+  beside the size fee), the signer pays the sum in advance, and a call that would cost more than the fee offered is
+  refused. Metering replaces the table for contracts later.
+- **What a callee is paid comes from its caller's own balance**: the signer's for the first call, the calling
+  account's (above its `held`) after that.
 
 ### Nothing runs by itself
 
@@ -166,8 +191,10 @@ it couldn't compute what happens to the accounts it does hold. Transfers don't h
 amounts are in the record, and `T_END_USER` carries the balances it moves for the same reason.
 
 So **a call record carries its effects** ([PG007](DECISIONS.md#pg007--a-call-record-carries-its-effects)), in a fixed
-order: per account touched, its token deltas, its `held`, its storage writes, and each account created (its whole first
-record) or ended.
+order: per account touched, by ascending id, and only the parts the call changed: the account's whole first record
+if the call created it, its token deltas, its `held`, its storage writes in the order they were made, its `pledgedTo`
+(an ordinary account) or its `pledges` (a program account). The fee is the transaction's own and not among them. A
+call ends no account: only renewal does ([§ 7](#7-renewal-and-state)).
 
 **A storage write is a range:** `key`, `offset`, `bytes`
 ([PG015](DECISIONS.md#pg015--storage-is-written-in-ranges-a-call-doesnt-move-the-full-record)). A whole value is
@@ -186,8 +213,10 @@ the previous checkpoint. So every live account's full record, and every write si
 replays: it takes the account whole at that record and applies the writes after it, as it already does for the miner
 rules' changes.
 
-- **Full admission recomputes** the effects and refuses a block whose record differs: nothing is trusted that isn't
-  trusted today.
+- **The leader computes them** on its draft of the block, and again if the call waits for a later block: the record
+  carries the run of the block it is in ([PG022](DECISIONS.md#pg022--the-leader-fills-a-calls-outcome-and-effects)).
+- **Full admission recomputes** the effects and refuses a block whose record differs by a byte: nothing is trusted
+  that isn't trusted today.
 - **Warm-up applies** the listed effects to the accounts it holds, as it applies a transfer's legs
   (`applyTransferToHeldAccounts`).
 - The list is also every account the call touches, so a node knows what it needs, and a later engine can run calls
@@ -207,7 +236,9 @@ renewal.
   program account (`fund`, a method every built-in program has), so its rent is paid for as long as someone wants it to
   live, and what it holds for others stays whole.
 - **Ending is a term, not code.** An account that can't pay its renewal ends, as today; a program account's balances,
-  `held` included, go where its `onEnd` says (recycle by default), and its `T_END_USER` record carries them there. So
+  `held` included, go where its `onEnd` says (recycle by default), and its `T_END_USER` record carries them and names
+  where they go. If the account `onEnd` names is no longer there when this one ends, they are recycled. The slot
+  leader writes the record and chooses none of it: Full admission refuses any other destination. So
   nothing is swept by surprise: how long an account lives is the rent paid for it, visible from the start. A
   distribution's claim window, for one, is the periods its rent was paid for
   ([PG013](DECISIONS.md#pg013--a-distributions-window-is-its-paid-rent)).
@@ -398,7 +429,7 @@ key that signed, so its other keys can't claim a leaf that is one key's alone.
 |---|---|
 | Claimed leaves | 10 shard accounts, at most 128 KiB each: 1.25 MB in all |
 | The slash | 640 B of nodes (16, 6 of them padding), and 10 accounts created with their terms and capacity; storage starts empty |
-| A claim's effects | ~70 B: one 1-byte write and two token moves |
+| A claim's effects | ~140 B: one 1-byte write and two token moves (three accounts; the record's 8-byte counts and lengths are most of it) |
 | Hashing per claim | at most 128 KiB (the shard's attachment), at most ~120 MiB per full block |
 | Renewal, per period | the 10 shards re-recorded, at most 1.25 MB; fee ≈ 153K units at the minimum coefficients (16,513 for a full shard, against ≈ 1.49M for one unsharded 1.25 MB account) |
 | The claims | ~43 GB and ~20 hours of full blocks if all claim from ledger accounts; up to ~95 GB with the key |
@@ -442,7 +473,10 @@ epoch boundary like any config:
 | A challenge's answer window | one series period |
 | `distributionShardLeaves`, the most leaves one distribution covers | 2²⁰ |
 | `maxPledges`, the most accounts pledged to one program account | 16 |
-| The cost table | one entry per method, set with the implementation |
+| The programs closed to new accounts | none |
+| The cost table | one entry per method that costs more than its size fee; empty until a program is switched on |
+
+A program switched on stays on, and one closed to new accounts stays closed: `T_CONFIG` refuses the reverse.
 
 ## 13. Settled in review
 
@@ -469,3 +503,12 @@ Amended, Hongwei, 2026-12-13, from a first user's formats:
    ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)).
 8. Cover is pledged by the accounts that give it
    ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)).
+
+Settled while building the slot (pg1), 2026-12-13; items 9–11 accepted by Hongwei the same day:
+
+9. The leader fills a call's `outcome` and `effects`; the signer signs the call without them
+   ([PG022](DECISIONS.md#pg022--the-leader-fills-a-calls-outcome-and-effects)).
+10. A pledge is recorded on both sides, so an id taken anew inherits none
+    ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it), amended).
+11. A call can pay native tokens into the account it calls
+    ([PG023](DECISIONS.md#pg023--a-call-can-pay-into-the-account-it-calls)).

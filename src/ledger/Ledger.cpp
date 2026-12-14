@@ -50,6 +50,10 @@ std::string transactionTypeToHumanString(uint16_t type) {
       return "beacon_seed";
     case Ledger::T_MINER_PRODUCER_KEY:
       return "miner_producer_key";
+    case Ledger::T_PROGRAM_CREATE:
+      return "program_create";
+    case Ledger::T_PROGRAM_CALL:
+      return "program_call";
     default:
       return "unknown_" + std::to_string(type);
   }
@@ -239,11 +243,96 @@ pp::ledger::Meta Ledger::TxMinerProducerKey::ltsToMeta() const {
   return m;
 }
 
+pp::ledger::Meta Ledger::TxProgramCreate::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+  appendIdempotencyMeta(m, *this);
+  m.setUIntForJson("fromWalletId", fromWalletId);
+  m.setUIntForJson("toWalletId", toWalletId);
+  m.setUIntForJson("program", program);
+  m.setUIntForJson("onEnd", onEnd);
+  m.setUIntForJson("capacity", capacity);
+  m.setUIntForJson("amount", amount);
+  m.setUIntForJson("held", held);
+  return m;
+}
+
+pp::ledger::Meta Ledger::ProgramEffects::ltsToMeta() const {
+  std::vector<pp::ledger::Meta::Value> list;
+  list.reserve(accounts.size());
+  for (const auto& account : accounts) {
+    pp::ledger::Meta a;
+    a.setUIntForJson("id", account.id);
+    if (!account.created.empty()) {
+      a.set("created", utl::toJsonSafeString(account.created));
+    }
+    if (!account.deltas.empty()) {
+      pp::ledger::Meta deltas;
+      for (const auto& [tokenId, delta] : account.deltas) {
+        deltas.set(std::to_string(tokenId), static_cast<int64_t>(delta));
+      }
+      a.set("deltas", deltas);
+    }
+    if (account.held) {
+      a.setUIntForJson("held", *account.held);
+    }
+    if (!account.writes.empty()) {
+      std::vector<pp::ledger::Meta::Value> writes;
+      writes.reserve(account.writes.size());
+      for (const auto& write : account.writes) {
+        pp::ledger::Meta w;
+        w.set("key", utl::toJsonSafeString(write.key));
+        w.setUIntForJson("offset", write.offset);
+        w.set("bytes", utl::toJsonSafeString(write.bytes));
+        writes.push_back(std::make_shared<pp::ledger::Meta>(std::move(w)));
+      }
+      a.set("writes", pp::ledger::Meta::array(std::move(writes)));
+    }
+    if (account.pledgedTo) {
+      a.setUIntForJson("pledgedTo", *account.pledgedTo);
+    }
+    if (account.pledges) {
+      std::vector<pp::ledger::Meta::Value> pledges;
+      pledges.reserve(account.pledges->size());
+      for (uint64_t id : *account.pledges) {
+        pledges.emplace_back(std::to_string(id));
+      }
+      a.set("pledges", pp::ledger::Meta::array(std::move(pledges)));
+    }
+    list.push_back(std::make_shared<pp::ledger::Meta>(std::move(a)));
+  }
+  pp::ledger::Meta m;
+  m.set("accounts", pp::ledger::Meta::array(std::move(list)));
+  return m;
+}
+
+pp::ledger::Meta Ledger::TxProgramCall::ltsToMeta() const {
+  pp::ledger::Meta m = static_cast<const Ledger::TxCommon&>(*this).ltsToMeta();
+  appendIdempotencyMeta(m, *this);
+  m.setUIntForJson("fromWalletId", fromWalletId);
+  m.setUIntForJson("toWalletId", toWalletId);
+  m.setUIntForJson("method", method);
+  m.setUIntForJson("amount", amount);
+  std::vector<pp::ledger::Meta::Value> ids;
+  ids.reserve(newAccountIds.size());
+  for (uint64_t id : newAccountIds) {
+    ids.emplace_back(std::to_string(id));
+  }
+  m.set("newAccountIds", pp::ledger::Meta::array(std::move(ids)));
+  m.setUIntForJson("outcome", outcome);
+  if (auto decoded = utl::binaryUnpack<ProgramEffects>(effects); decoded && !effects.empty()) {
+    m.set("effects", decoded.value().ltsToMeta());
+  } else {
+    m.set("effects", utl::toJsonSafeString(effects));
+  }
+  return m;
+}
+
 uint16_t Ledger::typeOf(const TypedTx& tx) {
   static constexpr uint16_t kTypeByIndex[] = {T_DEFAULT,          T_GENESIS,       T_NEW_USER,    T_CONFIG,
                                               T_USER_UPDATE,      T_RENEWAL,       T_END_USER,    T_MINER_REGISTER,
                                               T_MINER_REVOKE,     T_BEACON_CERT,   T_RECOVERY,    T_IMPORT,
-                                              T_ACCOUNT_RECOVERY, T_DOMAIN_ASSIGN, T_BEACON_SEED, T_MINER_PRODUCER_KEY};
+                                              T_ACCOUNT_RECOVERY, T_DOMAIN_ASSIGN, T_BEACON_SEED, T_MINER_PRODUCER_KEY,
+                                              T_PROGRAM_CREATE,   T_PROGRAM_CALL};
   static_assert(std::size(kTypeByIndex) == std::variant_size_v<TypedTx>);
   return kTypeByIndex[tx.index()];
 }
@@ -283,6 +372,11 @@ std::string Ledger::Record::makeSigningMessage(uint16_t type, const std::string&
 }
 
 std::string Ledger::Record::signingMessage(const std::string& networkId) const {
+  if (type == T_PROGRAM_CALL) {
+    if (auto call = utl::binaryUnpack<TxProgramCall>(data)) {
+      return makeSigningMessage(type, networkId, utl::binaryPack(call.value().asSigned()));
+    }
+  }
   return makeSigningMessage(type, networkId, data);
 }
 
@@ -390,6 +484,21 @@ Ledger::Roe<Ledger::TypedTx> Ledger::Record::decode() const {
       auto txRoe = utl::binaryUnpack<Ledger::TxBeaconSeed>(data);
       if (!txRoe) {
         return Ledger::Error(1, "Invalid packed TxBeaconSeed payload: " + txRoe.error().message);
+      }
+      return Ledger::TypedTx(txRoe.value());
+    }
+    case Ledger::T_PROGRAM_CREATE: {
+      // One encoding only: the bytes must be the ones the transaction packs to.
+      auto txRoe = utl::binaryUnpack<Ledger::TxProgramCreate>(data);
+      if (!txRoe || utl::binaryPack(txRoe.value()) != data) {
+        return Ledger::Error(1, "Invalid packed TxProgramCreate payload");
+      }
+      return Ledger::TypedTx(txRoe.value());
+    }
+    case Ledger::T_PROGRAM_CALL: {
+      auto txRoe = utl::binaryUnpack<Ledger::TxProgramCall>(data);
+      if (!txRoe || utl::binaryPack(txRoe.value()) != data) {
+        return Ledger::Error(1, "Invalid packed TxProgramCall payload");
       }
       return Ledger::TypedTx(txRoe.value());
     }

@@ -307,14 +307,53 @@ service's own rule, not the ledger's, for now).
 
 **Date:** 2026-12-13  
 **Status:** Accepted (Hongwei, 2026-12-13)  
+**Amended:** 2026-12-13, in pg1 (accepted, Hongwei, 2026-12-13): the pledge is recorded on both sides.  
 **Decision:** An ordinary account pledges itself to one program account at a time, by its own call: a `pledgedTo` field
-the ledger changes in place, set only when empty, cleared by the account, and void once that program account is gone.
-A series' cover is the native balance of the accounts pledged to it, read when it commits. A program account takes at
-most `maxPledges` pledges.  
+the ledger changes in place, set only while it has no pledge that counts, and cleared by the account. The program
+account lists the accounts pledged to it (`pledges`, within its `capacity`), and a pledge counts only while both sides
+name each other. A series' cover is the native balance of the accounts pledged to it, read when it commits. A program
+account takes at most `maxPledges` pledges.  
 **Rationale:** Cover named in a series' terms needed no consent, so a series could name accounts it doesn't own, and two
 series could count the same money. A pledge is the account's own signature, and one field means one promise. It moves
 no money: reserves stay spendable, and the next commitment must still be covered. Generic: collateral, escrow backing,
 an operator's stake behind a service.  
+**Why both sides (pg1):** with `pledgedTo` alone, "void once that program account is gone" isn't enough. An account id
+is free again once its account ends, so anyone could make a new program account at the id and inherit the pledges
+made to the old one, with other terms: cover its pledgers never agreed to. And reading "who is pledged to me" from one
+side needs an index over every account, kept in step in each block draft. With the list, the program account reads
+its own state, a new account at an old id lists nobody, and the two sides can only disagree by one being stale, which
+counts as no pledge and is dropped when the next pledge is set. It costs 8 bytes of the account's capacity a pledge.  
 **Alternatives rejected:** cover accounts co-signing the series' creation (consent once, but still countable twice);
-cover moved into `held` (reserves a holder of others' money must be able to pay out from); a registry of pledges in the
-program account (state that must agree with each account's).
+cover moved into `held` (reserves a holder of others' money must be able to pay out from); the pledge on the pledging
+account alone (first accepted: an id taken anew inherits it, above); the list alone, without `pledgedTo` (one account
+could then back two promises); `pledgedTo` naming the program account and the block it was made in (no inheritance,
+but still an index to find the pledgers).
+
+## PG022 — The leader fills a call's outcome and effects
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13; settled while building pg1)  
+**Decision:** A `T_PROGRAM_CALL` is signed without `outcome` and `effects`: the signing message is the call with both
+empty. The slot leader runs it on its draft of the block and puts them in the record; a call that waits for a later
+block is run again there. Full admission recomputes and refuses a record whose effects differ by a byte; a node
+warming up applies them as recorded.  
+**Rationale:** Effects depend on the state the call runs on (a share of a balance, the block's slot), which the signer
+doesn't have and which moves until the block is made. Everything the signer chose is under its signature (the account,
+method, arguments, amount, new ids, fee and window), so the leader decides nothing: it can only record what the call
+does, which every validator checks.  
+**Alternatives rejected:** the signer computing the effects (wrong whenever anything it touches moves first, so most
+calls on a busy account would fail); effects outside the record, in a block-level list (two places to keep in step,
+and a record no longer says what it did on its own).
+
+## PG023 — A call can pay into the account it calls
+
+**Date:** 2026-12-13  
+**Status:** Accepted (Hongwei, 2026-12-13; settled while building pg1)  
+**Decision:** `T_PROGRAM_CALL` carries `amount`: native tokens that move from the signer to the called account before
+the method runs. A chained `call` carries `value` the same way, from the calling account's own balance above its
+`held`. The method sees what it was paid (`value`).  
+**Rationale:** Funding an account, a deposit and a top-up are each one transaction, and the method knows the payment
+arrived: no "transfer, then call" pair that can be half done or front-run. A program can't pull money from its caller,
+only receive what the call brought.  
+**Alternatives rejected:** a transfer before the call (two transactions, and the method can't tell whose money came);
+a host function to take tokens from the signer (the signer's signature would then cover an amount it never saw).

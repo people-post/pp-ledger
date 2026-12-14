@@ -128,6 +128,10 @@ What each release writes and reads. A row changes in the PR that changes the for
 | Key card (`.ppcard`, `pp-card`; pp-client) | pp-specs [CARD](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/CARD.md) | 1 | 1; the earlier `pp-ledger-apps-keycard` 1 and `pp-relay-operator-request` 1, as keys their holders did not sign |
 | Certificate file (`.ppcert`, `pp-certificate`; pp-client) | pp-specs [FILES](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md) | 1, kind `beacon-certificate` | 1, kind `beacon-certificate` (submit-tx) |
 
+**On main since 2.0** (the next minor's column when it is cut): block header 11, genesis meta 16, account 6 (account
+leaf v4), state export 5: the [program slot](../contracts/WIRE_SCHEMA.md#programs-records-24-and-25). Neither a
+ledger nor a state export made by 2.0 is read by it: a network on the next release starts afresh.
+
 Networks ([RL009](../../projects/release/DECISIONS.md#rl009--three-networks-devnet-testnet-then-mainnet-long-after)):
 the public ones. Every release runs on the testnet before mainnet. (The devnet is ours: dev images, reset at will, not
 listed.)

@@ -66,6 +66,12 @@ chain_tx::Roe<void> validateConfigChange(const BlockChainConfig& next, const std
   if (auto finality = chain_tx::validateFinality(next); !finality) {
     return finality;
   }
+  if (auto programs = chain_tx::validatePrograms(next.programs); !programs) {
+    return programs;
+  }
+  if (auto programs = chain_tx::validateProgramsChange(next.programs, current->programs); !programs) {
+    return programs;
+  }
   return chain_tx::validateBlockLimits(next);
 }
 

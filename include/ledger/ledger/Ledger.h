@@ -48,6 +48,9 @@ public:
   constexpr static uint16_t T_ACCOUNT_RECOVERY = 21;   // An account's recovery set announces its next keys
   constexpr static uint16_t T_BEACON_SEED = 22;        // The beacon reveals its seed for the next epoch
   constexpr static uint16_t T_MINER_PRODUCER_KEY = 23; // Account certifies (or clears) its miner producer key
+  // Programs (projects/programs): refused until a network switches a program on.
+  constexpr static uint16_t T_PROGRAM_CREATE = 24; // An account creates an account that runs a program
+  constexpr static uint16_t T_PROGRAM_CALL = 25;   // An account calls a program account's method
 
   struct TxCommon {
     uint64_t fee{0};  // Transaction fee, always in native token, always goes to system fee account
@@ -267,12 +270,166 @@ public:
   };
 
   /**
+   * T_PROGRAM_CREATE (projects/programs DESIGN § 4): the signer `fromWalletId` creates account
+   * `toWalletId` (a user id of its choice, as T_NEW_USER's), which runs `program` under the terms in
+   * `meta`. The signer pays `amount` of the native token into it, `held` of that held for others, and
+   * the fee: the size fee on the account's attachment with its state at `capacity`, plus the
+   * new-account fee. The account starts with no state.
+   */
+  struct TxProgramCreate : TxCommon, TxIdempotencyWindow {
+    uint64_t fromWalletId{0};
+    uint64_t toWalletId{0};
+    uint64_t program{0};
+    uint64_t onEnd{0};    // The account its balances go to if it ends (the recycle account by default)
+    uint64_t capacity{0}; // The most bytes its state may take; its rent is charged as if it did
+    uint64_t amount{0};
+    uint64_t held{0};
+
+    template <typename Archive>
+    void serialize(Archive& ar) {
+      ar & fromWalletId & toWalletId & program & onEnd & capacity & amount & held & fee & meta & idempotentId &
+          validationTsMin & validationTsMax;
+    }
+
+    pp::ledger::Meta ltsToMeta() const;
+  };
+
+  /**
+   * What a T_PROGRAM_CALL did, beside its fee (projects/programs PG007): per account touched, by
+   * ascending id, each part only when the call changed it. Full admission recomputes these bytes and
+   * refuses a record that differs; a node warming up applies them to the accounts it holds.
+   */
+  struct ProgramEffects {
+    /** `bytes` written at `offset` of storage value `key` (PG015). */
+    struct Write {
+      std::string key;
+      uint64_t offset{0};
+      std::string bytes;
+
+      bool operator==(const Write& other) const = default;
+
+      template <typename Archive>
+      void serialize(Archive& ar) {
+        ar & key & offset & bytes;
+      }
+    };
+
+    struct Account {
+      constexpr static uint8_t F_CREATED = 1;
+      constexpr static uint8_t F_DELTAS = 2;
+      constexpr static uint8_t F_HELD = 4;
+      constexpr static uint8_t F_WRITES = 8;
+      constexpr static uint8_t F_PLEDGED_TO = 16;
+      constexpr static uint8_t F_PLEDGES = 32;
+
+      uint64_t id{0};
+      /** The account's whole first record (a UserAccount, no balances), when the call created it. */
+      std::string created;
+      /** Token id → what the call added to the account's balance (never 0). */
+      std::map<uint64_t, int64_t> deltas;
+      /** A program account's `held` after the call. */
+      std::optional<uint64_t> held;
+      /** A program account's storage writes, in the order the call made them. */
+      std::vector<Write> writes;
+      /** An ordinary account's `pledgedTo` after the call. */
+      std::optional<uint64_t> pledgedTo;
+      /** A program account's `pledges` after the call. */
+      std::optional<std::vector<uint64_t>> pledges;
+
+      bool operator==(const Account& other) const = default;
+      /** The parts present; an unknown bit, or a part named and empty, does not read back as written. */
+      uint8_t flags() const {
+        return static_cast<uint8_t>((created.empty() ? 0 : F_CREATED) | (deltas.empty() ? 0 : F_DELTAS) |
+                                    (held ? F_HELD : 0) | (writes.empty() ? 0 : F_WRITES) |
+                                    (pledgedTo ? F_PLEDGED_TO : 0) | (pledges ? F_PLEDGES : 0));
+      }
+
+      template <typename Archive>
+      void serialize(Archive& ar) {
+        uint8_t parts = flags(); // written as computed; read from the record
+        ar & id & parts;
+        if (parts & F_CREATED) {
+          ar & created;
+        }
+        if (parts & F_DELTAS) {
+          ar & deltas;
+        }
+        if (parts & F_HELD) {
+          uint64_t value = held.value_or(0);
+          ar & value;
+          held = value;
+        }
+        if (parts & F_WRITES) {
+          ar & writes;
+        }
+        if (parts & F_PLEDGED_TO) {
+          uint64_t value = pledgedTo.value_or(0);
+          ar & value;
+          pledgedTo = value;
+        }
+        if (parts & F_PLEDGES) {
+          std::vector<uint64_t> value = pledges.value_or(std::vector<uint64_t>{});
+          ar & value;
+          pledges = std::move(value);
+        }
+      }
+    };
+
+    std::vector<Account> accounts;
+
+    bool operator==(const ProgramEffects& other) const = default;
+
+    template <typename Archive>
+    void serialize(Archive& ar) {
+      ar & accounts;
+    }
+
+    pp::ledger::Meta ltsToMeta() const;
+  };
+
+  /**
+   * T_PROGRAM_CALL (projects/programs DESIGN § 4): the signer `fromWalletId` calls `method` of program
+   * account `toWalletId` with the arguments in `meta`, paying `amount` of the native token into it
+   * first. `newAccountIds` are the ids of the accounts the call creates, in the order it creates them
+   * (the signer's choice, as T_NEW_USER's). The signer signs all of that and the fee
+   * (`asSigned`); the slot leader that includes the call fills in `outcome` and `effects`.
+   */
+  struct TxProgramCall : TxCommon, TxIdempotencyWindow {
+    constexpr static uint8_t OUTCOME_NONE = 0; // As signed: not run yet
+    constexpr static uint8_t OUTCOME_OK = 1;   // Ran; `effects` is what it did
+
+    uint64_t fromWalletId{0};
+    uint64_t toWalletId{0};
+    uint16_t method{0};
+    uint64_t amount{0};
+    std::vector<uint64_t> newAccountIds;
+    uint8_t outcome{OUTCOME_NONE};
+    std::string effects; // Packed ProgramEffects
+
+    template <typename Archive>
+    void serialize(Archive& ar) {
+      ar & fromWalletId & toWalletId & method & amount & newAccountIds & fee & meta & idempotentId & validationTsMin &
+          validationTsMax & outcome & effects;
+    }
+
+    /** The call as its signer signs it: no outcome, no effects. */
+    TxProgramCall asSigned() const {
+      TxProgramCall call = *this;
+      call.outcome = OUTCOME_NONE;
+      call.effects.clear();
+      return call;
+    }
+
+    pp::ledger::Meta ltsToMeta() const;
+  };
+
+  /**
    * In-memory typed transaction payload for centralized dispatch. Variant order is not the
-   * record type id (16..21 follow 0..6, then 7, then 22, 23; 8..15 are reserved): use typeOf().
+   * record type id (16..21 follow 0..6, then 7, then 22 to 25; 8..15 are reserved): use typeOf().
    */
   using TypedTx = std::variant<TxDefault, TxGenesis, TxNewUser, TxConfig, TxUserUpdate, TxRenewal, TxEndUser,
                                TxMinerRegister, TxMinerRevoke, TxBeaconCert, TxRecovery, TxImport, TxAccountRecovery,
-                               TxDomainAssign, TxBeaconSeed, TxMinerProducerKey>;
+                               TxDomainAssign, TxBeaconSeed, TxMinerProducerKey, TxProgramCreate, TxProgramCall>;
   /** Record type id (T_*) of a typed transaction. */
   static uint16_t typeOf(const TypedTx& tx);
 
@@ -299,7 +456,10 @@ public:
      */
     static std::string makeSigningMessage(uint16_t type, const std::string& networkId, const std::string& payload);
 
-    /** makeSigningMessage(type, networkId, data). */
+    /**
+     * makeSigningMessage(type, networkId, data) — for a T_PROGRAM_CALL, over the call as signed
+     * (`TxProgramCall::asSigned`): its outcome and effects are the including leader's to fill.
+     */
     std::string signingMessage(const std::string& networkId) const;
 
     /** Decode this Record's packed payload into TypedTx. */
@@ -331,7 +491,9 @@ public:
     // 8: finalAt (projects/finality FN007).
     // 9: producerSignatures (the slot leader signs its block).
     // 10: miner producer keys (account leaf v3: the miner state carries the producer key).
-    static constexpr uint16_t CURRENT_VERSION = 10;
+    // 11: programs (account leaf v4: the wallet carries `pledgedTo`; T_END_USER names where the
+    //     balances go; types 24 and 25).
+    static constexpr uint16_t CURRENT_VERSION = 11;
 
     // --- Header (hashed) ---
     uint64_t index{0};

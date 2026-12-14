@@ -6,7 +6,9 @@
 #include "ledger/chain/TxFees.h"
 #include "ledger/chain/TxLedgerMeta.h"
 #include "ledger/client/Client.h"
+#include "ledger/ledger/ProgramAccount.h"
 
+#include <optional>
 #include <string>
 
 namespace pp::ledger {
@@ -76,8 +78,9 @@ chain_tx::Roe<void> UserAccountUpsertBase::applyUserAccountUpsert(const Ledger::
                                                         " must carry its renewal fee " + std::to_string(due.value()) +
                                                         ", not " + std::to_string(tx.fee));
     }
-    const int64_t held = bank.getBalance(tx.walletId, AccountBuffer::ID_GENESIS);
-    if (held < 0 || static_cast<uint64_t>(held) < tx.fee) {
+    // A program account pays only from its native balance above what it holds back (projects/programs).
+    auto renewing = bank.getAccount(tx.walletId);
+    if (!renewing || chain_tx::balanceForRenewal(renewing.value()) < tx.fee) {
       return chain_tx::TxError(chain_err::E_TX_TRANSFER, "Account " + std::to_string(tx.walletId) +
                                                              " cannot pay its renewal fee (it is ended instead)");
     }
@@ -93,13 +96,17 @@ chain_tx::Roe<void> UserAccountUpsertBase::applyUserAccountUpsert(const Ledger::
 
   const std::string deserializeError = "Failed to deserialize user meta for account " + std::to_string(tx.walletId) +
                                        ": " + std::to_string(tx.meta.size()) + " bytes";
-  auto userAccountRoe = chain_tx::loadAndValidateUserAccountMeta(
-      tx.meta, ctx.crypto, bank, isBufferMode ? &ctx.bank : nullptr, tx.walletId, deserializeError,
-      chain_block::admissionTxStrict(admissionMode));
+  auto userAccountRoe = kind == UpsertKind::Renewal ? loadProgramAccountRenewal(tx.meta) : std::nullopt;
   if (!userAccountRoe) {
-    return userAccountRoe.error();
+    auto loaded = chain_tx::loadAndValidateUserAccountMeta(
+        tx.meta, ctx.crypto, bank, isBufferMode ? &ctx.bank : nullptr, tx.walletId, deserializeError,
+        chain_block::admissionTxStrict(admissionMode));
+    if (!loaded) {
+      return loaded.error();
+    }
+    userAccountRoe = std::move(loaded.value());
   }
-  Client::UserAccount userAccount = std::move(userAccountRoe.value());
+  Client::UserAccount userAccount = std::move(*userAccountRoe);
 
   auto bufferAccountResult = bank.getAccount(tx.walletId);
   if (!bufferAccountResult) {
@@ -131,6 +138,11 @@ chain_tx::Roe<void> UserAccountUpsertBase::applyUserAccountUpsert(const Ledger::
     if (userAccount.wallet.miner != bufferAccountResult.value().wallet.miner) {
       return chain_tx::TxError(chain_err::E_TX_VALIDATION,
                                "Account update cannot change miner state: " + std::to_string(tx.walletId));
+    }
+    // A pledge changes only by a program call (projects/programs): carried as held.
+    if (userAccount.wallet.pledgedTo != bufferAccountResult.value().wallet.pledgedTo) {
+      return chain_tx::TxError(chain_err::E_TX_VALIDATION,
+                               "Account update cannot change a pledge: " + std::to_string(tx.walletId));
     }
     // The domain is chain-owned (projects/domains): carried as held.
     if (userAccount.wallet.domain != bufferAccountResult.value().wallet.domain) {
@@ -166,6 +178,19 @@ chain_tx::Roe<void> UserAccountUpsertBase::applyUserAccountUpsert(const Ledger::
   }
 
   return chain_tx::creditFeeToFeeAccount(bank, tx.fee, "Failed to credit fee to fee account: ");
+}
+
+std::optional<Client::UserAccount> UserAccountUpsertBase::loadProgramAccountRenewal(const std::string& meta) {
+  Client::UserAccount account;
+  if (!account.ltsFromString(meta) || !ProgramAccount::isAttachment(account.meta)) {
+    return std::nullopt;
+  }
+  // A program account has no keys: nothing signs for it, only its program moves what it holds. Its
+  // state is read when the account is written (replaceAccount), and refused there if it does not read.
+  if (!account.wallet.publicKeys.empty() || account.wallet.minSignatures != 0) {
+    return std::nullopt;
+  }
+  return account;
 }
 
 chain_tx::Roe<void> UserAccountUpsertBase::checkRenewalKeepsAccount(const Client::UserAccount& carried,

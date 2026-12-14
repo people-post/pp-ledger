@@ -1,7 +1,7 @@
 #include "ledger/operation/Operation.h"
 
 #include "ledger/chain/Types.h"
-#include "ledger/client/AccountIds.h"
+#include "ledger/ledger/AccountIds.h"
 #include "common/io/Json.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Utilities.h"
@@ -190,6 +190,23 @@ void describeConfig(const BlockChainConfig& c, Summary& s) {
   line("Miner missed slots, most", c.minerMaxMissedSlots);
   line("Checkpoint, least blocks", c.checkpoint.minBlocks);
   line("Checkpoint, least age (seconds)", c.checkpoint.minAgeSeconds);
+  auto ids = [](const std::vector<uint64_t>& list) {
+    std::ostringstream out;
+    for (size_t i = 0; i < list.size(); ++i) {
+      out << (i ? ", " : "") << list[i];
+    }
+    return list.empty() ? std::string("none") : out.str();
+  };
+  s.lines.emplace_back("Programs on", ids(c.programs.enabled));
+  if (!c.programs.closed.empty()) {
+    s.lines.emplace_back("Programs closed to new accounts", ids(c.programs.closed));
+  }
+  line("Program call depth, most", c.programs.maxCallDepth);
+  line("Pledges per program account, most", c.programs.maxPledges);
+  for (const auto& entry : c.programs.costs) {
+    s.lines.emplace_back("Cost, program " + std::to_string(entry.program) + " method " + std::to_string(entry.method),
+                         groupDigits(entry.cost));
+  }
 }
 
 } // namespace

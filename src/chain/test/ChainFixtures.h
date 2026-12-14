@@ -15,9 +15,11 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <string>
 #include <vector>
 
 namespace pp::ledger::chain_test {
@@ -52,6 +54,8 @@ inline Chain::BlockChainConfig makeChainConfig(int64_t genesisTime) {
   cfg.heartbeatSlots = 10; // == slotsPerEpoch default policy
   cfg.maxBlockBytes = 4 * 1024 * 1024;
   cfg.finalitySeconds = 3600; // the floor (projects/finality FN001)
+  cfg.programs.maxCallDepth = 4;
+  cfg.programs.maxPledges = 16;
   return cfg;
 }
 
@@ -327,8 +331,11 @@ struct ComposeHarness {
     reserveKey = makeKeyPair();
     recycleKey = makeKeyPair();
 
-    producerDir = test::uniqueTempPath("pp-ledger-compose-producer");
-    peerDir = test::uniqueTempPath("pp-ledger-compose-peer");
+    // Two harnesses may live at once in one test: each has its own directories.
+    static std::atomic<unsigned> harnesses{0};
+    const std::string nth = std::to_string(harnesses.fetch_add(1));
+    producerDir = test::uniqueTempPath("pp-ledger-compose-producer-" + nth);
+    peerDir = test::uniqueTempPath("pp-ledger-compose-peer-" + nth);
     std::error_code ec;
     std::filesystem::remove_all(producerDir, ec);
     std::filesystem::remove_all(peerDir, ec);

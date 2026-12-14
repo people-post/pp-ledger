@@ -3,6 +3,9 @@
 
 #include "ledger/chain/ITxHandler.h"
 
+#include <optional>
+#include <string>
+
 namespace pp::ledger {
 
 /**
@@ -40,6 +43,11 @@ protected:
                                              chain_block::BlockAdmissionMode admissionMode, UpsertKind kind) const;
 
 private:
+  /**
+   * The account a renewal carries when it is a program account's (projects/programs): no keys, a
+   * program attachment. None when it is any other account's.
+   */
+  static std::optional<Client::UserAccount> loadProgramAccountRenewal(const std::string& meta);
   /** A renewal re-records the committed account: same keys, threshold, key type and meta. */
   chain_tx::Roe<void> checkRenewalKeepsAccount(const Client::UserAccount& carried,
                                                const AccountBuffer::Account& held) const;

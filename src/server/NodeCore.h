@@ -122,6 +122,9 @@ public:
   /** The last rewind this node applied (STATUS); none if none. */
   const std::optional<Client::RewindReport>& getLastRewind() const { return lastRewind_; }
 
+  /** The programs this node can run (Chain::setPrograms): the built-in ones unless a test gives its own. */
+  void setPrograms(const program::Registry& programs) { chain_.setPrograms(programs); }
+
 protected:
   /** `name`: this node's logger (the chain logs under it). */
   explicit NodeCore(const std::string& name);

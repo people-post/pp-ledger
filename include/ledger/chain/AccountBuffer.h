@@ -1,14 +1,16 @@
 #ifndef PP_LEDGER_ACCOUNT_BUFFER_H
 #define PP_LEDGER_ACCOUNT_BUFFER_H
 
-#include "ledger/client/AccountIds.h"
+#include "ledger/ledger/AccountIds.h"
 #include "ledger/client/Client.h"
 #include "ledger/consensus/SlotCommittee.h"
 #include "ledger/chain/AccountStateTree.h"
+#include "ledger/ledger/ProgramAccount.h"
 #include "common/ResultOrError.hpp"
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -26,7 +28,7 @@ namespace pp::ledger {
  */
 class AccountBuffer {
 public:
-  // Well-known account IDs (defined in client/AccountIds.h)
+  // Well-known account IDs (defined in ledger/AccountIds.h)
   constexpr static uint64_t ID_GENESIS = AccountIds::ID_GENESIS;
   constexpr static uint64_t ID_FEE = AccountIds::ID_FEE;
   constexpr static uint64_t ID_RESERVE = AccountIds::ID_RESERVE;
@@ -56,10 +58,24 @@ public:
      * hash puts it under the state root.
      */
     std::string attachmentHash;
+    /**
+     * A program account's attachment, held whole (projects/programs): calls change it in place, so
+     * it is the account's last full record plus the writes since, and `attachmentHash` is its
+     * bytes' hash. None for every other account. Shared, never changed through this pointer: a
+     * copy of the account (a draft's, a journal's) costs nothing.
+     */
+    std::shared_ptr<const ProgramAccount> program;
   };
 
   /** Raw SHA-256 committing to an attachment's bytes as recorded (B031). */
   static std::string attachmentHashOf(const std::string& attachment);
+  /**
+   * An account from a full record of it: its wallet and its attachment's bytes, written in block
+   * `blockId`. A program account's attachment (`ProgramAccount::isAttachment`) is read and held;
+   * an error when it does not read.
+   */
+  static Roe<Account> makeAccount(uint64_t id, uint64_t blockId, const Client::Wallet& wallet,
+                                  const std::string& attachment);
 
   /** Who a domain is bound to (projects/domains): its account, while that account lives. */
   struct DomainEntry {
@@ -128,6 +144,13 @@ public:
   std::optional<DomainEntry> findDomain(const std::string& domain) const;
   /** Account recovery state, in place (as setMinerState): the account's blockId does not move. */
   Roe<void> setRecovery(uint64_t accountId, const Client::AccountRecovery& recovery);
+  /** The account's pledge, in place (as setMinerState): the program account it names, or 0. */
+  Roe<void> setPledgedTo(uint64_t accountId, uint64_t programAccountId);
+  /**
+   * A program account's state after a call, in place (as setMinerState): its attachment hash
+   * follows, its blockId does not move.
+   */
+  Roe<void> setProgramState(uint64_t accountId, ProgramAccount state);
   /**
    * Every announcement due by `epoch` (applyEpoch <= epoch) applied, in id order: the account's keys
    * become the announced ones, the announcement cleared, its set and delay kept. The ids applied.
@@ -138,10 +161,11 @@ public:
   Roe<void> transferBalance(uint64_t fromId, uint64_t toId, uint64_t tokenId, uint64_t amount, uint64_t fee);
   Roe<void> withdrawBalance(uint64_t accountId, uint64_t tokenId, int64_t amount);
   /**
-   * End the account: its positive balances to the recycle account (which must be held); its domain,
-   * if it has one, free again (projects/domains).
+   * End the account: its positive balances to account `toId` (which must be held) — the recycle
+   * account, or where a program account's `onEnd` says; its domain, if it has one, free again
+   * (projects/domains).
    */
-  Roe<void> writeOff(uint64_t accountId);
+  Roe<void> writeOff(uint64_t accountId, uint64_t toId = ID_RECYCLE);
 
   /** Remove account by id. No-op if id does not exist. */
   void remove(uint64_t id);
@@ -172,6 +196,18 @@ public:
    */
   bool hasDraftTag(const std::string& tag) const;
   void addDraftTag(const std::string& tag);
+  /**
+   * Accounts a draft ended (T_END_USER). A draft holds only the accounts its records touch and
+   * takes the others from the committed state: an account it ended must not come back from there,
+   * or a later record in the draft would see what the sealed block will not. Journaled and cleared
+   * like the keys above; adding the account again (its id taken anew) lifts the mark.
+   */
+  void markEndedInDraft(uint64_t accountId);
+  bool endedInDraft(uint64_t accountId) const { return draftEnded_.count(accountId) != 0; }
+  /** The account exists for a draft: held here, or committed and not ended by this draft. */
+  bool heldOrCommitted(const AccountBuffer& committed, uint64_t accountId) const {
+    return hasAccount(accountId) || (!endedInDraft(accountId) && committed.hasAccount(accountId));
+  }
 
   /**
    * O(1) root of the account sparse Merkle tree (incremental updates only).
@@ -222,6 +258,7 @@ private:
     /** Draft idempotency keys at beginOverlay() (a draft holds at most one block's worth). */
     std::set<IdempotencyKey> idempotencyKeys;
     std::set<std::string> draftTags;
+    std::set<uint64_t> draftEnded;
     /** Domain entries before their first change; nullopt = unbound. */
     std::map<std::string, std::optional<DomainEntry>> savedDomains;
   };
@@ -233,6 +270,7 @@ private:
   std::vector<Journal> journals_;
   std::set<IdempotencyKey> idempotencyKeys_;
   std::set<std::string> draftTags_;
+  std::set<uint64_t> draftEnded_;
 };
 
 } // namespace pp::ledger

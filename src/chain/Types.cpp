@@ -1,6 +1,7 @@
 #include "ledger/chain/Types.h"
 #include "ledger/common/Utilities.h"
 
+#include <algorithm>
 #include <sstream>
 
 namespace pp::ledger {
@@ -8,6 +9,23 @@ namespace pp::ledger {
 std::ostream& operator<<(std::ostream& os, const CheckpointConfig& config) {
   os << "CheckpointConfig{minBlocks: " << config.minBlocks << ", minAgeSeconds: " << config.minAgeSeconds << "}";
   return os;
+}
+
+bool ProgramsConfig::isEnabled(uint64_t program) const {
+  return std::binary_search(enabled.begin(), enabled.end(), program);
+}
+
+bool ProgramsConfig::isClosed(uint64_t program) const {
+  return std::binary_search(closed.begin(), closed.end(), program);
+}
+
+uint64_t ProgramsConfig::costOf(uint64_t program, uint16_t method) const {
+  for (const auto& entry : costs) {
+    if (entry.program == program && entry.method == method) {
+      return entry.cost;
+    }
+  }
+  return 0;
 }
 
 std::ostream& operator<<(std::ostream& os, const BlockChainConfig& config) {
@@ -30,7 +48,10 @@ std::ostream& operator<<(std::ostream& os, const BlockChainConfig& config) {
      << "minerMaxMissedSlots: " << config.minerMaxMissedSlots << ", "
      << "minerReregisterCooldownEpochs: " << config.minerReregisterCooldownEpochs << ", "
      << "maxBlockBytes: " << config.maxBlockBytes << ", "
-     << "finalitySeconds: " << config.finalitySeconds << "}";
+     << "finalitySeconds: " << config.finalitySeconds << ", "
+     << "programs: {enabled: [" << utl::join(config.programs.enabled, ", ") << "], closed: ["
+     << utl::join(config.programs.closed, ", ") << "], maxCallDepth: " << config.programs.maxCallDepth
+     << ", maxPledges: " << config.programs.maxPledges << ", costs: " << config.programs.costs.size() << "}}";
   return os;
 }
 

@@ -1,6 +1,7 @@
 # Ledger library
 add_library(pp_ledger STATIC
     Account.cpp
+    ProgramAccount.cpp
     Ledger.cpp
     DirStore.cpp
     FileStore.cpp

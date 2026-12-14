@@ -2,7 +2,7 @@
 #include "ledger/chain/Domains.h"
 #include "ledger/chain/ErrorCodes.h"
 #include "ledger/client/AccountAttachment.h"
-#include "ledger/client/AccountIds.h"
+#include "ledger/ledger/AccountIds.h"
 #include "ledger/consensus/EpochSeed.h"
 #include "ledger/common/Utilities.h"
 
@@ -116,10 +116,7 @@ FnPublisherExists makeWorkingSetPublisherExists(const AccountBuffer& working, co
     if (id == selfAccountId) {
       return true;
     }
-    if (working.hasAccount(id)) {
-      return true;
-    }
-    return committedOrNull != nullptr && committedOrNull->hasAccount(id);
+    return committedOrNull != nullptr ? working.heldOrCommitted(*committedOrNull, id) : working.hasAccount(id);
   };
 }
 
@@ -445,14 +442,14 @@ Roe<void> verifyBeaconSigned(const Ledger::Record& record, const BeaconCertifica
 
 Roe<void> replaceAccount(AccountBuffer& bank, uint64_t accountId, uint64_t blockId, const Client::Wallet& wallet,
                          const std::string& attachment, std::string_view addFailurePrefix) {
+  // A program attachment is kept as state (projects/programs); one that does not read is refused
+  // before the old account goes.
+  auto made = AccountBuffer::makeAccount(accountId, blockId, wallet, attachment);
+  if (!made) {
+    return TxError(chain_err::E_TX_VALIDATION, std::string(addFailurePrefix) + made.error().message);
+  }
   bank.remove(accountId);
-
-  AccountBuffer::Account account;
-  account.id = accountId;
-  account.blockId = blockId;
-  account.wallet = wallet;
-  account.attachmentHash = AccountBuffer::attachmentHashOf(attachment);
-  auto addResult = bank.add(account);
+  auto addResult = bank.add(made.value());
   if (!addResult) {
     return TxError(chain_err::E_INTERNAL_BUFFER, std::string(addFailurePrefix) + addResult.error().message);
   }

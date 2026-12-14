@@ -9,6 +9,9 @@
 # (its docs/HOST_API.md; off a consumer's include path since v8) are included nowhere: pp-ledger uses Amp's supported surface, its guest view
 # (platform-integration PI007). The vendored CLI11 (src/cli) is not checked; cpp-httplib is pp-cpp-core's
 # (pp::http, `<httplib.h>`).
+# The program folder (src/program, include/ledger/program) includes the stored formats only: its own headers, the
+# ledger folder's and common's. A program reaches the ledger through program::Host and nothing else (projects/programs
+# PG004), so no header of the chain, the network or a server is for it. Its tests are held to the same.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -31,6 +34,7 @@ amp_internal = {
     "amp/L1/" + h
     for h in ("Connection.h", "Endpoint.h", "HmacBinder.h", "PacketProtection.h", "ReplayWindow.h", "WireCodec.h")
 }
+program_may = ("ledger/program/", "ledger/ledger/", "ledger/common/", "common/", "program/")
 fail = 0
 for base in (root / "include", root / "src"):
     for path in sorted(base.rglob("*")):
@@ -40,11 +44,16 @@ for base in (root / "include", root / "src"):
         if rel.startswith("src/cli/"):
             continue
         public = rel.startswith("include/")
+        in_program = rel.startswith(("include/ledger/program/", "src/program/"))
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             m = re.match(r'\s*#\s*include\s+"([^"]+)"', line)
             if not m:
                 continue
             inc = m.group(1)
+            if in_program and "/" in inc and not inc.startswith(program_may):
+                print(f'FAIL: {rel}:{n}: "{inc}" — the program folder includes ledger/ledger, ledger/program and common only')
+                fail = 1
+                continue
             if inc.startswith("ledger/"):
                 if not (root / "include" / inc).is_file():
                     print(f"FAIL: {rel}:{n}: {inc} is not a public header (include/)")

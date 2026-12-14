@@ -40,6 +40,8 @@ add_library(pp_chain STATIC
     MinerLiveness.cpp
     RenewalTxHandler.cpp
     NewUserTxHandler.cpp
+    ProgramEngine.cpp
+    ProgramTxHandler.cpp
     UserUpdateTxHandler.cpp
 )
 
@@ -49,6 +51,7 @@ target_link_libraries(pp_chain PUBLIC
     pp_chain_types
     pp_ledger_common
     pp_ledger
+    pp_program
     pp_client
     pp_consensus
     pp_network

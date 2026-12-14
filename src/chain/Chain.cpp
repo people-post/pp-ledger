@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <map>
+#include <set>
 #include <sstream>
 #include <type_traits>
 #include <utility>
@@ -256,6 +258,12 @@ Chain::Roe<Client::UserAccount> Chain::getAccount(uint64_t accountId) const {
   auto const& account = roeAccount.value();
   Client::UserAccount userAccount;
   userAccount.wallet = account.wallet;
+  if (account.program) {
+    // A program account's attachment is its state, held in memory: calls change it without
+    // re-recording the account (projects/programs).
+    userAccount.meta = account.program->ltsToString();
+    return userAccount;
+  }
 
   // Attachment is not kept in AccountBuffer (hot path stays light). Hydrate
   // ad-hoc from the account tip block.
@@ -286,13 +294,9 @@ Chain::Roe<std::string> Chain::getUpdatedAccountMetadataForRenewal(const Ledger:
   return mapTx(chain_tx::getUpdatedAccountMetadataForRenewal(block, account, minFee, fns->fnUser, fns->fnGenesis));
 }
 
-Chain::Roe<Ledger::Record> Chain::createRenewalTx(uint64_t accountId, uint64_t slot) const {
-  auto accountResult = txContext_.bank.getAccount(accountId);
-  if (!accountResult) {
-    return Error(E_ACCOUNT_NOT_FOUND, "Account not found: " + std::to_string(accountId));
-  }
-
-  auto const& account = accountResult.value();
+Chain::Roe<Ledger::Record> Chain::createRenewalTx(const AccountBuffer::Account& account, uint64_t slot,
+                                                  uint64_t endTo) const {
+  const uint64_t accountId = account.id;
   Ledger::TxRenewal tx;
   tx.walletId = accountId;
   uint16_t type = Ledger::T_RENEWAL;
@@ -309,18 +313,25 @@ Chain::Roe<Ledger::Record> Chain::createRenewalTx(uint64_t accountId, uint64_t s
   const bool feeFree = AccountIds::isSystemAccount(accountId);
   const uint64_t minimumFee = feeFree ? 0 : minimumFeeResult.value();
 
-  if (!AccountIds::isSystemAccount(accountId)) {
-    auto balance = txContext_.bank.getBalance(accountId, AccountBuffer::ID_GENESIS);
-    if (balance < static_cast<int64_t>(minimumFee)) {
-      // Insufficient balance for renewal, terminate account with whatever
-      // balance remains. Fee is 0 here; all remaining balances are transferred
-      // to recycle account.
-      type = Ledger::T_END_USER;
-      tx.fee = 0;
-    }
+  // A program account pays only from its native balance above what it holds back (projects/programs).
+  if (!feeFree && chain_tx::balanceForRenewal(account) < minimumFee) {
+    // Insufficient balance for renewal, terminate account with whatever
+    // balance remains. Fee is 0 here; all remaining balances go to `endTo`.
+    type = Ledger::T_END_USER;
+    tx.fee = 0;
   }
 
-  if (type == Ledger::T_RENEWAL) {
+  if (type == Ledger::T_RENEWAL && account.program) {
+    // Its attachment is its state, held in memory: no block read.
+    Client::UserAccount renewed;
+    renewed.wallet = account.wallet;
+    if (minimumFee > 0) {
+      renewed.wallet.mBalances[AccountBuffer::ID_GENESIS] -= static_cast<int64_t>(minimumFee);
+    }
+    renewed.meta = account.program->ltsToString();
+    tx.fee = minimumFee;
+    tx.meta = renewed.ltsToString();
+  } else if (type == Ledger::T_RENEWAL) {
     // Get account metadata from previous block
     auto blockResult = txContext_.ledger.readBlock(account.blockId);
     if (!blockResult) {
@@ -350,8 +361,8 @@ Chain::Roe<Ledger::Record> Chain::createRenewalTx(uint64_t accountId, uint64_t s
     Ledger::TxEndUser endTx;
     endTx.walletId = tx.walletId;
     endTx.fee = tx.fee;
-    // The balances it leaves to the recycle account (a node warming up may not hold the account).
-    endTx.meta = EndUserTxHandler::writtenOffMeta(account.wallet.mBalances);
+    // The balances it leaves and where they go (a node warming up may not hold the account).
+    endTx.meta = EndUserTxHandler::writtenOffMeta(account.wallet.mBalances, endTo);
     rec.data = utl::binaryPack(endTx);
   } else {
     rec.data = utl::binaryPack(tx);
@@ -401,10 +412,41 @@ Chain::Roe<std::vector<Ledger::Record>> Chain::collectRenewals(uint64_t slot) co
   // first, before anything can credit them — genesis first of all — then everyone else.
   std::stable_partition(due.begin(), due.end(), [](uint64_t id) { return AccountIds::isSystemAccount(id); });
   std::stable_partition(due.begin(), due.end(), [](uint64_t id) { return id == AccountBuffer::ID_GENESIS; });
+  // The records apply in this order, each to the state the ones before it left: an account that
+  // ends credits another (a program account's `onEnd`, projects/programs), which may itself be due
+  // later in the list, and an account already ended takes nothing.
+  std::map<uint64_t, std::map<uint64_t, int64_t>> credited;
+  std::set<uint64_t> ended;
   for (uint64_t accountId : due) {
-    auto renewalResult = createRenewalTx(accountId, slot);
+    auto held = txContext_.bank.getAccount(accountId);
+    if (!held) {
+      return Error(E_ACCOUNT_NOT_FOUND, "Account not found: " + std::to_string(accountId));
+    }
+    AccountBuffer::Account account = held.value();
+    if (const auto it = credited.find(accountId); it != credited.end()) {
+      for (const auto& [tokenId, amount] : it->second) {
+        int64_t& balance = account.wallet.mBalances[tokenId];
+        if (balance > std::numeric_limits<int64_t>::max() - amount) {
+          return Error(E_INTERNAL, "Balances ending in account " + std::to_string(accountId) + " overflow");
+        }
+        balance += amount;
+      }
+    }
+    const uint64_t endTo = EndUserTxHandler::destinationOf(
+        account, [&](uint64_t id) { return txContext_.bank.hasAccount(id) && ended.count(id) == 0; });
+    auto renewalResult = createRenewalTx(account, slot, endTo);
     if (!renewalResult) {
       return renewalResult.error();
+    }
+    if (renewalResult.value().type == Ledger::T_END_USER) {
+      ended.insert(accountId);
+      auto& to = credited[endTo];
+      for (const auto& [tokenId, amount] : account.wallet.mBalances) {
+        if (amount > 0) {
+          int64_t& sum = to[tokenId];
+          sum = sum > std::numeric_limits<int64_t>::max() - amount ? std::numeric_limits<int64_t>::max() : sum + amount;
+        }
+      }
     }
     renewals.push_back(renewalResult.value());
   }
@@ -1687,8 +1729,11 @@ Chain::Roe<void> Chain::processNormalBlock(const Ledger::ChainNode& block, chain
   return {};
 }
 
-Chain::Roe<void> Chain::addBufferTransaction(AccountBuffer& bank, const Ledger::Record& record,
-                                             uint64_t slotLeaderId) const {
+Chain::Roe<void> Chain::addBufferTransaction(AccountBuffer& bank, const Ledger::Record& record, uint64_t slotLeaderId,
+                                             std::string* completedData) const {
+  if (completedData != nullptr) {
+    completedData->clear();
+  }
   // Against the keys this draft holds: an earlier record in it may have changed them, as the seal will.
   auto roe = validateTxSignatures(record, slotLeaderId, chain_block::BlockAdmissionMode::Full, &bank);
   if (!roe) {
@@ -1710,7 +1755,7 @@ Chain::Roe<void> Chain::addBufferTransaction(AccountBuffer& bank, const Ledger::
   auto blockId = getNextBlockId();
   // The slot the block would carry: a leader seals the slot that just ended (delivery window).
   const uint64_t productionSlot = getProductionSlot();
-  BufferApplyContext ctx{txContext_, blockId, productionSlot, chain_block::BlockAdmissionMode::Full};
+  BufferApplyContext ctx{txContext_, blockId, productionSlot, chain_block::BlockAdmissionMode::Full, completedData};
   // A rejected tx must not leave partial effects in the scratch bank.
   bank.beginOverlay();
   auto applied = mapTxVoid(recordHandler_.applyBuffer(record, bank, ctx));

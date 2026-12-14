@@ -2,7 +2,7 @@
 #include "chain/PredecessorCheck.h"
 #include "server/NetworkAnchor.h"
 #include "server/BlockAddPolicy.h"
-#include "ledger/client/AccountIds.h"
+#include "ledger/ledger/AccountIds.h"
 #include "ledger/client/Client.h"
 #include "ledger/ledger/Ledger.h"
 #include "ledger/common/BinaryPack.hpp"

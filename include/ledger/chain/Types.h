@@ -32,6 +32,49 @@ struct CheckpointConfig {
   }
 };
 
+/** What calling `method` of `program` costs beside its size fee, in the native token (projects/programs). */
+struct ProgramMethodCost {
+  uint64_t program{0};
+  uint16_t method{0};
+  uint64_t cost{0};
+
+  bool operator==(const ProgramMethodCost& other) const = default;
+
+  template <typename Archive>
+  void serialize(Archive& ar) {
+    ar & program & method & cost;
+  }
+};
+
+/**
+ * A network's program settings (projects/programs DESIGN § 12), changed by `T_CONFIG` like the rest
+ * of its config. A program is switched on by adding its id to `enabled`, and stays on; `closed`
+ * names the ones that take no new accounts (theirs keep running).
+ */
+struct ProgramsConfig {
+  /** The programs switched on, ascending. None: `T_PROGRAM_CREATE` and `T_PROGRAM_CALL` are refused. */
+  std::vector<uint64_t> enabled;
+  /** Those of `enabled` closed to new accounts, ascending. */
+  std::vector<uint64_t> closed;
+  /** How deep calls may chain; the call a transaction makes is the first. */
+  uint32_t maxCallDepth{0};
+  /** The most accounts pledged to one program account. */
+  uint32_t maxPledges{0};
+  /** By program, then method, ascending. A method not listed costs no more than its size fee. */
+  std::vector<ProgramMethodCost> costs;
+
+  bool isEnabled(uint64_t program) const;
+  bool isClosed(uint64_t program) const;
+  uint64_t costOf(uint64_t program, uint16_t method) const;
+
+  bool operator==(const ProgramsConfig& other) const = default;
+
+  template <typename Archive>
+  void serialize(Archive& ar) {
+    ar & enabled & closed & maxCallDepth & maxPledges & costs;
+  }
+};
+
 struct BlockChainConfig {
   int64_t genesisTime{0};
   uint64_t slotDuration{0};
@@ -90,12 +133,15 @@ struct BlockChainConfig {
    */
   uint64_t finalitySeconds{0};
 
+  /** Programs (projects/programs): which are on, and their limits and costs. */
+  ProgramsConfig programs;
+
   template <typename Archive>
   void serialize(Archive& ar) {
     ar & genesisTime & slotDuration & slotsPerEpoch & maxCustomMetaSize & maxTransactionsPerBlock & minFeeCoefficients &
         freeCustomMetaSize & checkpoint & maxValidationTimespanSeconds & networkId & heartbeatSlots &
         maxIssuancePerEpoch & newAccountFee & minerMinStake & minerRegistrationFee & minerDueAfterSlots &
-        minerMaxMissedSlots & minerReregisterCooldownEpochs & maxBlockBytes & finalitySeconds;
+        minerMaxMissedSlots & minerReregisterCooldownEpochs & maxBlockBytes & finalitySeconds & programs;
   }
 };
 
@@ -315,8 +361,9 @@ struct GenesisImport {
 };
 
 struct GenesisAccountMeta {
-  // 14: config.finalitySeconds (projects/finality); 15: the account's miner state carries its producer key
-  constexpr static const uint32_t VERSION = 15;
+  // 14: config.finalitySeconds (projects/finality); 15: the account's miner state carries its producer key;
+  // 16: config.programs and the wallet's `pledgedTo` (projects/programs)
+  constexpr static const uint32_t VERSION = 16;
 
   BlockChainConfig config;
   UserAccount genesis;

@@ -83,6 +83,31 @@ Roe<uint64_t> calculateMinimumFeeFromNonFreeMetaSize(const BlockChainConfig& con
   return addFee(sum.value(), *cxx);
 }
 
+Roe<uint64_t> calculateSizeFee(const BlockChainConfig& config, uint64_t bytes) {
+  if (bytes > std::numeric_limits<size_t>::max()) {
+    return TxError(chain_err::E_TX_VALIDATION, "Custom metadata exceeds maxCustomMetaSize");
+  }
+  auto nonFree = toNonFree(config, static_cast<size_t>(bytes));
+  if (!nonFree) {
+    return nonFree.error();
+  }
+  return calculateMinimumFeeFromNonFreeMetaSize(config, static_cast<uint64_t>(nonFree.value()));
+}
+
+Roe<uint64_t> programRentFee(const BlockChainConfig& config, const ProgramAccount& program) {
+  return calculateSizeFee(config, program.rentBytes());
+}
+
+uint64_t balanceForRenewal(const AccountBuffer::Account& account) {
+  const auto it = account.wallet.mBalances.find(AccountBuffer::ID_GENESIS);
+  const int64_t native = it == account.wallet.mBalances.end() ? 0 : it->second;
+  if (native <= 0) {
+    return 0;
+  }
+  const uint64_t held = account.program ? account.program->held : 0;
+  return static_cast<uint64_t>(native) > held ? static_cast<uint64_t>(native) - held : 0;
+}
+
 Roe<uint64_t> calculateMinimumFeeForTransaction(const BlockChainConfig& config, const Ledger::TypedTx& tx,
                                                 const FnBillableCustomMetaSizeForFee& fnBillableCustomMetaSizeForFee) {
   if (!fnBillableCustomMetaSizeForFee) {
@@ -129,6 +154,9 @@ Roe<uint64_t> calculateMinimumFeeForAccountMeta(const Ledger& ledger, const Bloc
   auto accountResult = bank.getAccount(accountId);
   if (!accountResult) {
     return TxError(chain_err::E_ACCOUNT_NOT_FOUND, "User account not found: " + std::to_string(accountId));
+  }
+  if (accountResult.value().program) {
+    return programRentFee(config, *accountResult.value().program);
   }
 
   auto blockResult = ledger.readBlock(accountResult.value().blockId);

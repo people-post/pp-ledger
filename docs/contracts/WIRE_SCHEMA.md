@@ -23,9 +23,10 @@ Genesis `previousHash` is `utl::zeroHash()` (32 zero bytes).
 
 ## Block
 
-`Ledger::Block::CURRENT_VERSION` is the on-disk/header version prefix: **10** (7: state roots commit
+`Ledger::Block::CURRENT_VERSION` is the on-disk/header version prefix: **11** (7: state roots commit
 to account attachments, account leaf v2; 8: `finalAt`; 9: `producerSignatures`; 10: miner producer
-keys, account leaf v3). A block of another version is not read.
+keys, account leaf v3; 11: [programs](#programs-records-24-and-25) — records 24 and 25, the wallet's
+`pledgedTo`, `T_END_USER`'s destination, account leaf v4). A block of another version is not read.
 
 ### Header (hashed)
 
@@ -77,7 +78,7 @@ version **9**; other versions are refused). Hash does **not** include the body b
 | Root | Domain / rule |
 |------|----------------|
 | `txRoot` | `SHA-256("pp-ledger/txroot/v1" \|\| pack(each binaryPack(record)))` |
-| `stateRoot` | O(1) root of the **account sparse Merkle tree** (depth 64 over `accountId`). Leaves are `SHA-256("pp-ledger/account-leaf/v3" \|\| pack(id, wallet, blockId, attachmentHash))`, where `attachmentHash` = `SHA-256("pp-ledger/attachment/v1" \|\| meta)` over the account's attachment (`UserAccount.meta`, canonical bytes) as its last write recorded it — so the root covers the whole account, profiles included (beacon-authority B031). The attachment itself stays in that record, in the block log; a renewal must carry it unchanged (checked against the hash). Updates are path-copied O(depth) per touched account — never a full-account scan, including at checkpoints. |
+| `stateRoot` | O(1) root of the **account sparse Merkle tree** (depth 64 over `accountId`). Leaves are `SHA-256("pp-ledger/account-leaf/v4" \|\| pack(id, wallet, blockId, attachmentHash))`, where `attachmentHash` = `SHA-256("pp-ledger/attachment/v1" \|\| meta)` over the account's attachment (`UserAccount.meta`, canonical bytes) as its last write recorded it — so the root covers the whole account, profiles included (beacon-authority B031). The attachment itself stays in that record, in the block log; a renewal must carry it unchanged (checked against the hash). Updates are path-copied O(depth) per touched account — never a full-account scan, including at checkpoints. |
 | `stakeSnapshotHash` | `SHA-256("pp-ledger/stake/v1" \|\| pack(id, stake)…)` stakeholders sorted by id |
 | `epochSeed` | See [Epoch seed](#epoch-seed) |
 
@@ -142,6 +143,8 @@ Changing `type` or replaying onto another network invalidates signatures.
 | 21 | `T_ACCOUNT_RECOVERY` | An account's recovery set announces its next keys (the account frozen until they apply), withdraws that, or changes itself ([Account recovery](#account-recovery)) |
 | 22 | `T_BEACON_SEED` | The beacon reveals its seed contribution for the next epoch ([Record 22](#t_beacon_seed-record-22)) |
 | 23 | `T_MINER_PRODUCER_KEY` | Account certifies (or clears) its miner producer key ([Miner producer keys](#miner-producer-keys)) |
+| 24 | `T_PROGRAM_CREATE` | Makes a program account ([Programs](#programs-records-24-and-25)); refused while the network has no program on |
+| 25 | `T_PROGRAM_CALL` | Calls a program account's method; the record carries what the call did ([Programs](#programs-records-24-and-25)); refused while the network has no program on |
 
 
 Ids 8–15 are reserved for name-directory / attachment (`docs/product/NAME_DIRECTORY.md`);
@@ -181,7 +184,7 @@ not installed in `RecordHandler`.
   their own ([BEACON_AUTHORITY.md § Rewind](BEACON_AUTHORITY.md#rewind)). Code:
   `chain_tx::validateFinality`, `Chain::expectedFinalAt`, `Chain::checkFinalAt`, `Chain::finalizedHeight`.
 - **A genesis renewal carries the config state.** Genesis meta (`GenesisAccountMeta`, version
-  14) is `config`, `genesis`, a pending section (`hasPending`, `pending` = activation epoch +
+  16) is `config`, `genesis`, a pending section (`hasPending`, `pending` = activation epoch +
   config), `authority` (below), and an import section (`hasImport`, `import` — a re-genesis's
   `T_GENESIS` only; `T_CONFIG` and renewals carrying one are refused). `T_GENESIS` and `T_CONFIG` carry no pending section (a
   `T_CONFIG`'s `config` is the update). A genesis `T_RENEWAL` — what a node starting from its
@@ -254,16 +257,20 @@ adopt blocks under them are specified in [BEACON_AUTHORITY.md](BEACON_AUTHORITY.
   (the meta recorded at the account's last write); only the renewal fee leaves its balance. That fee
   is **exactly** the account's renewal fee (`calculateMinimumFeeForAccountMeta` on its committed
   meta), never the leader's choice, and the renewal is valid only when the account's native balance
-  covers it. Only a **due** account is renewed or ended: none before the first cut-off
+  covers it (a program account's native balance above its `held`: [Programs](#programs-records-24-and-25)).
+  Only a **due** account is renewed or ended: none before the first cut-off
   (`maxBlockIdForRenewal` 0), and an account written at or after the cut-off is not due (the
   checkpoint's genesis renewal excepted). Changing them takes the account's own `T_USER_UPDATE`, signed by the keys in force: it replaces the
   keys, threshold and meta (and names the account's first recovery set: [Account
   recovery](#account-recovery); refused while a recovery is announced), and pays its fee from the account's native balance **as the chain has
   it** — balances in its meta are ignored, so renewals or transfers landing between its making and
   its inclusion do not void it (refused when that balance cannot pay the fee). An account that cannot pay its renewal fee is ended
-  instead (`T_END_USER`, fee `0`): its `meta` carries the balances it leaves to the recycle account
-  (packed `map<tokenId, int64>`; Full checks them against the account), so a node that does not
-  hold the account still credits the recycle account.
+  instead (`T_END_USER`, fee `0`): its `meta` carries the balances it leaves and the account they go to
+  (packed `{map<tokenId, int64> balances, uint64 to}`, exact bytes). `to` is the recycle account, or, for
+  a program account, the account its `onEnd` names while that account exists; Full checks both against the
+  account, so the leader chooses neither, and a node that does not hold the account still credits `to`.
+  A leader lists the due records in the order they apply, each made for the state the ones before it leave
+  (an ended account credits another, which may be due later in the list).
 - **Due renewals may wait** when they do not fit the block's limits (beacon-authority B035): a
   block that leaves a due renewal out holds renewals (`T_RENEWAL`, `T_END_USER`) only — at least
   one — and at most a `T_BEACON_CERT`; every other block renews every account due. Leaders take
@@ -287,12 +294,12 @@ adopt blocks under them are specified in [BEACON_AUTHORITY.md](BEACON_AUTHORITY.
   (`chain_tx::validateBlockLimits`, at `--init` and every `T_CONFIG`).
 - A transfer (`T_DEFAULT`) cannot pay its own account.
 
-`BlockChainConfig` (embedded in genesis meta, `GenesisAccountMeta::VERSION` **15**)
+`BlockChainConfig` (embedded in genesis meta, `GenesisAccountMeta::VERSION` **16**)
 includes slot timing, fees, checkpoint policy, `networkId`, `heartbeatSlots`
 (empty-seal lag; `0` disables), issuance and account fees, the miner settings
 ([Miner registration and liveness](#miner-registration-and-liveness)), `maxBlockBytes`
-([Block size](#block-size); version 11), and `finalitySeconds` ([Config updates](#config-updates);
-last, version 14).
+([Block size](#block-size); version 11), `finalitySeconds` ([Config updates](#config-updates);
+version 14), and `programs` ([Programs](#programs-records-24-and-25); last, version 16).
 
 ## `T_BEACON_SEED` (record 22)
 
@@ -373,7 +380,7 @@ ahead of the first block, but re-derives both at it, and a late block from an ea
 epoch drops anything recorded for later epochs. Demo VRF / `EpochNonce` under `SlotLeaderSelection` are
 **not** on the live `Chain` path. Ouroboros is a literature reference only.
 
-**Domain:** `slot-committee/v2` (binary domain + seed). Block `CURRENT_VERSION` is **9**.
+**Domain:** `slot-committee/v2` (binary domain + seed). Block `CURRENT_VERSION` is **11**.
 
 ## Slot timing
 
@@ -433,7 +440,7 @@ time window, and header commitments still apply. Policy helper:
 ## Miner registration and liveness
 
 Only **registered miners** are elected ([Leader election](#leader-election-live)). Registration is
-on-chain account state (`Wallet.miner`, `UserAccount` version **5**): `registered`,
+on-chain account state (`Wallet.miner`, `UserAccount` version **6**): `registered`,
 `lastProducedSlot`, `missedDue`, `autoDeregisteredEpoch`, and `producerKey`
 ([Miner producer keys](#miner-producer-keys)). Account creation and update cannot
 set it (a new account carries the default state; an update or renewal keeps it); only the rules
@@ -538,7 +545,7 @@ the leader-signed renewal), and a due recovery never applies to genesis. A re-ge
 (a system account's excepted: it takes new keys and no set); an announcement waiting restarts its delay from
 the new network's start ([BEACON_AUTHORITY § Importing genesis](BEACON_AUTHORITY.md#importing-genesis)). It is account state in the account's leaf,
 so proven like a balance ([Account proofs](#account-proofs)): `Wallet.recovery` (`AccountRecovery`,
-`UserAccount` version **5**):
+`UserAccount` version **6**):
 
 | Field | Holds |
 |-------|-------|
@@ -584,7 +591,7 @@ clears, and the pending fields clear; the set and delay stay. In place, as miner
 
 A system or issued account may have a **domain**: a symbol of capital letters that is its token's
 ticker and its domain (design: `projects/domains`). It is account state in the account's leaf
-(`Wallet.domain`, `UserAccount` version **5**), and each domain has a leaf of its own, so both
+(`Wallet.domain`, `UserAccount` version **6**), and each domain has a leaf of its own, so both
 directions are proven ([Account proofs](#account-proofs)).
 
 | Accounts | Domain | Given by |
@@ -614,6 +621,57 @@ from the account, for a snapshot or a node joining from a checkpoint).
 `siblings` — the path as `ACCOUNT_PROOF`'s. `verify::checkDomainProof` checks it against a verified
 block; an absent domain is proven absent. `pp-client domain NAME`, `verified-domain NAME
 --genesis-hash H` (the domain, then its account, both proven from block 0's hash).
+
+## Programs (records 24 and 25)
+
+Design and reasons: [projects/programs](../../projects/programs/DESIGN.md). **No network has a program on**: the
+built-in registry is empty, and until a `T_CONFIG` adds a program id to `programs.enabled`, both types are refused like
+an unknown record. The formats below are what a network that switches one on will carry.
+
+**Program account.** An account in the user range with no keys (`publicKeys` empty, `minSignatures` 0) whose
+attachment (`UserAccount.meta`) is `ProgramAccount`: `uint32` tag `0x70670001` (never an ordinary attachment's
+version), then `program` (`uint64`), `terms` (bytes), `onEnd` (`uint64` account id), `capacity` (`uint64`), `held`
+(`uint64`), `pledges` (`uint64[]`, ascending, each once), `storage` (`map<bytes, bytes>`). Read as exact bytes; the
+state (16 + key + value per storage entry, 8 per pledge) is within `capacity`. Its rent is the size fee on
+60 + `terms` + `capacity` bytes, whatever the state takes. The account's leaf holds the hash of these bytes
+(`attachmentHash`), which follows every change; a call changes `held`, `pledges` and `storage` in place and does not
+move the account's `blockId`.
+
+**Pledge.** `Wallet.pledgedTo` (`uint64`, last wallet field, `UserAccount` version **6**; 0: none) names the program
+account an ordinary account is pledged to. It counts only while that account's `pledges` lists it back. Only a
+program call the account signs sets or clears it: a new account carries 0, and an update or renewal carries it as
+held.
+
+**`T_PROGRAM_CREATE`** (`TxProgramCreate`): `fromWalletId` (signer and payer), `toWalletId` (the new account, a free
+user id), `program`, `onEnd` (the recycle account or a user account, not the new one), `capacity`, `amount` (native
+funding), `held` (≤ `amount`), `fee`, `meta` (the terms), `idempotentId`, `validationTsMin`, `validationTsMax`. The
+program must be on, not closed, and accept the request. Fee ≥ the account's rent + `newAccountFee`.
+
+**`T_PROGRAM_CALL`** (`TxProgramCall`): `fromWalletId` (signer), `toWalletId` (the account called), `method`
+(`uint16`), `amount` (native tokens paid into the account before the method runs), `newAccountIds` (the ids the call's
+new accounts take, in order; each used), `fee`, `meta` (the arguments), `idempotentId`, `validationTsMin`,
+`validationTsMax`, `outcome` (`uint8`: 0 as signed, 1 ran), `effects` (packed `ProgramEffects`).
+
+- **Signed without `outcome` and `effects`**: the signing message packs the call with `outcome` 0 and `effects`
+  empty. The leader that includes the call runs it and fills both; a block carries only calls with `outcome` 1.
+- **Fee**, taken before the call runs: ≥ the size fee on `meta` + `effects` bytes, plus `programs.costs` for every
+  method the call runs (chained calls included), plus, per account it creates, that account's rent + `newAccountFee`.
+- **`ProgramEffects`**: accounts by ascending id; each `id`, a `uint8` of the parts present, then those parts in
+  order: 1 `created` (the new account's `UserAccount`, no balances), 2 `deltas` (`map<tokenId, int64>`, none 0),
+  4 `held` (`uint64`), 8 `writes` (`{key, offset, bytes}[]`, in the order made), 16 `pledgedTo` (`uint64`),
+  32 `pledges` (`uint64[]`). The fee is not among them.
+- **Full** runs the call and refuses the record unless its effects are these bytes; a node warming up from a
+  checkpoint applies them to the accounts it holds.
+- Both records are read as exact bytes (`Record::decode` refuses trailing or non-canonical bytes). The genesis account
+  signs neither.
+
+**`programs`** (`ProgramsConfig`, in `BlockChainConfig`): `enabled` and `closed` (`uint64[]`, ascending; built-in
+program ids are `[2¹⁶, 2²⁰)`; `closed` within `enabled`), `maxCallDepth` (`uint32`, 1–16, default 4), `maxPledges`
+(`uint32`, ≤ 1024, default 16), `costs` (`{program, method, cost}[]`, by program then method). A `T_CONFIG` never
+takes a program out of `enabled` or `closed` (`chain_tx::validatePrograms`, `validateProgramsChange`).
+
+Code: `ProgramAccount`, `program::Host` / `Program` / `Registry` (`ledger/program/Program.h`, the `pp_program` library), `ProgramEngine`,
+`ProgramTxHandler`, `EndUserTxHandler`.
 
 ## Producer statistics
 

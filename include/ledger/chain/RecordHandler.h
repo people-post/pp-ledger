@@ -18,8 +18,8 @@ namespace pp::ledger {
 /** RecordHandler owns the per-record-type tx handlers. */
 class RecordHandler final {
 public:
-  /** Handler table size: record type ids 0..T_MINER_PRODUCER_KEY (8..15 reserved, no handler). */
-  static constexpr std::size_t kNumTxTypes = Ledger::T_MINER_PRODUCER_KEY + 1;
+  /** Handler table size: record type ids 0..T_PROGRAM_CALL (8..15 reserved, no handler). */
+  static constexpr std::size_t kNumTxTypes = Ledger::T_PROGRAM_CALL + 1;
 
   RecordHandler();
   ~RecordHandler() = default;
@@ -98,8 +98,9 @@ private:
 
   /**
    * A record its account's own keys sign (a transfer, an account creation or
-   * update, a miner registration or revocation), refused while that account
-   * has a recovery announced. `bank` first, then `committed`.
+   * update, a miner registration or revocation, a program account's creation
+   * or a call), refused while that account has a recovery announced. `bank`
+   * first, then `committed`.
    */
   chain_tx::Roe<void> checkNotFrozen(const Ledger::Record& rec, const ITxHandler& handler, const Ledger::TypedTx& tx,
                                      const AccountBuffer& bank, const AccountBuffer& committed) const;
@@ -109,8 +110,10 @@ private:
 
 /**
  * The least fee `tx` may carry under `config`, by the validators' rules (from a handler table of its
- * own): the fee for its billable metadata, and — for a new account after genesis (`afterGenesis`) —
- * the config's flat newAccountFee. For tools building transactions.
+ * own): the fee for its billable metadata, and — for a new account after genesis (`afterGenesis`),
+ * a program account included — the config's flat newAccountFee. For a T_PROGRAM_CALL this is the
+ * size fee on the transaction as given, without what the call's chain owes (its methods' costs, the
+ * accounts it creates): those are known once it has run. For tools building transactions.
  */
 chain_tx::Roe<uint64_t> minimumFeeFor(const BlockChainConfig& config, const Ledger::TypedTx& tx,
                                       bool afterGenesis = true);
