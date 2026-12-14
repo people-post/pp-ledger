@@ -136,4 +136,13 @@ std::string taggedHash(std::string_view tag, std::string_view bytes) {
   return utl::sha256Raw(input);
 }
 
+std::string hexOf(std::string_view bytes) {
+  return utl::hexEncode(std::string(bytes));
+}
+
+std::string fingerprintOf(std::string_view publicKey) {
+  const std::string hex = hexOf(utl::accountIdOf(std::string(publicKey)).substr(0, 8));
+  return hex.substr(0, 4) + "-" + hex.substr(4, 4) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4);
+}
+
 } // namespace pp::ledger::program

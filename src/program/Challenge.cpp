@@ -358,7 +358,7 @@ Roe<void> Params::check() const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Params::describe() const {
+Lines Params::describe() const {
   return {{"A challenge's deposit, least", std::to_string(minDeposit)},
           {"A challenge's answer window (s)", std::to_string(answerWindowSeconds)}};
 }
@@ -375,9 +375,58 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params) const {
   auto read = readParams<Params>(params);
-  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
+  return read ? read.value().describe() : Lines{};
+}
+
+std::string Program::name() const {
+  return "challenge";
+}
+
+Lines Program::describeTerms(std::string_view terms) const {
+  auto read = Terms::decode(terms);
+  if (!read) {
+    return {};
+  }
+  const Terms& t = read.value();
+  Lines lines = {{"Bond", std::to_string(t.bond)},
+                 {"Challenger", std::to_string(t.challenger)},
+                 {"Claim", t.opening.kind == Kind::Included ? "the statement is in its commitment" : "the leaf holds"},
+                 {"Statement", t.opening.statement.domain + " #" + std::to_string(t.opening.statement.sequence)},
+                 {"Commitment", "period " + std::to_string(t.commitment.period) + ", root " + hexOf(t.commitment.root)},
+                 {"Answer by slot", std::to_string(t.deadlineSlot)}};
+  if (t.opening.kind == Kind::Holds) {
+    lines.emplace_back("Leaf", hexOf(t.opening.key));
+    lines.emplace_back("At least", std::to_string(t.opening.amount));
+  }
+  return lines;
+}
+
+Lines Program::describeCall(uint16_t method, std::string_view args) const {
+  if (method == M_SETTLE) {
+    return {{"Method", "settle"}};
+  }
+  if (method != M_ANSWER) {
+    return {};
+  }
+  auto read = Answer::decode(args);
+  if (!read) {
+    return {};
+  }
+  const Answer& a = read.value();
+  if (a.form == Answer::Form::Path) {
+    return {{"Method", "answer"}, {"With", "the leaf's path, at " + std::to_string(a.path.index)}};
+  }
+  return {{"Method", "answer"}, {"With", "a later statement, #" + std::to_string(a.later.sequence)}};
+}
+
+Lines Program::describeState(const ProgramAccount& account) const {
+  const Status st = statusOf(account);
+  return {{"Status", st == Status::Open       ? "open"
+                     : st == Status::Answered ? "answered"
+                                              : "settled"},
+          {"Deposit held", std::to_string(account.held)}};
 }
 
 } // namespace pp::ledger::program::challenge
