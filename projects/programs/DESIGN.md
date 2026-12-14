@@ -394,8 +394,11 @@ Money locked against faults, in `held`.
   the **last good commitment**: for an unanswered challenge, the newest one before the challenged period, which the
   challenge carries; otherwise the newest one. A tree deeper than a shard is split into one distribution per
   non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. With no good commitment
-  (none made, or a total of 0), or a rest too small to pay the distributions' rents, the rest goes to the bond's
-  `onEnd`. A bond is slashed once.
+  (none made, or a total of 0), or a rest too small to pay the distributions' rents, the rest is recycled; so are
+  what rounding leaves and, as the distributions' `onEnd` is the recycle account, what holders leave unclaimed. A
+  bond's own `onEnd` must be the recycle account too, so a bond left to lapse at renewal can't hand its stake back
+  past the release delay
+  ([PG029](DECISIONS.md#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends)). A bond is slashed once.
 - **`release`** (the owner): claimable once its series has made a final commitment and the release delay has passed
   since, with no challenge open against it (it counts the challenges it opened,
   [PG028](DECISIONS.md#pg028--a-bond-counts-the-challenges-it-opened)). A series that is late, or

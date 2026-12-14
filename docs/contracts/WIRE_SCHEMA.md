@@ -769,7 +769,7 @@ Program `2¹⁶ + 2` (design § 9.3). Code: `program::bond`.
 u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods`. Each key is a raw ML-DSA-65 public key (1 952
 bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one); `proverShare` in parts in
 10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless: the creator is `owner`;
-`held` > 0; `series` a user-range id; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
+the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
 `rentPeriods` from `distributionMinRentPeriods` to 100; `capacity` ≥ 26. The series and the bond name each other: a
 series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it.
 
@@ -786,12 +786,12 @@ the last part the shard nodes. Refused unless the bond is open and its terms sla
 
 Then: `held` is freed; the prover's share (`⌊held × proverShare / 10 000⌋`) goes to the caller; the rest goes to
 `payTo`, or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
-the rest goes to the bond's `onEnd`. A tree no deeper than a shard (`log2 distributionShardLeaves`) makes one
+the rest goes to the recycle account. A tree no deeper than a shard (`log2 distributionShardLeaves`) makes one
 distribution, and the slash carries no nodes; a deeper one needs every node at the shard level, left to right, that
 join up to the commitment's root and total, and each node with a sum above 0 makes one. Each distribution: terms as
-below, `onEnd` the bond's, its bitmap's `capacity`, `held` its pot, and `rentPeriods × rentOf` above it. Pots are
-`⌊(rest − all rents) × sum / total⌋`; if the rents take all of the rest, it goes to `onEnd`. What rounding leaves stays
-in the bond, for its `onEnd`. The call names an id for each new account.
+below, `onEnd` the recycle account, its bitmap's `capacity`, `held` its pot, and `rentPeriods × rentOf` above it. Pots are
+`⌊(rest − all rents) × sum / total⌋`; if the rents take all of the rest, it goes to the recycle account, as does what rounding
+leaves. Nothing a slash moves reaches the bond's `onEnd`. The call names an id for each new account.
 
 **`release`** (method 2, the owner): refused unless the bond is open, no challenge is open, the series has made a final
 commitment, and the call's slot is at least `releaseDelaySlots` after that commitment's slot. Pays the bond's whole

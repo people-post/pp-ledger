@@ -444,3 +444,26 @@ challenge made by hand could tell the bond it was answered.
 **Alternatives rejected:** a list of open challenges in the bond (above); the bond reading every challenge account at
 release (it would need the list to find them).
 
+## PG029 — A bond's money never goes back to its owner when it ends
+
+**Date:** 2026-12-14  
+**Status:** Proposed  
+**Decision:** Two rules. (1) Nothing a slash moves reaches the bond's `onEnd`: the rest with no good commitment to
+pay against, the rest when the distributions' rents take it all, and what rounding leaves go to the recycle account,
+and the distributions a slash makes have the recycle account as `onEnd`, so what holders leave unclaimed goes there
+too. (2) A bond's own `onEnd` must be the recycle account: creation is refused otherwise. So a bond's stake leaves in
+one of three ways: to a prover and holders (or `payTo`) by a slash, to the owner by `release` after the delay, or to
+the recycle account.  
+**Rationale:** Rule 1 keeps slashed money from returning to the owner by any path, independent of rule 2. Rule 2 is
+still needed: renewal ends an account that can't pay its rent and sends all its balances, `held` included, to
+`onEnd`. With the owner (or any account it controls) as `onEnd`, an owner could stop paying rent and take the stake
+back at the next renewal, with no release delay, before a fault is found and slashed. The release delay is what makes
+a bond worth relying on, so the lapse path must not bypass it. A client could check the terms, but only clients that
+check would be protected; a ledger rule protects every service's holders.  
+**Costs accepted:** an owner who simply forgets the rent loses the stake. Funding a period of rent above `held` when
+the bond is made avoids that.  
+**Alternatives rejected:** rule 1 alone, leaving `onEnd` free for a lapsed bond (the lapse is the escape above);
+refusing only the owner as `onEnd` (any account the owner controls does the same);
+`payTo` restricted the same way (it names where a slash pays by the bond's own terms, which a reader judges; an owner
+naming itself there is plain to see).
+

@@ -78,11 +78,11 @@ Roe<void> writeState(Host& host, const State& state) {
 /**
  * `rest` into distributions over `good` (§ 9.3, PG016): one over the whole tree when it fits a
  * shard, else one per non-empty node at the shard level, each given its rent for the bond's window
- * first and a pot pro rata to its sum. Too little to pay the rents: all of it to `onEnd`.
+ * first and a pot pro rata to its sum. Too little to pay the rents: all of it to the recycle account,
+ * as are what rounding leaves and, through their `onEnd`, what holders leave unclaimed (PG029).
  */
 Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const std::vector<Node>& shards,
                      uint64_t rest) {
-  const uint64_t onEnd = host.state().onEnd;
   const uint8_t shardDepth = depthOf(host.network().distributionShardLeaves);
   std::vector<Node> nodes;
   uint8_t depth = good.depth;
@@ -133,7 +133,7 @@ Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const
     shard.terms = distribution::Terms{node.hash, node.sum, depth, 0};
     shard.account.program = BuiltIn::DISTRIBUTION;
     shard.account.terms = shard.terms.encode();
-    shard.account.onEnd = onEnd;
+    shard.account.onEnd = AccountIds::ID_RECYCLE;
     shard.account.capacity = shard.terms.capacityNeeded();
     auto rent = host.rentOf(shard.account);
     if (!rent) {
@@ -148,11 +148,13 @@ Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const
     made.push_back(std::move(shard));
   }
   if (made.empty() || rents >= rest) {
-    return host.transfer(onEnd, kNative, rest);
+    return host.transfer(AccountIds::ID_RECYCLE, kNative, rest);
   }
   const uint64_t pots = rest - rents;
+  uint64_t left = rest;
   for (Shard& shard : made) {
     const uint64_t pot = mulDiv(pots, shard.terms.total, good.total, false).value_or(0);
+    left -= pot + shard.rent;
     shard.terms.pot = pot;
     shard.account.terms = shard.terms.encode();
     shard.account.held = pot;
@@ -161,7 +163,7 @@ Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const
       return created.error();
     }
   }
-  return {}; // what rounding leaves stays with the bond, and goes to its onEnd when it ends
+  return left == 0 ? Roe<void>{} : host.transfer(AccountIds::ID_RECYCLE, kNative, left); // rounding
 }
 
 } // namespace
@@ -310,6 +312,11 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (t.owner != creation.creator) {
     return refused("A bond is made by its owner");
   }
+  // Its stake leaves only by a slash or by release, after the delay: a bond left unable to pay its rent
+  // would otherwise end and hand the stake to its onEnd at once, past the delay and any slash (PG029).
+  if (creation.account.onEnd != AccountIds::ID_RECYCLE) {
+    return refused("A bond's balances go to the recycle account if it ends");
+  }
   if (creation.account.held == 0) {
     return refused("A bond holds what it stakes: its held is above 0");
   }
@@ -344,16 +351,16 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
 
 Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) const {
   switch (method) {
-  case M_SLASH:
-    return slash(host, args);
-  case M_RELEASE:
-    return release(host);
-  case M_CHALLENGE:
-    return challenge(host, args);
-  case M_ANSWERED:
-    return answered(host);
-  default:
-    return refused("A bond has no method " + std::to_string(method));
+    case M_SLASH:
+      return slash(host, args);
+    case M_RELEASE:
+      return release(host);
+    case M_CHALLENGE:
+      return challenge(host, args);
+    case M_ANSWERED:
+      return answered(host);
+    default:
+      return refused("A bond has no method " + std::to_string(method));
   }
 }
 
@@ -474,7 +481,7 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
     return host.transfer(t.payTo, kNative, rest);
   }
   if (!good || good->total == 0) {
-    return host.transfer(account.onEnd, kNative, rest); // no tree to pay against
+    return host.transfer(AccountIds::ID_RECYCLE, kNative, rest); // no tree to pay against
   }
   return distribute(host, t, *good, s.shards, rest);
 }
@@ -611,7 +618,8 @@ Roe<void> Program::answered(Host& host) const {
     return refused("Only a challenge tells a bond it was answered");
   }
   auto ct = challenge::Terms::decode(caller.value().program->terms);
-  if (!ct || ct.value().bond != host.self() || challenge::statusOf(*caller.value().program) != challenge::Status::Answered) {
+  if (!ct || ct.value().bond != host.self() ||
+      challenge::statusOf(*caller.value().program) != challenge::Status::Answered) {
     return refused("Not an answered challenge of this bond");
   }
   auto read = State::read(host.state());

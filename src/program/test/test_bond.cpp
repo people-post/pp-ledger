@@ -98,8 +98,12 @@ struct Scene {
     seriesTerms.domain = std::string(kDomain);
     seriesTerms.bond = kBond;
     seriesTerms.lateFee = 100;
-    NewAccount series{BuiltIn::SERIES, seriesTerms.encode(), AccountIds::ID_RECYCLE,
-                      seriesTerms.capacityNeeded(w.network.maxPledges), 0, 0};
+    NewAccount series{BuiltIn::SERIES,
+                      seriesTerms.encode(),
+                      AccountIds::ID_RECYCLE,
+                      seriesTerms.capacityNeeded(w.network.maxPledges),
+                      0,
+                      0};
     EXPECT_EQ(w.make(kOwner, kSeries, series), "");
   }
 
@@ -171,6 +175,8 @@ TEST(BondTest, CreationKeepsToTheNetworksBounds) {
   EXPECT_EQ(check([](bond::Terms&, NewAccount&) {}), "");
   EXPECT_NE(check([](bond::Terms&, NewAccount&) {}, kProver), "") << "made by its owner";
   EXPECT_NE(check([](bond::Terms&, NewAccount& a) { a.held = 0; }), "") << "stakes nothing";
+  EXPECT_TRUE(has(check([](bond::Terms&, NewAccount& a) { a.onEnd = kOwner; }), "recycle"))
+      << "an owner who stopped paying rent would get the stake back";
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.keys.clear(); }), "");
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.keys = {"short"}; }), "");
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.faults = 0; }), "");
@@ -213,6 +219,8 @@ TEST(BondTest, EquivocationPaysTheProverAndTheRestIntoADistribution) {
   EXPECT_EQ(made.pot, 9'000u - 3) << "the rest, less a period's rent";
   EXPECT_EQ(s.w.state(kNew).held, made.pot);
   EXPECT_EQ(s.w.balance(kNew), 9'000);
+  EXPECT_EQ(s.w.state(kNew).onEnd, AccountIds::ID_RECYCLE) << "what holders leave unclaimed is recycled";
+  EXPECT_EQ(s.w.balance(kBond), 0) << "nothing slashed stays in the bond";
 
   s.w.newIds = {kNew + 1};
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "slashed")) << "once";
@@ -261,8 +269,8 @@ TEST(BondTest, AClaimIsPaidOnceFromAnAccountOrWithTheKey) {
   keyed.publicKey = s.otherKey.publicKey;
   keyed.destination = kElsewhere;
   auto sign = [&](uint64_t destination) {
-    auto sig = utl::mlDsaSign(
-        s.otherKey.privateKey, distribution::Claim::signedBytes("test-net", kNew, keyed.path.index, destination));
+    auto sig = utl::mlDsaSign(s.otherKey.privateKey,
+                              distribution::Claim::signedBytes("test-net", kNew, keyed.path.index, destination));
     return std::string(1, '\x01') + sig.value();
   };
   keyed.signature = sign(kProver);
@@ -296,7 +304,7 @@ TEST(BondTest, WithNothingCommittedOrAnAccountNamedTheRestGoesThere) {
   const uint64_t graceEnd = *s.seriesTerms.graceEndOf(0);
   s.w.finalized = graceEnd + 1;
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
-  EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000) << "no tree: the bond's onEnd";
+  EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000) << "no tree: recycled";
 
   Scene p;
   bond::Terms terms = p.bondTerms;
@@ -411,8 +419,7 @@ TEST(ChallengeTest, AnIncludedStatementIsShownByItsPath) {
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 105), "deposit"))
       << "100 and two periods of rent at 3";
   s.w.newIds = {kNew};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(2, bytes32('2'))), 106),
-                  "no period"))
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(2, bytes32('2'))), 106), "no period"))
       << "not committed yet";
   s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 106), "");
@@ -488,13 +495,13 @@ TEST(ChallengeTest, AHoldsChallengeIsAnsweredByTheLeafOrALaterStatement) {
   const Tree t = Scene::tree({mine, s.claimLeaf(s.otherKey.publicKey, 400)});
   ASSERT_EQ(s.commit(t, 3), "");
   s.w.newIds = {kNew};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE,
-                           opening(says, challenge::Kind::Holds, mine.key, 601, other), 200),
-                  "name that leaf"));
+  EXPECT_TRUE(
+      has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, mine.key, 601, other), 200),
+          "name that leaf"));
   s.w.newIds = {kNew};
-  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, mine.key, 600, other),
-                     200),
-            "");
+  ASSERT_EQ(
+      s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, mine.key, 600, other), 200),
+      "");
 
   challenge::Answer byLeaf;
   byLeaf.form = challenge::Answer::Form::Path;

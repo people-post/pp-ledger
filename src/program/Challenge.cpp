@@ -285,8 +285,7 @@ Roe<void> Program::answer(Host& host, std::string_view args) const {
   } else {
     // A later statement in the same period, by one of the bond's keys, naming the same leaf.
     const Statement& later = a.later;
-    if (later.domain != s.domain || later.sequence <= s.sequence ||
-        later.sequence > t.commitment.lastSequence) {
+    if (later.domain != s.domain || later.sequence <= s.sequence || later.sequence > t.commitment.lastSequence) {
       return refused("The later statement is not a later one of the same period");
     }
     if (later.contentHash != Leaf::leafStatementHash(t.opening.key, a.laterAmount, a.laterOther)) {
