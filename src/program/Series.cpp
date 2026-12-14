@@ -1,5 +1,6 @@
 #include "ledger/program/Series.h"
 
+#include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Bytes.h"
 #include "ledger/program/Statement.h"
@@ -13,7 +14,6 @@ namespace pp::ledger::program::series {
 namespace {
 
 constexpr size_t kHashBytes = 32;
-constexpr uint64_t kMaxAmount = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
 /** Any one span of slots a series states: about 35 000 years of 1 s slots. */
 constexpr uint64_t kMaxSlots = uint64_t{1} << 40;
 constexpr uint64_t kSecondsPerDay = 86'400;
@@ -33,44 +33,19 @@ std::optional<uint64_t> add(uint64_t a, uint64_t b) {
   return a + b;
 }
 
-/** ⌈a · b / c⌉ in 128 bits, c > 0; none when it passes 64. */
-std::optional<uint64_t> mulDivCeil(uint64_t a, uint64_t b, uint64_t c) {
-  // a · b as hi:lo, from 32-bit halves.
-  const uint64_t aLo = a & 0xFFFFFFFFu, aHi = a >> 32, bLo = b & 0xFFFFFFFFu, bHi = b >> 32;
-  const uint64_t ll = aLo * bLo, lh = aLo * bHi, hl = aHi * bLo, hh = aHi * bHi;
-  const uint64_t mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
-  uint64_t lo = (ll & 0xFFFFFFFFu) | (mid << 32);
-  uint64_t hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
-  if (hi >= c) {
-    return std::nullopt; // the quotient passes 64 bits
-  }
-  // Long division, one bit at a time: the remainder stays below c.
-  uint64_t quotient = 0, remainder = hi;
-  for (int bit = 63; bit >= 0; --bit) {
-    const bool carry = (remainder >> 63) != 0;
-    remainder = (remainder << 1) | ((lo >> bit) & 1);
-    quotient <<= 1;
-    if (carry || remainder >= c) {
-      remainder -= c;
-      quotient |= 1;
-    }
-  }
-  if (remainder != 0) {
-    if (quotient == std::numeric_limits<uint64_t>::max()) {
-      return std::nullopt;
-    }
-    ++quotient;
-  }
-  return quotient;
+std::optional<uint64_t> mulDivUp(uint64_t a, uint64_t b, uint64_t c) {
+  return mulDiv(a, b, c, true);
 }
 
-std::string encodeKept(const Kept& k) {
+} // namespace
+
+std::string Kept::encode() const {
   Writer out;
-  out.u64(k.period).raw(k.root).u64(k.total).u8(k.depth).u64(k.lastSequence).u64(k.height);
+  out.u64(period).raw(root).u64(total).u8(depth).u64(lastSequence).u64(height).u64(slot);
   return out.take();
 }
 
-Kept decodeKept(std::string_view bytes) {
+ResultOrError<Kept, RoeErrorBase> Kept::decode(std::string_view bytes) {
   Reader in(bytes);
   Kept k;
   k.period = in.u64();
@@ -79,10 +54,12 @@ Kept decodeKept(std::string_view bytes) {
   k.depth = in.u8();
   k.lastSequence = in.u64();
   k.height = in.u64();
+  k.slot = in.u64();
+  if (!in.done()) {
+    return RoeErrorBase("A commitment does not read");
+  }
   return k;
 }
-
-} // namespace
 
 std::string Terms::encode() const {
   Writer out;
@@ -126,7 +103,7 @@ std::optional<uint64_t> Terms::endOf(uint64_t period) const {
   if (periodSlots == 0 || period >= kMaxSlots) {
     return std::nullopt;
   }
-  const auto span = mulDivCeil(period + 1, periodSlots, 1);
+  const auto span = mulDivUp(period + 1, periodSlots, 1);
   return span ? add(startSlot, *span) : std::nullopt;
 }
 
@@ -202,11 +179,11 @@ ResultOrError<State, RoeErrorBase> State::read(const Terms& terms, const Program
     if (ring->second.size() < at + Kept::BYTES) {
       return RoeErrorBase("A series' commitments do not read");
     }
-    Kept kept = decodeKept(std::string_view(ring->second).substr(static_cast<size_t>(at), Kept::BYTES));
-    if (kept.period != period) {
+    auto read = Kept::decode(std::string_view(ring->second).substr(static_cast<size_t>(at), Kept::BYTES));
+    if (!read || read.value().period != period) {
       return RoeErrorBase("A series' commitments do not read");
     }
-    state.kept.push_back(std::move(kept));
+    state.kept.push_back(std::move(read).value());
   }
   return state;
 }
@@ -258,11 +235,11 @@ std::string_view toString(Standing standing) {
 uint64_t lateFee(const Terms& terms, uint64_t held, uint64_t slotsLate, uint64_t slotDuration) {
   const uint64_t t = std::min(slotsLate, terms.periodSlots);
   // lateFee ≤ 10 000, t ≤ 2^40 slots, slotDuration small: the product fits.
-  const auto perHeld = mulDivCeil(uint64_t{terms.lateFee} * t, slotDuration, 1);
+  const auto perHeld = mulDivUp(uint64_t{terms.lateFee} * t, slotDuration, 1);
   if (!perHeld) {
     return kMaxAmount;
   }
-  const auto fee = mulDivCeil(held, *perHeld, uint64_t{kPartsPerWhole} * kSecondsPerDay);
+  const auto fee = mulDivUp(held, *perHeld, uint64_t{kPartsPerWhole} * kSecondsPerDay);
   return fee ? std::min(*fee, kMaxAmount) : kMaxAmount;
 }
 
@@ -371,11 +348,16 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     if (!bond || !bond.value().program || bond.value().program->program != BuiltIn::BOND) {
       return refused("The series' bond " + std::to_string(t.bond) + " is not there");
     }
+    // The bond answers for this series only if it names it back.
+    auto bondTerms = bond::Terms::decode(bond.value().program->terms);
+    if (!bondTerms || bondTerms.value().series != host.self()) {
+      return refused("The series' bond " + std::to_string(t.bond) + " answers for another series");
+    }
     held = bond.value().program->held;
   }
   if (t.coverRatio > 0) {
     // What a commitment owes is no more than the bond backs, nor what the accounts pledged to it hold.
-    const auto backed = mulDivCeil(held, t.coverRatio, 1); // none: past any total
+    const auto backed = mulDivUp(held, t.coverRatio, 1); // none: past any total
     if (backed && c.total > *backed) {
       return refused("A total of " + std::to_string(c.total) + " passes " + std::to_string(t.coverRatio) +
                      " times the bond's " + std::to_string(held));
@@ -421,7 +403,8 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   kept.depth = c.depth;
   kept.lastSequence = c.lastSequence;
   kept.height = host.now().height;
-  if (auto wrote = host.writeStorage(kRingKey, (state.next % t.kept) * Kept::BYTES, encodeKept(kept)); !wrote) {
+  kept.slot = slot;
+  if (auto wrote = host.writeStorage(kRingKey, (state.next % t.kept) * Kept::BYTES, kept.encode()); !wrote) {
     return wrote;
   }
   // The commitment this one drops from the ring bounds what the oldest kept covers.

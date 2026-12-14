@@ -1,6 +1,9 @@
 #include "ledger/program/Program.h"
 
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Bond.h"
+#include "ledger/program/Challenge.h"
+#include "ledger/program/Distribution.h"
 #include "ledger/program/Series.h"
 
 namespace pp::ledger::program {
@@ -19,6 +22,9 @@ const Registry& Registry::builtIn() {
   static const Registry registry = [] {
     Registry built;
     built.add(BuiltIn::SERIES, std::make_shared<series::Program>());
+    built.add(BuiltIn::BOND, std::make_shared<bond::Program>());
+    built.add(BuiltIn::CHALLENGE, std::make_shared<challenge::Program>());
+    built.add(BuiltIn::DISTRIBUTION, std::make_shared<distribution::Program>());
     return built;
   }();
   return registry;

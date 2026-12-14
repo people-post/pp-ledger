@@ -82,10 +82,10 @@ TEST(ProgramRegistryTest, FindsWhatWasAddedAndNothingElse) {
 }
 
 TEST(ProgramRegistryTest, TheBuiltInProgramsAreTheOnesBuilt) {
-  EXPECT_NE(Registry::builtIn().find(BuiltIn::SERIES), nullptr);
-  for (uint64_t id : {BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION, BuiltIn::DISTRIBUTION + 1}) {
-    EXPECT_EQ(Registry::builtIn().find(id), nullptr) << id;
+  for (uint64_t id : {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION}) {
+    EXPECT_NE(Registry::builtIn().find(id), nullptr) << id;
   }
+  EXPECT_EQ(Registry::builtIn().find(BuiltIn::DISTRIBUTION + 1), nullptr);
 }
 
 // A program is run with a host and nothing else: no chain, no block, no ledger on disk.

@@ -9,7 +9,10 @@
 #include "chain/EndUserTxHandler.h"
 #include "chain/ProgramEngine.h"
 #include "ledger/chain/ConfigPolicy.h"
+#include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Distribution.h"
+#include "ledger/program/Tree.h"
 #include "ledger/program/Program.h"
 #include "ledger/program/Series.h"
 #include "ledger/ledger/ProgramAccount.h"
@@ -356,6 +359,13 @@ TEST(ProgramConfigTest, ProgramSettingsAreChecked) {
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.graceMinSeconds = c.graceMaxSeconds + 1; })) << "least above most";
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.graceMaxSeconds = chain_tx::kMaxGraceSeconds + 1; }));
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.lateFeeMin = chain_tx::kLateFeeParts + 1; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.distributionShardLeaves = 3; })) << "a power of two";
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.distributionShardLeaves = chain_tx::kMaxShardLeaves * 2; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.distributionMinRentPeriods = 0; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.challengeMinDeposit = 0; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.answerWindowSeconds = chain_tx::kMinAnswerWindowSeconds - 1; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.answerWindowSeconds = chain_tx::kMaxAnswerWindowSeconds + 1; }));
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.releaseDelayMinSeconds = chain_tx::kMaxReleaseDelaySeconds + 1; }));
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.costs = {{kProbe + 7, 1, 5}}; })) << "a cost for a program not on";
 
   // A change: on stays on, closed stays closed; anything else may move.
@@ -1025,22 +1035,37 @@ TEST(ProgramsTest, RentIsPaidAboveHeldAndAnEndedAccountsBalancesGoToOnEnd) {
 
 // --- the series ---
 
+/** A bond of 100 000 by `owner` for series `seriesId`, answering for `owner`'s own key. */
+Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, uint64_t seriesId) {
+  program::bond::Terms terms;
+  terms.owner = owner;
+  terms.series = seriesId;
+  terms.keys = {net.keys.at(owner).publicKey};
+  terms.proverShare = 1'000;
+  terms.releaseDelaySlots = 120'960; // the network's least: 7 days of 5 s slots
+  terms.rentPeriods = 1;
+  Ledger::TxProgramCreate tx = net.creation(owner, bondId, 100'000, 100'000);
+  tx.program = program::BuiltIn::BOND;
+  tx.meta = terms.encode();
+  tx.capacity = program::bond::capacityNeeded();
+  tx.fee = 100; // rent on the terms' keys, and the new-account fee
+  return tx;
+}
+
 TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   using program::BuiltIn;
   namespace series = program::series;
   Net net([](Chain::BlockChainConfig& config) {
     config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, kProbe};
     config.programs.graceMinSeconds = 10; // two slots, so the test's periods stay short
+    config.maxCustomMetaSize = 64 * 1024; // a bond's terms carry its ML-DSA keys
   });
   net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
-  net.registry.add(BuiltIn::BOND, std::make_shared<Probe>()); // a bond's held, until the bond is built
+  net.registry.add(BuiltIn::BOND, std::make_shared<program::bond::Program>());
   net.addUser(kAlice, 1'000'000);
   const uint64_t bond = kP;
   const uint64_t id = kP + 1;
-
-  Ledger::TxProgramCreate bonding = net.creation(kAlice, bond, 100'000, 100'000);
-  bonding.program = BuiltIn::BOND;
-  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bonding)), "");
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bond, id))), "");
 
   series::Terms terms;
   terms.owner = kAlice;
@@ -1100,6 +1125,156 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   Ledger::TxProgramCall late = net.calling(kAlice, id, series::M_COMMIT, commitment(9));
   late.amount = 1'000;
   EXPECT_TRUE(contains(net.refusal(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, late)), "missed"));
+}
+
+TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAccount) {
+  using program::BuiltIn;
+  namespace series = program::series;
+  namespace bond = program::bond;
+  namespace distribution = program::distribution;
+  Net net([](Chain::BlockChainConfig& config) {
+    config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::DISTRIBUTION};
+    config.programs.graceMinSeconds = 10;
+    config.maxCustomMetaSize = 64 * 1024; // keys in the bond's terms, statements in a slash
+  });
+  net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
+  net.registry.add(BuiltIn::BOND, std::make_shared<bond::Program>());
+  net.registry.add(BuiltIn::DISTRIBUTION, std::make_shared<distribution::Program>());
+  net.addUser(kAlice, 1'000'000);
+  net.addUser(kBob, 1'000);
+  const uint64_t bondId = kP;
+  const uint64_t seriesId = kP + 1;
+  const uint64_t potId = kP + 2;
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bondId, seriesId))), "");
+
+  series::Terms terms;
+  terms.owner = kAlice;
+  terms.startSlot = net.nextSlot() + 2;
+  terms.periodSlots = 4;
+  terms.deadlineSlots = 1;
+  terms.graceSlots = 2;
+  terms.kept = 2;
+  terms.domain = "example:balance";
+  terms.bond = bondId;
+  terms.lateFee = 100;
+  Ledger::TxProgramCreate making = net.creation(kAlice, seriesId);
+  making.program = BuiltIn::SERIES;
+  making.meta = terms.encode();
+  making.capacity = std::max<uint64_t>(terms.capacityNeeded(0), 200);
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
+
+  // A period's tree: Bob's 600, and 400 for a key no one here holds.
+  const std::string salt(32, 's');
+  const program::Leaf bobs{program::Leaf::claimKey(salt, utl::accountIdOf(net.keys.at(kBob).publicKey)),
+                           std::string(32, 'c'), 600};
+  const program::Leaf other{program::Leaf::claimKey(salt, std::string(32, 'x')), std::string(32, 'c'), 400};
+  std::vector<program::Leaf> leaves{bobs, other};
+  std::sort(leaves.begin(), leaves.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+  auto tree = program::Tree::build(leaves);
+  ASSERT_TRUE(tree.isOk());
+  series::Commit c{tree.value().root().hash, 1'000, tree.value().depth(), 1, false};
+  net.nextAt = *terms.endOf(0);
+  ASSERT_EQ(net.call(kAlice, seriesId, series::M_COMMIT, c.encode()), "");
+
+  // Alice signs two contents for one sequence: anyone may slash.
+  auto statement = [&](char content) {
+    program::Statement s;
+    s.domain = terms.domain;
+    s.sequence = 7;
+    s.contentHash = std::string(32, content);
+    EXPECT_TRUE(s.sign(net.keys.at(kAlice).privateKey).isOk());
+    return s;
+  };
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = statement('a');
+  slash.second = statement('b');
+  Ledger::TxProgramCall slashing = net.calling(kBob, bondId, bond::M_SLASH, slash.encode());
+  slashing.newAccountIds = {potId};
+  slashing.fee = 500;
+  const int64_t bob = net.balance(kBob);
+  ASSERT_EQ(net.run(net.signedBy(kBob, Ledger::T_PROGRAM_CALL, slashing)), "");
+  EXPECT_EQ(net.balance(kBob), bob - 500 + 10'000) << "the prover's 10 %";
+  const auto pot = distribution::Terms::decode(net.state(potId).terms);
+  ASSERT_TRUE(pot.isOk());
+  EXPECT_EQ(pot.value().root, tree.value().root().hash);
+  EXPECT_EQ(net.state(potId).held, pot.value().pot);
+
+  // Bob claims his leaf from his own account: his transaction's signature is the proof.
+  size_t index = 0;
+  while (tree.value().leaves()[index].key != bobs.key) {
+    ++index;
+  }
+  distribution::Claim claim;
+  claim.form = distribution::ClaimForm::Account;
+  claim.salt = salt;
+  claim.contentHash = bobs.contentHash;
+  claim.amount = 600;
+  claim.path = tree.value().path(index);
+  claim.keyIndex = 0;
+  const int64_t before = net.balance(kBob);
+  ASSERT_EQ(net.call(kBob, potId, distribution::M_CLAIM, claim.encode()), "");
+  EXPECT_EQ(net.balance(kBob), before - 20 + static_cast<int64_t>(pot.value().pot * 600 / 1'000));
+  EXPECT_TRUE(contains(net.callRefusal(kBob, potId, distribution::M_CLAIM, claim.encode()), "was claimed"));
+  // Alice's key isn't the leaf's: her claim of Bob's leaf fails even signed by her.
+  EXPECT_FALSE(net.callRefusal(kAlice, potId, distribution::M_CLAIM, claim.encode()).empty());
+}
+
+TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal) {
+  using program::BuiltIn;
+  namespace series = program::series;
+  namespace bond = program::bond;
+  Net net([](Chain::BlockChainConfig& config) {
+    config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND};
+    config.programs.graceMinSeconds = 10;
+    config.maxCustomMetaSize = 64 * 1024;
+  });
+  net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
+  net.registry.add(BuiltIn::BOND, std::make_shared<bond::Program>());
+  net.addUser(kAlice, 1'000'000);
+  net.addUser(kBob, 1'000);
+  const uint64_t bondId = kP;
+  const uint64_t seriesId = kP + 1;
+  Ledger::TxProgramCreate bonding = bondCreation(net, kAlice, bondId, seriesId);
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bonding)), "");
+  series::Terms terms;
+  terms.owner = kAlice;
+  terms.startSlot = net.nextSlot() + 2;
+  terms.periodSlots = 4;
+  terms.deadlineSlots = 1;
+  terms.graceSlots = 2;
+  terms.kept = 2;
+  terms.domain = "example:balance";
+  terms.bond = bondId;
+  terms.lateFee = 100;
+  Ledger::TxProgramCreate making = net.creation(kAlice, seriesId);
+  making.program = BuiltIn::SERIES;
+  making.meta = terms.encode();
+  making.capacity = std::max<uint64_t>(terms.capacityNeeded(0), 200);
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
+
+  // Period 0 is never committed. A block lands just past its grace.
+  const uint64_t graceEnd = *terms.graceEndOf(0);
+  net.nextAt = graceEnd + 1;
+  ASSERT_EQ(net.commit({}), "");
+  const uint64_t finalitySlots = 3600 / 5; // the fixtures' finalitySeconds over their slot duration
+
+  // Before that block is final, a rewind could still put a commitment in its place.
+  auto slashing = [&]() {
+    Ledger::TxProgramCall tx =
+        net.calling(kBob, bondId, bond::M_SLASH, bond::Slash{bond::Fault::Missed, {}, {}, 0, {}}.encode());
+    tx.validationTsMax = 80'000; // past the finality wait, within the network's most
+    return net.signedBy(kBob, Ledger::T_PROGRAM_CALL, tx);
+  };
+  net.nextAt = graceEnd + finalitySlots;
+  const std::string early = net.refusal(slashing());
+  EXPECT_TRUE(contains(early, "not missed")) << early;
+
+  net.nextAt = graceEnd + 1 + finalitySlots;
+  const int64_t bob = net.balance(kBob);
+  ASSERT_EQ(net.run(slashing()), "");
+  EXPECT_EQ(net.balance(kBob), bob - 20 + 10'000);
+  EXPECT_EQ(net.balance(AccountIds::ID_RECYCLE) > 0, true) << "nothing committed: the rest to the bond's onEnd";
 }
 
 } // namespace

@@ -1,3 +1,5 @@
+#include "ledger/common/Utilities.h"
+#include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Series.h"
 
@@ -63,6 +65,11 @@ struct FakeHost : Host {
     account.capacity = t.capacityNeeded(network_.maxPledges);
     bondAccount.program = BuiltIn::BOND;
     bondAccount.held = 1'000'000;
+    bond::Terms named; // the bond names this series back
+    named.owner = kOwner;
+    named.series = kSeries;
+    named.keys = {std::string(utl::kMlDsaPublicKeyBytes, 'k')};
+    bondAccount.terms = named.encode();
   }
 
   uint64_t self() const override { return kSeries; }
@@ -139,7 +146,7 @@ TEST(SeriesTest, TermsReadBackExactly) {
   EXPECT_EQ(*t.endOf(0), 1'000 + kDay);
   EXPECT_EQ(*t.deadlineOf(1), 1'000 + 2 * kDay + 720);
   EXPECT_EQ(*t.graceEndOf(1), 1'000 + 5 * kDay + 720);
-  EXPECT_EQ(t.capacityNeeded(4), (16u + 5 + 17) + (16 + 4 + 2 * 65));
+  EXPECT_EQ(t.capacityNeeded(4), (16u + 5 + 17) + (16 + 4 + 2 * 73));
   Terms covered = t;
   covered.coverRatio = 3;
   EXPECT_EQ(covered.capacityNeeded(4), t.capacityNeeded(4) + 4 * 8) << "room for the pledges it counts";

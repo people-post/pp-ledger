@@ -1,5 +1,7 @@
 #include "ledger/program/Bytes.h"
 
+#include <limits>
+
 #include "ledger/common/Utilities.h"
 
 namespace pp::ledger::program {
@@ -94,6 +96,36 @@ bool Reader::skip(size_t size) {
   }
   at_ += size;
   return true;
+}
+
+std::optional<uint64_t> mulDiv(uint64_t a, uint64_t b, uint64_t c, bool up) {
+  // a · b as hi:lo, from 32-bit halves (no __int128: MSVC has none).
+  const uint64_t aLo = a & 0xFFFFFFFFu, aHi = a >> 32, bLo = b & 0xFFFFFFFFu, bHi = b >> 32;
+  const uint64_t ll = aLo * bLo, lh = aLo * bHi, hl = aHi * bLo, hh = aHi * bHi;
+  const uint64_t mid = (ll >> 32) + (lh & 0xFFFFFFFFu) + (hl & 0xFFFFFFFFu);
+  const uint64_t lo = (ll & 0xFFFFFFFFu) | (mid << 32);
+  const uint64_t hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+  if (hi >= c) {
+    return std::nullopt; // the quotient passes 64 bits
+  }
+  // Long division, one bit at a time: the remainder stays below c.
+  uint64_t quotient = 0, remainder = hi;
+  for (int bit = 63; bit >= 0; --bit) {
+    const bool carry = (remainder >> 63) != 0;
+    remainder = (remainder << 1) | ((lo >> bit) & 1);
+    quotient <<= 1;
+    if (carry || remainder >= c) {
+      remainder -= c;
+      quotient |= 1;
+    }
+  }
+  if (up && remainder != 0) {
+    if (quotient == std::numeric_limits<uint64_t>::max()) {
+      return std::nullopt;
+    }
+    ++quotient;
+  }
+  return quotient;
 }
 
 std::string taggedHash(std::string_view tag, std::string_view bytes) {

@@ -58,7 +58,8 @@ std::ostream& operator<<(std::ostream& os, const BlockChainConfig& config) {
      << ", distributionMinRentPeriods: " << config.programs.distributionMinRentPeriods
      << ", challengeMinDeposit: " << config.programs.challengeMinDeposit
      << ", answerWindowSeconds: " << config.programs.answerWindowSeconds
-     << ", releaseDelayMinSeconds: " << config.programs.releaseDelayMinSeconds << ", costs: " << config.programs.costs.size() << "}}";
+     << ", releaseDelayMinSeconds: " << config.programs.releaseDelayMinSeconds
+     << ", costs: " << config.programs.costs.size() << "}}";
   return os;
 }
 

@@ -98,7 +98,8 @@ Roe<void> validatePrograms(const ProgramsConfig& programs) {
       programs.challengeMinDeposit > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
     return invalid("challengeMinDeposit must be at least 1 and within int64_t");
   }
-  if (programs.answerWindowSeconds < kMinAnswerWindowSeconds || programs.answerWindowSeconds > kMaxAnswerWindowSeconds) {
+  if (programs.answerWindowSeconds < kMinAnswerWindowSeconds ||
+      programs.answerWindowSeconds > kMaxAnswerWindowSeconds) {
     return invalid("answerWindowSeconds must be between " + std::to_string(kMinAnswerWindowSeconds) + " and " +
                    std::to_string(kMaxAnswerWindowSeconds));
   }

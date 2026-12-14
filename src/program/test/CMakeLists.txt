@@ -13,3 +13,8 @@ gtest_discover_tests(test_program_formats)
 add_executable(test_series test_series.cpp)
 target_link_libraries(test_series PRIVATE pp_program GTest::gtest_main)
 gtest_discover_tests(test_series)
+
+# The bond, the challenge and the distribution, run together without a chain (TestWorld.h).
+add_executable(test_bond test_bond.cpp)
+target_link_libraries(test_bond PRIVATE pp_program GTest::gtest_main)
+gtest_discover_tests(test_bond)

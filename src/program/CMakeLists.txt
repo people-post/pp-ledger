@@ -2,7 +2,10 @@
 # and the programs a node can run. It links the stored formats only, never the chain: the chain runs programs
 # (src/chain: ProgramEngine, ProgramTxHandler), and a program reaches nothing but `program::Host`.
 add_library(pp_program STATIC
+    Bond.cpp
     Bytes.cpp
+    Challenge.cpp
+    Distribution.cpp
     Program.cpp
     Series.cpp
     Statement.cpp

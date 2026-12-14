@@ -165,8 +165,8 @@ public:
                    "Account " + std::to_string(signer) + " has no key " + std::to_string(index));
     }
     if (!engine_.scope().signedBy || !engine_.scope().signedBy(keys[index])) {
-      return Error(chain_err::E_TX_PROGRAM, "Key " + std::to_string(index) + " of account " +
-                                                std::to_string(signer) + " did not sign this transaction");
+      return Error(chain_err::E_TX_PROGRAM, "Key " + std::to_string(index) + " of account " + std::to_string(signer) +
+                                                " did not sign this transaction");
     }
     return keys[index];
   }

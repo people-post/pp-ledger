@@ -73,17 +73,22 @@ struct Commit {
 
 /** A commitment as the series keeps it. */
 struct Kept {
-  constexpr static size_t BYTES = 8 + 32 + 8 + 1 + 8 + 8;
+  constexpr static size_t BYTES = 8 + 32 + 8 + 1 + 8 + 8 + 8;
 
   uint64_t period{0};
   std::string root;
   uint64_t total{0};
   uint8_t depth{0};
   uint64_t lastSequence{0};
-  /** The block it was written in. */
+  /** The block it was written in, and that block's slot. */
   uint64_t height{0};
+  uint64_t slot{0};
 
   bool operator==(const Kept& other) const = default;
+  /** `BYTES` bytes, as the ring holds it. */
+  std::string encode() const;
+  /** Exactly `BYTES` bytes. */
+  static ResultOrError<Kept, RoeErrorBase> decode(std::string_view bytes);
 };
 
 /** A series' state, read from its account's storage. */
