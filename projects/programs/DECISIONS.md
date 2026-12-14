@@ -486,3 +486,34 @@ before the config bytes were released, so it cost no format version.
 **Alternatives rejected:** fields in the chain's config (above); a free key–value map of numbers (no types, and bounds
 that span fields, like least ≤ most, would sit outside the program).
 
+
+## PG031 — A program describes itself; the tools know no program
+
+**Date:** 2026-12-14  
+**Status:** Proposed  
+**Decision:** Each program says how a person reads it: its name, its terms (`Program::describeTerms`), a call by method
+and arguments (`describeCall`) and its state (`describeState`), as labelled lines, the way it already describes its
+network parameters (PG030). `op show`, `program show` and a creation's or call's summary print those lines, and know no
+program by name. An operation file of a call carries the program the creator says it calls (`program`, unsigned);
+`op show` reads the call through that program and labels it "as the creator says", and `op submit` refuses the file
+when the account on the chain runs another program, before anything is sent.  
+**Rationale:** A signer must see what a call does before signing it, and a call's record holds only an account, a
+method number and bytes: what they mean is the program's. Kept in the program, a program added later shows correctly
+in every tool with no change to them, and the reading sits beside the code it describes. The `program` field is the
+creator's word, so it is checked against the chain before sending and never trusted for what is signed.  
+**Alternatives rejected:** a describer per program in the tools (each program added would change them); signing the
+program into the call (the record's format would change, and the chain already knows the account's program).
+
+## PG032 — The L1 smoke covers what fits in real time
+
+**Date:** 2026-12-14  
+**Status:** Proposed  
+**Decision:** pg4's L1 smoke runs the programs on a live chain through the operator's commands: the admin keys switch
+them on by an operation file, a series commits a period's tree, a challenge is opened and answered with a path, a bond
+is slashed for equivocation, and two holders claim from the distribution it makes, one from its own account and one
+with the key. A missed commitment, an unanswered challenge and a release are left to the chain tests, which move time
+past finality.  
+**Rationale:** Those three wait for a finalized slot, and finality is at least an hour on any network
+(`kMinFinalitySeconds`), longer than a smoke should run. Lowering that bound for tests would test a chain no network
+runs. The chain tests run the same code with the clock moved.  
+**Alternatives rejected:** a test-only finality (above); an hour-long smoke in L1.

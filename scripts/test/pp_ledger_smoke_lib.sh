@@ -1137,6 +1137,138 @@ operation_flow() {
   die "op submit ($name) failed"
 }
 
+# pp-client program … through the relay, again until it is taken (state a block behind, a period not
+# ended yet): dies after $2 s. Usage: program_until <what> <seconds> <program args...>
+program_until() {
+  local what=$1 max_wait=$2 out
+  shift 2
+  local deadline=$((SECONDS + max_wait))
+  while ((SECONDS < deadline)); do
+    if out=$(run_pp_client ${DEBUG_FLAG} -b --host "$(relay_multiaddr)" program "$@" 2>&1); then
+      echo "$out"
+      return 0
+    fi
+    sleep 2
+  done
+  die "L-SMOKE-PROGRAMS: ${what}: ${out}"
+}
+
+# Wait until `program show $1` has a line matching $2; die with $3 after $4 s.
+wait_for_program() {
+  local account=$1 pattern=$2 what=$3 max_wait=${4:-60} out=""
+  local deadline=$((SECONDS + max_wait))
+  while ((SECONDS < deadline)); do
+    out=$(run_pp_client -b --host "$(relay_multiaddr)" program show "$account" 2>&1 || true)
+    grep -Eq "$pattern" <<<"$out" && return 0
+    sleep 1
+  done
+  die "L-SMOKE-PROGRAMS: ${what}: ${out}"
+}
+
+# The programs (projects/programs), end to end on a live network: the admin keys switch them on by
+# an operation file; a series with its bond commits a period's tree; a challenge is opened and
+# answered with the tree's path; the bond's key equivocates and a prover slashes it; the pot is
+# claimed from an account and with a key. Faults that wait for finality (a missed commitment, an
+# unanswered challenge, a release) are the chain tests' (test_programs): finality is an hour at least.
+run_programs_scenario() {
+  local key_dir="${TEST_DIR}/keys" dir="${TEST_DIR}/programs"
+  local alice=$((1 << 30)) bob=$(((1 << 30) + 1)) carol=$(((1 << 30) + 7))
+  local series=$(((1 << 30) + 100)) bond=$(((1 << 30) + 101)) challenge=$(((1 << 30) + 102))
+  # A record's least fee grows with its size: a bond's terms, a slash's statements and a claim's key are
+  # kilobytes of ML-DSA keys and signatures.
+  local salt fee=100
+  salt=$(printf '73%.0s' {1..32}) # 32 bytes of 's', hex
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  echo -e "${BLUE}═══ L-SMOKE-PROGRAMS ═══${NC}"
+
+  # Funds for rent at this network's quick renewals, and the challenge's deposit.
+  operation_flow fund-alice "${key_dir}/reserve1.key" "${key_dir}/reserve2.key" "${key_dir}/reserve3.key" -- \
+    transfer --from "$RESERVE_ACCOUNT_ID" --to "$alice" --amount 5000000 -f 1
+  operation_flow fund-bob "${key_dir}/reserve1.key" "${key_dir}/reserve2.key" "${key_dir}/reserve3.key" -- \
+    transfer --from "$RESERVE_ACCOUNT_ID" --to "$bob" --amount 30000000 -f 1
+
+  # The admin keys switch the four programs on, from the next epoch.
+  operation_flow programs-on "${key_dir}/genesis1.key" "${key_dir}/genesis2.key" "${key_dir}/genesis3.key" -- \
+    programs-on --program series --program bond --program challenge --program distribution
+  local deadline=$((SECONDS + 90))
+  until run_pp_client -b --host "$(relay_multiaddr)" config 2>/dev/null | grep "^Config in force" |
+    grep -q "enabled: \[65537, 65538, 65539, 65540\]"; do
+    ((SECONDS < deadline)) || die "L-SMOKE-PROGRAMS: the programs are not on 90 s after the config update"
+    sleep 2
+  done
+  echo -e "${GREEN}✓ The admin keys switched the programs on by an operation file${NC}"
+
+  # The bond's statement key signs: #1 twice (an equivocation), #2 once.
+  generate_tx_keypair "statements" >/dev/null
+  local domain="smoke:ledger"
+  run_pp_client program statement -k "${key_dir}/statements.key" --domain "$domain" --sequence 1 \
+    --content-hash "$(printf 'a%.0s' {1..64})" -o "$dir/s1a.hex" >/dev/null || die "L-SMOKE-PROGRAMS: statement"
+  run_pp_client program statement -k "${key_dir}/statements.key" --domain "$domain" --sequence 1 \
+    --content-hash "$(printf 'b%.0s' {1..64})" -o "$dir/s1b.hex" >/dev/null || die "L-SMOKE-PROGRAMS: statement"
+  run_pp_client program statement -k "${key_dir}/statements.key" --domain "$domain" --sequence 2 \
+    --content-hash "$(printf 'c%.0s' {1..64})" -o "$dir/s2.hex" >/dev/null || die "L-SMOKE-PROGRAMS: statement"
+  # Period 0's tree: statement #2, and two holders' claimable amounts.
+  printf 'statement,%s\nclaim,%s,%s,600\nclaim,%s,%s,400\n' "$dir/s2.hex" "$salt" "${key_dir}/bob.pub" \
+    "$salt" "${key_dir}/carol.pub" >"$dir/leaves.csv"
+  run_pp_client program tree "$dir/leaves.csv" -o "$dir/tree.json" >/dev/null || die "L-SMOKE-PROGRAMS: tree"
+
+  # Alice's series, answered for by her bond (they name each other).
+  program_until "series create" 60 series create --from "$alice" -k "${key_dir}/alice.key" -f "$fee" --id "$series" \
+    --domain "$domain" --period-seconds 4 --deadline-seconds 600 --grace-seconds 86400 --kept 2 --bond "$bond" \
+    --late-fee 100 --amount 20000 >/dev/null
+  program_until "bond create" 60 bond create --from "$alice" -k "${key_dir}/alice.key" -f "$fee" --id "$bond" \
+    --series "$series" --statement-key "${key_dir}/statements.pub" --stake 100000 --prover-share 1000 \
+    --rent-periods 100 --amount 3000000 >/dev/null
+  wait_for_program "$bond" "Status: open" "the bond was not made"
+  echo -e "${GREEN}✓ A series and its bond made${NC}"
+
+  program_until "commit" 90 series commit --from "$alice" -k "${key_dir}/alice.key" -f "$fee" --series "$series" \
+    --tree "$dir/tree.json" --last-sequence 2 >/dev/null
+  wait_for_program "$series" "Periods committed: 1" "period 0 was not committed"
+  echo -e "${GREEN}✓ Period 0 committed: a tree of a statement and two claims${NC}"
+
+  # Bob challenges: statement #2 is in the commitment. Alice answers with its path; the deposit is hers.
+  program_until "challenge open" 60 challenge open --from "$bob" -k "${key_dir}/bob.key" -f "$fee" --bond "$bond" \
+    --statement "$dir/s2.hex" --id "$challenge" >/dev/null
+  wait_for_program "$challenge" "Status: open" "the challenge was not opened"
+  wait_for_program "$bond" "Challenges open: 1" "the bond does not count the challenge"
+  program_until "challenge answer" 60 challenge answer --from "$alice" -k "${key_dir}/alice.key" -f "$fee" \
+    --challenge "$challenge" --tree "$dir/tree.json" >/dev/null
+  wait_for_program "$challenge" "Status: answered" "the challenge was not answered"
+  wait_for_program "$bond" "Challenges open: 0" "the answer did not reach the bond"
+  echo -e "${GREEN}✓ A challenge opened through the bond and answered with the tree's path${NC}"
+
+  # The key signed #1 twice: Bob slashes the bond, the rest goes into a distribution over period 0.
+  local bob_before slash distribution
+  bob_before=$(native_balance "$bob")
+  slash=$(program_until "slash" 60 bond slash --from "$bob" -k "${key_dir}/bob.key" -f "$fee" --bond "$bond" \
+    --equivocation "$dir/s1a.hex" "$dir/s1b.hex")
+  distribution=$(sed -n 's/^Distribution account, if one is made: //p' <<<"$slash" | head -1)
+  wait_for_program "$bond" "Status: slashed" "the bond was not slashed"
+  wait_for_program "$distribution" "program 65540, distribution" "the slash made no distribution"
+  local bob_after
+  bob_after=$(native_balance "$bob")
+  ((bob_after > bob_before)) || die "L-SMOKE-PROGRAMS: the prover got nothing (${bob_before} → ${bob_after})"
+  echo -e "${GREEN}✓ An equivocation slashed: the prover paid, a distribution made over period 0${NC}"
+
+  # Bob claims with his account's key; carol's key claims, sent by alice, paid to carol.
+  bob_before=$(native_balance "$bob")
+  program_until "claim (account)" 60 claim --from "$bob" -k "${key_dir}/bob.key" -f "$fee" \
+    --distribution "$distribution" --tree "$dir/tree.json" --salt "$salt" --key-index 0 >/dev/null
+  local carol_before
+  carol_before=$(native_balance "$carol")
+  program_until "claim (key)" 60 claim --from "$alice" -k "${key_dir}/alice.key" -f "$fee" \
+    --distribution "$distribution" --tree "$dir/tree.json" --salt "$salt" --claim-key "${key_dir}/carol.key" \
+    --to "$carol" >/dev/null
+  wait_for_program "$distribution" "Leaves claimed: 2" "the claims were not paid"
+  bob_after=$(native_balance "$bob")
+  local carol_after
+  carol_after=$(native_balance "$carol")
+  ((carol_after > carol_before)) || die "L-SMOKE-PROGRAMS: carol's claim paid nothing"
+  echo -e "${GREEN}✓ The pot claimed: from an account (${bob_before} → ${bob_after}), with a key (${carol_before} → ${carol_after})${NC}"
+}
+
 # Wait until account $1's JSON (spaces removed) matches the regex $2; die with $3 after $4 s.
 wait_for_account() {
   local account=$1 pattern=$2 what=$3 max_wait=${4:-90}

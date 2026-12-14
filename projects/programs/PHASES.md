@@ -12,9 +12,11 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
 - [x] **pg3** Bond, challenge (`included` and `holds`) and distribution: the three faults read at the finalized slot
   (from headers), the answer window and the commitments a challenge carries, slash (shards by subtree), release after
   the final commitment, claim (from an account holding the key, or with the key)
-- [ ] **pg4** Operation files and pp-client: a command for every operator task (create a series and commit, lock and
-  release a bond, challenge and answer, fund a pot, claim either way), the proofs; L1 smoke (commit, miss, challenge
-  unanswered, slash, claims). An app's path beside them is the app's own
+- [x] **pg4** Operation files and pp-client: a command for every operator task (create a series and commit, lock and
+  release a bond, challenge and answer, fund a pot, claim either way), the proofs; L1 smoke (commit, challenge and
+  answer, slash, claims; a miss, an unanswered challenge and a release wait for finality, so the chain tests cover
+  them: [PG032](DECISIONS.md#pg032--the-l1-smoke-covers-what-fits-in-real-time)). An app's path beside them is the
+  app's own
 - [ ] **pg5** Docs: WIRE_SCHEMA sections, this project closed into `docs/contracts/`
 - [ ] **pg6** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
   it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25

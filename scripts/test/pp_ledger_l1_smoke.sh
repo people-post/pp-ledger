@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # L-SMOKE-L1: beacon→relay→miner tip advances after tx inject; a miner registers; a miner runs on a
-# producer key alone; an operation file (signed apart by the reserve holders, merged) creates an account.
+# producer key alone; an operation file (signed apart by the reserve holders, merged) creates an account;
+# the programs switched on and run end to end (run_programs_scenario).
 # Uses short slots + tx inject (see docs/ops/TEST_STRATEGY.md).
 #
 # Usage:
@@ -58,5 +59,6 @@ run_verified_account_scenario
 run_token_scenario
 run_domain_scenario
 run_account_recovery_scenario
+run_programs_scenario
 
-echo -e "${GREEN}L-SMOKE-L1 PASSED (nextBlockId $start_tip → $end_tip; miner registered; producer key; operation file; batch; verified account; token issuer; domains; account recovery)${NC}"
+echo -e "${GREEN}L-SMOKE-L1 PASSED (nextBlockId $start_tip → $end_tip; miner registered; producer key; operation file; batch; verified account; token issuer; domains; account recovery; programs)${NC}"
