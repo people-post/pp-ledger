@@ -554,17 +554,23 @@ where a leaf's owner signed, or back to whoever paid it in.
   `H("pp-ledger/payout/v1" ‖ u64 vault ‖ u64 amount ‖ u64 destination)`, the statement's `debited` its
   `prevDebited + decrease`, and `amount` at most the `decrease` (the rest is the holder's fee, inside what the owner
   signed). Queued as a payout covered by the statement's sequence. A hold is paid out from the leaf its capture or
-  release credits, not directly: whose authorization counts depends on the debit's period, which isn't known yet. An authorization already queued (the same leaf and
-  `prevDebited`) is refused; any other reuse lowers the leaf without its owner, which a challenge catches.
+  release credits, not directly: whose authorization counts depends on the debit's period, which isn't known yet. A
+  withdrawal above the period's cap (below) is refused, since it could never be paid; an app splits it. An
+  authorization already queued (the same leaf and `prevDebited`) is refused; any other reuse lowers the leaf without its owner, which a challenge catches.
 - **`return`** (the owner): up to a deposit record's amount left, to its sender. Queued as a payout covered by the
   sequence after the series' newest `lastSequence`, so it waits for a commitment made after it, whose cover counts it:
   money both credited to a leaf and returned leaves that commitment short, and the series can't commit.
-- **A payout is paid** (`pay`, anyone, naming the payouts) once all of these hold:
+- **A payout is paid** (`pay`, anyone) once all of these hold:
   - a commitment's `lastSequence` is at or past the sequence that covers it;
   - `payoutDelay` has passed since that commitment's slot (the oldest that covers it, read from the series' ring; one
     the ring dropped is older than the ring's oldest);
   - the series stands `current`, or `closed` after its final commitment, at the tip;
-  - no freeze holds it.
+  - no freeze holds it;
+  - for a withdrawal, it fits the **period's cap**: the withdrawals paid in the series period of the paying block's
+    slot add up to at most the bond's `held` less the prover's share of it, read when paying
+    ([PG037](DECISIONS.md#pg037--a-vault-pays-out-at-most-its-bonds-stake-a-period)). Due withdrawals are paid in
+    the order of their debits' sequence, whoever proposes or pays them; one that doesn't fit waits for the next
+    period, and those after it wait too. Returns go to whoever paid in and don't count.
 
   While the series is `late`, payouts wait; `missed` is a fault, and the slash ends them (below). The delay runs from
   the commitment that shows the debit, because that is when the leaf's owner can see it: an owner who checks each
@@ -578,7 +584,8 @@ where a leaf's owner signed, or back to whoever paid it in.
 - **`drain`** (from its bond's `slash` only), with the last good commitment's `lastSequence` and height: payouts
   covered past it are cancelled (their money is still in the owners' leaves in that commitment); deposits recorded
   after its height are kept for refunds, since no good tree has them; payouts it covers stay owed and are paid as
-  they come due; everything else goes to the bond for the distributions
+  they come due, with no cap from then on (their money is set aside, so a cap would only delay them); everything
+  else goes to the bond for the distributions
   ([§ 9.3](#93-bond)). The vault takes no deposit after.
 - **`refund`** (anyone, after a drain or a close): pays a kept deposit record's amount left back to its sender.
 - **`close`** (anyone): once the series' final commitment is older than the bond's release delay, with no challenge
@@ -586,8 +593,8 @@ where a leaf's owner signed, or back to whoever paid it in.
   nodes passed in for a deep tree, their rent from what it closes with). Nothing pays the owner.
 
 What the vault keeps: two rings in storage, deposit records of 24 bytes and payouts of 66 (state, covering sequence,
-amount, destination, the authorization's leaf and `prevDebited` hashed, height), the freeze count and floor, and
-whether it was drained or closed. A holder with 10 000 payouts pending and a day of 100 000 deposits keeps about 3 MB,
+amount, destination, the authorization's leaf and `prevDebited` hashed, height), the freeze count and floor, the
+period it last paid in and what it paid there, and whether it was drained or closed. A holder with 10 000 payouts pending and a day of 100 000 deposits keeps about 3 MB,
 paid for as rent.
 
 ## 10. Contracts later

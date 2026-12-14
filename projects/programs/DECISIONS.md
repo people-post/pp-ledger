@@ -624,3 +624,26 @@ the ring's span (*K* periods).
 **Alternatives rejected:** a carry-over statement to every account each period (a signature per account per period,
 and a holder can simply not issue it); salts from a per-account seed, `H(seed ‖ p)` (one reveal links every period,
 earlier ones included); one salt for all periods (every leaf linked always).
+
+## PG037 — A vault pays out at most its bond's stake a period
+
+**Date:** 2026-12-14  
+**Status:** Proposed (the rule is Hongwei's, 2026-12-14)  
+**Decision:** The withdrawals a vault pays in one series period, counted by the period of the paying block's slot, add
+up to at most its bond's `held` less the prover's share of it, read when paying. Due withdrawals are paid in the order
+of their debits' sequence, whoever proposes or pays them; one that doesn't fit what is left of the period's cap waits
+for the next period, and those after it wait too. A withdrawal above the cap is refused when proposed. Returns to a
+deposit's sender don't count. A drain ends the cap: the payouts it leaves owed have their money set aside.  
+**Rationale:** A forged withdrawal can slip past every check (an owner that doesn't look in time). With the cap it
+takes at most what a slash puts into the distributions from the bond, beside the vault's own money, so a theft
+caught within the period it was paid in is repaid in full but for the distributions' rent. The bond becomes the
+vault's insurance, sized by the holder to its usual withdrawals a period; it need only be above zero. Ordering by
+debit sequence takes the order out of the hands of whoever submits or pays, so a holder can't put chosen
+withdrawals first when the cap binds, beyond the order it gave their debits, which its statements show.  
+**Costs accepted:** a rush of withdrawals queues across periods (the money stays in the vault); a forgery unchallenged
+for *n* periods can take up to *n* caps; a large withdrawal is split into several, each with its own authorization;
+the ledger can't tell the holder's own leaf from the others' (a holder naming one could use another key), so it can't put it last.  
+**Alternatives rejected:** a cap by slot window rather than series period (a second clock beside the series'); counting
+returns (they go back to whoever paid in, and cover already guards them, PG035); the order withdrawals were proposed
+in (the proposer's choice); pro rata per account when the cap binds (the ledger doesn't know accounts, only leaves,
+and one owner can have many); a cap after a drain (the money is already set aside, so it would only delay).
