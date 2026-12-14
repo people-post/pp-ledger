@@ -432,7 +432,7 @@ tree (the same two formats behind one tag).
 ## PG028 — A bond counts the challenges it opened
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-14)  
 **Decision:** A challenge is opened only through its bond (`challenge`), and a challenge account can only be made by
 the bond its terms name. The bond keeps a count of the challenges it opened that are not answered; an answer lowers it
 (the challenge tells its bond, which checks the caller is its own answered challenge). `release` needs the count at 0.
@@ -447,7 +447,7 @@ release (it would need the list to find them).
 ## PG029 — A bond's money never goes back to its owner when it ends
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-14)  
 **Decision:** Two rules. (1) Nothing a slash moves reaches the bond's `onEnd`: the rest with no good commitment to
 pay against, the rest when the distributions' rents take it all, and what rounding leaves go to the recycle account,
 and the distributions a slash makes have the recycle account as `onEnd`, so what holders leave unclaimed goes there
