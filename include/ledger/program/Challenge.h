@@ -10,6 +10,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 /**
  * The challenge (projects/programs § 9.4): "show me this is in your commitment", opened through a
@@ -21,6 +23,30 @@ namespace pp::ledger::program::challenge {
 constexpr uint16_t M_ANSWER = 1;
 /** After an unanswered deadline is final: the deposit goes back to the challenger. */
 constexpr uint16_t M_SETTLE = 2;
+
+/**
+ * The challenge's network parameters (PG030), read by the bond that opens one. A member's initial
+ * value is a new network's default.
+ */
+struct Params {
+  constexpr static uint8_t VERSION = 1;
+  /** An answer window of an hour to 30 days. */
+  constexpr static uint64_t MIN_ANSWER_WINDOW_SECONDS = 3600;
+  constexpr static uint64_t MAX_ANSWER_WINDOW_SECONDS = 30ULL * 24 * 3600;
+
+  /** The least deposit a challenge holds, beside its rent, in the native token (§ 12). */
+  uint64_t minDeposit{100};
+  /** How long a challenge waits for its answer, in seconds: the same for every challenge (PG026). */
+  uint64_t answerWindowSeconds{72ULL * 3600};
+
+  std::string encode() const;
+  /** Exactly these bytes. */
+  static Roe<Params> decode(std::string_view bytes);
+  /** Within the bounds above. */
+  Roe<void> check() const;
+  /** A name and a value a line, as a person reads them. */
+  std::vector<std::pair<std::string, std::string>> describe() const;
+};
 
 enum class Kind : uint8_t {
   /** "This statement is in your commitment." */
@@ -96,6 +122,9 @@ class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
+  std::string defaultParams() const override;
+  Roe<void> checkParams(std::string_view params) const override;
+  std::vector<std::pair<std::string, std::string>> describeParams(std::string_view params) const override;
 
 private:
   Roe<void> answer(Host& host, std::string_view args) const;

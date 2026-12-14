@@ -31,14 +31,6 @@ Error refused(const std::string& why) {
   return Error(why);
 }
 
-uint8_t depthOf(uint64_t leaves) {
-  uint8_t depth = 0;
-  while ((uint64_t{1} << depth) < leaves && depth < 63) {
-    ++depth;
-  }
-  return depth;
-}
-
 /** The series a bond answers for, which must name the bond back. */
 struct SeriesView {
   series::Terms terms;
@@ -83,7 +75,11 @@ Roe<void> writeState(Host& host, const State& state) {
  */
 Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const std::vector<Node>& shards,
                      uint64_t rest) {
-  const uint8_t shardDepth = depthOf(host.network().distributionShardLeaves);
+  auto shardParams = paramsOf<distribution::Params>(host.network(), BuiltIn::DISTRIBUTION);
+  if (!shardParams) {
+    return shardParams.error();
+  }
+  const uint8_t shardDepth = shardParams.value().shardDepth();
   std::vector<Node> nodes;
   uint8_t depth = good.depth;
   if (good.depth <= shardDepth) {
@@ -335,12 +331,17 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (net.slotDuration == 0) {
     return refused("The network states no slot duration");
   }
-  const uint64_t delayLeast = (net.releaseDelayMinSeconds + net.slotDuration - 1) / net.slotDuration;
+  auto params = paramsOf<Params>(net, BuiltIn::BOND);
+  if (!params) {
+    return params.error();
+  }
+  const Params& p = params.value();
+  const uint64_t delayLeast = (p.releaseDelayMinSeconds + net.slotDuration - 1) / net.slotDuration;
   if (t.releaseDelaySlots < delayLeast || t.releaseDelaySlots > kMaxSlots) {
     return refused("A bond's release delay is at least " + std::to_string(delayLeast) + " slots on this network");
   }
-  if (t.rentPeriods < net.distributionMinRentPeriods || t.rentPeriods > kMaxRentPeriods) {
-    return refused("A bond gives its distributions " + std::to_string(net.distributionMinRentPeriods) + " to " +
+  if (t.rentPeriods < p.minRentPeriods || t.rentPeriods > kMaxRentPeriods) {
+    return refused("A bond gives its distributions " + std::to_string(p.minRentPeriods) + " to " +
                    std::to_string(kMaxRentPeriods) + " periods of rent on this network");
   }
   if (creation.account.capacity < capacityNeeded()) {
@@ -582,7 +583,12 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
     }
   }
   const Network& net = host.network();
-  const uint64_t window = (net.answerWindowSeconds + net.slotDuration - 1) / std::max<uint64_t>(net.slotDuration, 1);
+  auto params = paramsOf<challenge::Params>(net, BuiltIn::CHALLENGE);
+  if (!params) {
+    return params.error();
+  }
+  const challenge::Params& p = params.value();
+  const uint64_t window = (p.answerWindowSeconds + net.slotDuration - 1) / std::max<uint64_t>(net.slotDuration, 1);
   ct.deadlineSlot = host.now().slot + window;
 
   // The deposit, and the challenge's rent for every renewal its window can meet.
@@ -596,12 +602,12 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
     return rent.error();
   }
   const uint64_t renewal = std::max<uint64_t>(net.renewalSeconds, 1);
-  const uint64_t periods = (net.answerWindowSeconds + renewal - 1) / renewal + 1;
+  const uint64_t periods = (p.answerWindowSeconds + renewal - 1) / renewal + 1;
   const auto rents = mulDiv(rent.value(), periods, 1, false);
   const uint64_t value = host.value();
-  if (!rents || *rents > kMaxAmount - net.challengeMinDeposit || value < *rents + net.challengeMinDeposit) {
-    return refused("A challenge pays a deposit of at least " + std::to_string(net.challengeMinDeposit) +
-                   " and its rent of " + std::to_string(rents.value_or(kMaxAmount)));
+  if (!rents || *rents > kMaxAmount - p.minDeposit || value < *rents + p.minDeposit) {
+    return refused("A challenge pays a deposit of at least " + std::to_string(p.minDeposit) + " and its rent of " +
+                   std::to_string(rents.value_or(kMaxAmount)));
   }
   made.amount = value;
   made.held = value - *rents;
@@ -632,6 +638,58 @@ Roe<void> Program::answered(Host& host) const {
   }
   state.openChallenges -= 1;
   return writeState(host, state);
+}
+
+std::string Params::encode() const {
+  Writer out;
+  out.u8(VERSION).u64(releaseDelayMinSeconds).u32(minRentPeriods);
+  return out.take();
+}
+
+Roe<Params> Params::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return refused("The bond's parameters are of another version: update needed");
+  }
+  Params p;
+  p.releaseDelayMinSeconds = in.u64();
+  p.minRentPeriods = in.u32();
+  if (!in.done()) {
+    return refused("The bond's parameters do not read");
+  }
+  return p;
+}
+
+Roe<void> Params::check() const {
+  if (releaseDelayMinSeconds > MAX_RELEASE_DELAY_SECONDS) {
+    return refused("A bond's least release delay is at most " + std::to_string(MAX_RELEASE_DELAY_SECONDS) + " s");
+  }
+  if (minRentPeriods < 1 || minRentPeriods > MAX_MIN_RENT_PERIODS) {
+    return refused("The least rent periods for a distribution are 1 to " + std::to_string(MAX_MIN_RENT_PERIODS));
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Params::describe() const {
+  return {{"A bond's release delay, least (s)", std::to_string(releaseDelayMinSeconds)},
+          {"Rent periods a bond gives a distribution, least", std::to_string(minRentPeriods)}};
+}
+
+std::string Program::defaultParams() const {
+  return Params{}.encode();
+}
+
+Roe<void> Program::checkParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  if (!read) {
+    return read.error();
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
 }
 
 } // namespace pp::ledger::program::bond

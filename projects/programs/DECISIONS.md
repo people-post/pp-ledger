@@ -467,3 +467,22 @@ refusing only the owner as `onEnd` (any account the owner controls does the same
 `payTo` restricted the same way (it names where a slash pays by the bond's own terms, which a reader judges; an owner
 naming itself there is plain to see).
 
+## PG030 — Each program owns its network parameters
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14)  
+**Decision:** The chain's `ProgramsConfig` keeps only what is the ledger's: the programs on and closed, call depth,
+`maxPledges` and the cost table. Every other parameter belongs to one program, which defines its bytes (`u8` version,
+then fields), its defaults (a new network starts with every built-in program's), its bounds (`Program::checkParams`)
+and how a person reads it (`Program::describeParams`). The config carries one `{program, bytes}` entry per program; a
+`T_CONFIG` is refused unless each entry passes its program's check and every program that is on and takes parameters
+has one. A program reads parameters, its own or another's, from `Network::params` through the same check. A parameter
+two programs use belongs to the one it describes: the answer window is the challenge's, which the bond reads.  
+**Rationale:** With a field per parameter in the chain's config, every program added changed the chain's code in some
+ten places (the field, its byte order, bounds, defaults, two descriptions, the program's view, the copy between them)
+and the config's bytes, and the chain named concepts that are the programs'. Now a program added later brings its
+parameters with it and the chain doesn't change; a program's bounds sit beside the code that relies on them. Done
+before the config bytes were released, so it cost no format version.  
+**Alternatives rejected:** fields in the chain's config (above); a free key–value map of numbers (no types, and bounds
+that span fields, like least ≤ most, would sit outside the program).
+

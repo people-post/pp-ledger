@@ -445,7 +445,7 @@ A pot paid out pro rata against a sum-tree root.
 - **Lives** as long as its rent is paid; what is unclaimed when it ends goes where its `onEnd` says.
 
 **Shards** ([PG016](DECISIONS.md#pg016--a-large-distribution-is-sharded-by-subtree-when-it-is-made)). One
-distribution covers at most `distributionShardLeaves` leaves (2²⁰ by default: a 128 KiB bitmap). Over a deeper tree,
+distribution covers at most `shardLeaves` leaves, its network parameter (2²⁰ by default: a 128 KiB bitmap). Over a deeper tree,
 the creator (a bond's `slash`) passes every node at the shard level, each a hash and its sum; the ledger checks they
 hash up to the root, and each node with a non-zero sum becomes a distribution of its own, its root that node and its
 pot `pot × node sum / total`. A node with sum 0 (the padding past the last leaf) gets none. The number of shards is
@@ -518,21 +518,24 @@ as today.
 ## 12. Network parameters
 
 Per network ([LS010](../ledger-services/DECISIONS.md#ls010--every-feature-is-per-network)), changed by `T_CONFIG` at an
-epoch boundary like any config:
+epoch boundary like any config. The ledger's own (the programs on and closed, call depth, `maxPledges`, the cost table)
+are config fields. Every other parameter belongs to one program, which owns its bytes, defaults, bounds and description
+([PG030](DECISIONS.md#pg030--each-program-owns-its-network-parameters)); the config carries them as one entry per
+program, and a program added later brings its own without changing the chain. The owner is named in brackets:
 
 | Parameter | Proposed default |
 |---|---|
 | The programs switched on | none |
 | Call depth | 4 |
-| *K*, a series' commitments kept (maximum) | 30 |
-| A challenge's minimum deposit | 100 × `minFeeCoefficients[0]` |
-| A challenge's answer window | 72 hours (259 200 s), the same for every challenge |
-| A series' `grace`, least and most | 24 hours and 7 days; `pp-client` offers 72 hours |
-| A series' `lateFee`, least | 100 parts in 10 000 (1 %) of the bond's `held` a day |
-| A bond's release delay, least | 7 days |
-| `distributionShardLeaves`, the most leaves one distribution covers | 2²⁰ |
+| *K*, a series' commitments kept, most (series `maxKept`) | 30 |
+| A challenge's minimum deposit (challenge `minDeposit`) | 100 × `minFeeCoefficients[0]` |
+| A challenge's answer window (challenge `answerWindowSeconds`) | 72 hours (259 200 s), the same for every challenge |
+| A series' `grace`, least and most (series `graceMinSeconds`, `graceMaxSeconds`) | 24 hours and 7 days; `pp-client` offers 72 hours |
+| A series' `lateFee`, least (series `lateFeeMin`) | 100 parts in 10 000 (1 %) of the bond's `held` a day |
+| A bond's release delay, least (bond `releaseDelayMinSeconds`) | 7 days |
+| The most leaves one distribution covers (distribution `shardLeaves`) | 2²⁰ |
 | `maxPledges`, the most accounts pledged to one program account | 16 |
-| `distributionMinRentPeriods`, the least renewal periods of rent a bond gives each distribution it makes ([PG013](DECISIONS.md#pg013--a-distributions-window-is-its-paid-rent)) | 1 |
+| The least renewal periods of rent a bond gives each distribution it makes (bond `minRentPeriods`, [PG013](DECISIONS.md#pg013--a-distributions-window-is-its-paid-rent)) | 1 |
 | The programs closed to new accounts | none |
 | The cost table | one entry per method that costs more than its size fee; empty until a program is switched on |
 

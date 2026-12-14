@@ -46,6 +46,19 @@ struct ProgramMethodCost {
   }
 };
 
+/** One program's network parameters: its own bytes (PG030). */
+struct ProgramParams {
+  uint64_t program{0};
+  std::string bytes;
+
+  bool operator==(const ProgramParams& other) const = default;
+
+  template <typename Archive>
+  void serialize(Archive& ar) {
+    ar & program & bytes;
+  }
+};
+
 /**
  * A network's program settings (projects/programs DESIGN § 12), changed by `T_CONFIG` like the rest
  * of its config. A program is switched on by adding its id to `enabled`, and stays on; `closed`
@@ -60,37 +73,25 @@ struct ProgramsConfig {
   uint32_t maxCallDepth{0};
   /** The most accounts pledged to one program account. */
   uint32_t maxPledges{0};
-  /** The most commitments a series keeps (its *K*). */
-  uint32_t seriesMaxKept{0};
-  /** A series' `grace`, least and most, in seconds. */
-  uint64_t graceMinSeconds{0};
-  uint64_t graceMaxSeconds{0};
-  /** The least late fee a series with a bond states: parts in 10 000 of the bond's `held` a day. */
-  uint32_t lateFeeMin{0};
-  /** The most leaves one distribution covers (a power of two); a deeper tree is split into shards. */
-  uint64_t distributionShardLeaves{0};
-  /** The least renewal periods of rent a bond gives each distribution it makes. */
-  uint32_t distributionMinRentPeriods{0};
-  /** The least deposit a challenge holds, beside its rent, in the native token. */
-  uint64_t challengeMinDeposit{0};
-  /** How long a challenge waits for its answer, in seconds: the same for every challenge. */
-  uint64_t answerWindowSeconds{0};
-  /** The least release delay a bond states, in seconds. */
-  uint64_t releaseDelayMinSeconds{0};
+  /**
+   * Each program's own parameters, ascending by program, each once: bytes only that program reads and
+   * checks (PG030). Every program that is on and takes parameters has an entry.
+   */
+  std::vector<ProgramParams> params;
   /** By program, then method, ascending. A method not listed costs no more than its size fee. */
   std::vector<ProgramMethodCost> costs;
 
   bool isEnabled(uint64_t program) const;
   bool isClosed(uint64_t program) const;
   uint64_t costOf(uint64_t program, uint16_t method) const;
+  /** `program`'s parameter bytes; none when the config sets none. */
+  const std::string* paramsOf(uint64_t program) const;
 
   bool operator==(const ProgramsConfig& other) const = default;
 
   template <typename Archive>
   void serialize(Archive& ar) {
-    ar & enabled & closed & maxCallDepth & maxPledges & seriesMaxKept & graceMinSeconds & graceMaxSeconds & lateFeeMin &
-        distributionShardLeaves & distributionMinRentPeriods & challengeMinDeposit & answerWindowSeconds &
-        releaseDelayMinSeconds & costs;
+    ar & enabled & closed & maxCallDepth & maxPledges & params & costs;
   }
 };
 

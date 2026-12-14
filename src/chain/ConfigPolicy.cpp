@@ -2,6 +2,7 @@
 #include "ledger/chain/ErrorCodes.h"
 
 #include "ledger/ledger/AccountIds.h"
+#include "ledger/program/Program.h"
 
 #include <algorithm>
 #include <limits>
@@ -77,34 +78,25 @@ Roe<void> validatePrograms(const ProgramsConfig& programs) {
   if (programs.maxPledges > kMaxProgramPledges) {
     return invalid("maxPledges must be at most " + std::to_string(kMaxProgramPledges));
   }
-  if (programs.seriesMaxKept < 1 || programs.seriesMaxKept > kMaxSeriesKept) {
-    return invalid("seriesMaxKept must be between 1 and " + std::to_string(kMaxSeriesKept));
+  const program::Registry& registry = program::Registry::builtIn();
+  for (size_t i = 0; i < programs.params.size(); ++i) {
+    const ProgramParams& entry = programs.params[i];
+    if (i > 0 && programs.params[i - 1].program >= entry.program) {
+      return invalid("params are listed by program, each once");
+    }
+    const program::Program* program = registry.find(entry.program);
+    if (program == nullptr) {
+      return invalid("params name program " + std::to_string(entry.program) + ", which this node does not run");
+    }
+    if (auto checked = program->checkParams(entry.bytes); !checked) {
+      return invalid("program " + std::to_string(entry.program) + "'s params: " + checked.error().message);
+    }
   }
-  if (programs.graceMinSeconds > programs.graceMaxSeconds || programs.graceMaxSeconds > kMaxGraceSeconds) {
-    return invalid("the grace's least must be at most its most, and its most at most " +
-                   std::to_string(kMaxGraceSeconds) + " s");
-  }
-  if (programs.lateFeeMin > kLateFeeParts) {
-    return invalid("lateFeeMin must be at most " + std::to_string(kLateFeeParts) + " (all of `held` a day)");
-  }
-  const uint64_t shard = programs.distributionShardLeaves;
-  if (shard < 1 || shard > kMaxShardLeaves || (shard & (shard - 1)) != 0) {
-    return invalid("distributionShardLeaves must be a power of two from 1 to " + std::to_string(kMaxShardLeaves));
-  }
-  if (programs.distributionMinRentPeriods < 1 || programs.distributionMinRentPeriods > kMaxDistributionRentPeriods) {
-    return invalid("distributionMinRentPeriods must be between 1 and " + std::to_string(kMaxDistributionRentPeriods));
-  }
-  if (programs.challengeMinDeposit < 1 ||
-      programs.challengeMinDeposit > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-    return invalid("challengeMinDeposit must be at least 1 and within int64_t");
-  }
-  if (programs.answerWindowSeconds < kMinAnswerWindowSeconds ||
-      programs.answerWindowSeconds > kMaxAnswerWindowSeconds) {
-    return invalid("answerWindowSeconds must be between " + std::to_string(kMinAnswerWindowSeconds) + " and " +
-                   std::to_string(kMaxAnswerWindowSeconds));
-  }
-  if (programs.releaseDelayMinSeconds > kMaxReleaseDelaySeconds) {
-    return invalid("releaseDelayMinSeconds must be at most " + std::to_string(kMaxReleaseDelaySeconds));
+  for (uint64_t id : programs.enabled) {
+    const program::Program* program = registry.find(id);
+    if (program != nullptr && !program->defaultParams().empty() && programs.paramsOf(id) == nullptr) {
+      return invalid("program " + std::to_string(id) + " is on and takes params: the config sets none");
+    }
   }
   for (size_t i = 0; i < programs.costs.size(); ++i) {
     const ProgramMethodCost& entry = programs.costs[i];

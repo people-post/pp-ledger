@@ -88,6 +88,24 @@ TEST(ProgramRegistryTest, TheBuiltInProgramsAreTheOnesBuilt) {
   EXPECT_EQ(Registry::builtIn().find(BuiltIn::DISTRIBUTION + 1), nullptr);
 }
 
+// Each program owns its network parameters (PG030): its defaults pass its own check and read as lines.
+TEST(ProgramTest, EachBuiltInOwnsItsParameters) {
+  const Registry& registry = Registry::builtIn();
+  for (uint64_t id : registry.ids()) {
+    const Program* program = registry.find(id);
+    const std::string defaults = program->defaultParams();
+    ASSERT_FALSE(defaults.empty()) << id;
+    EXPECT_TRUE(program->checkParams(defaults).isOk()) << id;
+    EXPECT_FALSE(program->describeParams(defaults).empty()) << id;
+    EXPECT_FALSE(program->checkParams(defaults.substr(1)).isOk()) << id << ": bytes that don't read";
+    EXPECT_TRUE(program->describeParams(defaults + "x").empty()) << id;
+  }
+  const Counter none;
+  EXPECT_TRUE(none.defaultParams().empty()) << "a program may take none";
+  EXPECT_TRUE(none.checkParams("").isOk());
+  EXPECT_FALSE(none.checkParams("x").isOk());
+}
+
 // A program is run with a host and nothing else: no chain, no block, no ledger on disk.
 TEST(ProgramTest, RunsBehindAHostAlone) {
   const Counter counter;

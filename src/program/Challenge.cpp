@@ -327,4 +327,57 @@ Roe<void> Program::settle(Host& host) const {
   return payOut(host, terms.value().challenger, Status::Settled);
 }
 
+std::string Params::encode() const {
+  Writer out;
+  out.u8(VERSION).u64(minDeposit).u64(answerWindowSeconds);
+  return out.take();
+}
+
+Roe<Params> Params::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return refused("The challenge's parameters are of another version: update needed");
+  }
+  Params p;
+  p.minDeposit = in.u64();
+  p.answerWindowSeconds = in.u64();
+  if (!in.done()) {
+    return refused("The challenge's parameters do not read");
+  }
+  return p;
+}
+
+Roe<void> Params::check() const {
+  if (minDeposit < 1 || minDeposit > kMaxAmount) {
+    return refused("A challenge's least deposit is 1 to " + std::to_string(kMaxAmount));
+  }
+  if (answerWindowSeconds < MIN_ANSWER_WINDOW_SECONDS || answerWindowSeconds > MAX_ANSWER_WINDOW_SECONDS) {
+    return refused("A challenge's answer window is " + std::to_string(MIN_ANSWER_WINDOW_SECONDS) + " to " +
+                   std::to_string(MAX_ANSWER_WINDOW_SECONDS) + " s");
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Params::describe() const {
+  return {{"A challenge's deposit, least", std::to_string(minDeposit)},
+          {"A challenge's answer window (s)", std::to_string(answerWindowSeconds)}};
+}
+
+std::string Program::defaultParams() const {
+  return Params{}.encode();
+}
+
+Roe<void> Program::checkParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  if (!read) {
+    return read.error();
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
+}
+
 } // namespace pp::ledger::program::challenge

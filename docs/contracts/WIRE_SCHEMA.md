@@ -667,14 +667,16 @@ new accounts take, in order; each used), `fee`, `meta` (the arguments), `idempot
 
 **`programs`** (`ProgramsConfig`, in `BlockChainConfig`): `enabled` and `closed` (`uint64[]`, ascending; built-in
 program ids are `[2¹⁶, 2²⁰)`; `closed` within `enabled`), `maxCallDepth` (`uint32`, 1–16, default 4), `maxPledges`
-(`uint32`, ≤ 1024, default 16), `seriesMaxKept` (`uint32`, 1–1024, default 30), `graceMinSeconds` and
-`graceMaxSeconds` (`uint64`, least ≤ most ≤ one year, defaults 86 400 and 604 800), `lateFeeMin` (`uint32`, parts in
-10 000, ≤ 10 000, default 100), `distributionShardLeaves` (`uint64`, a power of two ≤ 2²³, default 2²⁰),
-`distributionMinRentPeriods` (`uint32`, 1–100, default 1), `challengeMinDeposit` (`uint64`, ≥ 1, default 100),
-`answerWindowSeconds` (`uint64`, 3 600–2 592 000, default 259 200), `releaseDelayMinSeconds` (`uint64`, ≤ one year,
-default 604 800), `costs` (`{program, method, cost}[]`, by program then method). A `T_CONFIG` never
-takes a program out of `enabled` or `closed` (`chain_tx::validatePrograms`, `validateProgramsChange`). Genesis meta
-version **17**.
+(`uint32`, ≤ 1024, default 16), `params` (`{program uint64, bytes}[]`, ascending by program, each once), `costs`
+(`{program, method, cost}[]`, by program then method). A `T_CONFIG` never takes a program out of `enabled` or `closed`
+(`chain_tx::validatePrograms`, `validateProgramsChange`). Genesis meta version **17**.
+
+`params` holds each program's own network parameters
+([PG030](../../projects/programs/DECISIONS.md#pg030--each-program-owns-its-network-parameters)): bytes the program
+writes and checks (`Program::checkParams`: they read exactly, at a version it knows, within its bounds), set out in its
+section below. An entry must name a program the node runs; every program that is on and takes parameters must have
+one. A new network starts with every built-in program's defaults, on or not. A program reads its own and others'
+parameters from `Network::params`.
 
 **Built-in program ids:** series `2¹⁶ + 1`, bond `2¹⁶ + 2`, challenge `2¹⁶ + 3`, distribution `2¹⁶ + 4`
 (`ledger/program/BuiltIn.h`).
@@ -740,7 +742,7 @@ u64 bond ‖ u32 lateFee ‖ u32 coverRatio`. Period `n` covers slots `[startSlo
 (n+1)·periodSlots)`; its deadline is `deadlineSlots` after its end, its grace's end `graceSlots` after that. Creation
 is refused unless: the creator is `owner`; `startSlot` ≥ the creation's slot; `periodSlots` 1 to 2⁴⁰, `deadlineSlots`
 and `graceSlots` ≤ 2⁴⁰; `graceSlots` within `⌈graceMinSeconds / slotDuration⌉` to `⌈graceMaxSeconds /
-slotDuration⌉`; `kept` 1 to `seriesMaxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee` and `coverRatio` 0;
+slotDuration⌉`; `kept` 1 to `maxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee` and `coverRatio` 0;
 with one, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
 day); `coverRatio` a whole multiple, 0 for no cover; `capacity` ≥ `38 + (20 + 73 × kept)`, plus `8 × maxPledges` with
 cover.
@@ -761,6 +763,10 @@ sequence; none at or below `floor` once a commitment was dropped; past the newes
 ended, else none yet. Standing (read, never stored): `closed` after a final commitment, else for the next period
 `current` up to its deadline, `late` up to its grace's end, `missed` after.
 
+**Parameters** (`series::Params`): `u8 1 ‖ u32 maxKept ‖ u64 graceMinSeconds ‖ u64 graceMaxSeconds ‖ u32 lateFeeMin`.
+`maxKept` 1–1024 (default 30); `graceMinSeconds` ≤ `graceMaxSeconds` ≤ one year (defaults 86 400 and 604 800);
+`lateFeeMin` ≤ 10 000 parts (default 100).
+
 ### The bond
 
 Program `2¹⁶ + 2` (design § 9.3). Code: `program::bond`.
@@ -770,7 +776,7 @@ u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods`. Ea
 bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one); `proverShare` in parts in
 10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless: the creator is `owner`;
 the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
-`rentPeriods` from `distributionMinRentPeriods` to 100; `capacity` ≥ 26. The series and the bond name each other: a
+`rentPeriods` from `minRentPeriods` to 100; `capacity` ≥ 26. The series and the bond name each other: a
 series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it.
 
 **Storage:** `"state"`: `u8 status (0 open, 1 slashed, 2 released) ‖ u32 openChallenges`.
@@ -786,7 +792,7 @@ the last part the shard nodes. Refused unless the bond is open and its terms sla
 
 Then: `held` is freed; the prover's share (`⌊held × proverShare / 10 000⌋`) goes to the caller; the rest goes to
 `payTo`, or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
-the rest goes to the recycle account. A tree no deeper than a shard (`log2 distributionShardLeaves`) makes one
+the rest goes to the recycle account. A tree no deeper than a shard (`log2 shardLeaves`, the distribution's parameter) makes one
 distribution, and the slash carries no nodes; a deeper one needs every node at the shard level, left to right, that
 join up to the commitment's root and total, and each node with a sum above 0 makes one. Each distribution: terms as
 below, `onEnd` the recycle account, its bitmap's `capacity`, `held` its pot, and `rentPeriods × rentOf` above it. Pots are
@@ -802,11 +808,14 @@ native balance to the owner.
 hash must be the leaf-statement hash of `key`, `amount`, `other`). Refused unless the bond is open, one of its keys
 signed the statement, in the series' domain, and the series finds the statement a period. Makes a challenge account
 (terms below, `onEnd` the challenger, `capacity` 22) funded with the whole `amount`, which must be at least
-`challengeMinDeposit` plus `(⌈answerWindowSeconds / renewal⌉ + 1) × rentOf` (every renewal the window can meet);
+the challenge's `minDeposit` plus `(⌈answerWindowSeconds / renewal⌉ + 1) × rentOf` (every renewal the window can meet);
 `held` is `amount` less that rent. The deadline is the call's slot plus `⌈answerWindowSeconds / slotDuration⌉`.
 `openChallenges` counts it.
 
 **`answered`** (method 4): only from a challenge of this bond, once it is answered; `openChallenges` goes down by one.
+
+**Parameters** (`bond::Params`): `u8 1 ‖ u64 releaseDelayMinSeconds ‖ u32 minRentPeriods`. `releaseDelayMinSeconds` ≤
+one year (default 604 800); `minRentPeriods` 1–100 (default 1).
 
 ### The challenge
 
@@ -832,12 +841,16 @@ The challenge's whole balance goes to the caller, and it calls the bond's `answe
 **`settle`** (method 2, anyone): once the finalized slot is past the deadline and it is still open, its whole balance
 goes back to the challenger. A slash for it settles it too.
 
+**Parameters** (`challenge::Params`, read by the bond that opens one): `u8 1 ‖ u64 minDeposit ‖ u64
+answerWindowSeconds`. `minDeposit` 1 to 2⁶³ − 1 (default 100); `answerWindowSeconds` 3 600–2 592 000 (default
+259 200).
+
 ### The distribution
 
 Program `2¹⁶ + 4` (design § 9.5). Code: `program::distribution`. Anyone may make one; a bond's slash does.
 
 **Terms:** `u8 version (1) ‖ Bytes32 root ‖ u64 total (1 to 2⁶³ − 1) ‖ u8 depth ‖ u64 pot`. Creation is refused
-unless `depth` ≤ `log2 distributionShardLeaves`, `held` = `pot`, and `capacity` ≥ `23 + ⌈2^depth / 8⌉`.
+unless `depth` ≤ `log2 shardLeaves`, `held` = `pot`, and `capacity` ≥ `23 + ⌈2^depth / 8⌉`.
 **Storage:** `"claimed"`: leaf `i` is bit `i mod 8` (least first) of byte `⌊i / 8⌋`.
 
 **`claim`** (method 1): `u8 version (1) ‖ u8 form ‖ Bytes32 salt ‖ Bytes32 contentHash ‖ u64 amount ‖ path ‖ …`, the
@@ -847,6 +860,8 @@ and must reach the root and total. Form 1, from an account: `u32 keyIndex`; the 
 u64 destination ‖ LenBytes signature`, the signature `u8 1 ‖ ML-DSA-65` over `"pp-ledger:claim" ‖ 00 ‖ u8 1 ‖
 LenUtf8 networkId ‖ u64 distribution ‖ u64 leafIndex ‖ u64 destination`; the destination is paid. Each leaf once (its
 bit set by a one-byte write); the share is `⌊pot × amount / total⌋`, out of `held`.
+
+**Parameters** (`distribution::Params`): `u8 1 ‖ u64 shardLeaves`. A power of two, 1 to 2²³ (default 2²⁰).
 
 ## Producer statistics
 

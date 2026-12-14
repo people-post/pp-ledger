@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /**
@@ -22,6 +23,28 @@ constexpr uint16_t M_RELEASE = 2;
 constexpr uint16_t M_CHALLENGE = 3;
 /** From a challenge the bond opened, when it is answered. */
 constexpr uint16_t M_ANSWERED = 4;
+
+/** The bond's network parameters (PG030). A member's initial value is a new network's default. */
+struct Params {
+  constexpr static uint8_t VERSION = 1;
+  /** A least release delay of a year at most. */
+  constexpr static uint64_t MAX_RELEASE_DELAY_SECONDS = 365ULL * 24 * 3600;
+  /** Rent periods a bond may be held to give each distribution it makes, at least. */
+  constexpr static uint32_t MAX_MIN_RENT_PERIODS = 100;
+
+  /** The least release delay a bond states, in seconds: a week (PG025). */
+  uint64_t releaseDelayMinSeconds{7ULL * 24 * 3600};
+  /** The least renewal periods of rent a bond gives each distribution it makes (PG013). */
+  uint32_t minRentPeriods{1};
+
+  std::string encode() const;
+  /** Exactly these bytes. */
+  static Roe<Params> decode(std::string_view bytes);
+  /** Within the bounds above. */
+  Roe<void> check() const;
+  /** A name and a value a line, as a person reads them. */
+  std::vector<std::pair<std::string, std::string>> describe() const;
+};
 
 /** The faults a bond can be slashed for (bits of `Terms::faults`; the fault's number in a slash). */
 enum class Fault : uint8_t {
@@ -99,6 +122,9 @@ class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
+  std::string defaultParams() const override;
+  Roe<void> checkParams(std::string_view params) const override;
+  std::vector<std::pair<std::string, std::string>> describeParams(std::string_view params) const override;
 
 private:
   Roe<void> slash(Host& host, std::string_view args) const;

@@ -48,15 +48,9 @@ Network networkOf(const BlockChainConfig& config) {
   Network network;
   network.slotDuration = config.slotDuration;
   network.maxPledges = config.programs.maxPledges;
-  network.seriesMaxKept = config.programs.seriesMaxKept;
-  network.graceMinSeconds = config.programs.graceMinSeconds;
-  network.graceMaxSeconds = config.programs.graceMaxSeconds;
-  network.lateFeeMin = config.programs.lateFeeMin;
-  network.distributionShardLeaves = config.programs.distributionShardLeaves;
-  network.distributionMinRentPeriods = config.programs.distributionMinRentPeriods;
-  network.challengeMinDeposit = config.programs.challengeMinDeposit;
-  network.answerWindowSeconds = config.programs.answerWindowSeconds;
-  network.releaseDelayMinSeconds = config.programs.releaseDelayMinSeconds;
+  for (const auto& entry : config.programs.params) {
+    network.params.emplace(entry.program, entry.bytes);
+  }
   network.renewalSeconds = config.checkpoint.minAgeSeconds;
   network.networkId = config.networkId;
   return network;

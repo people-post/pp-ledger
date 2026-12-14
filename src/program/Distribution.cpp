@@ -1,6 +1,7 @@
 #include "ledger/program/Distribution.h"
 
 #include "ledger/common/Utilities.h"
+#include "ledger/program/BuiltIn.h"
 #include "ledger/program/Bytes.h"
 
 namespace pp::ledger::program::distribution {
@@ -130,7 +131,11 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (t.encode() != creation.account.terms) {
     return refused("A distribution's terms do not read");
   }
-  const uint8_t most = shardDepthOf(creation.network.distributionShardLeaves);
+  auto params = paramsOf<Params>(creation.network, BuiltIn::DISTRIBUTION);
+  if (!params) {
+    return params.error();
+  }
+  const uint8_t most = params.value().shardDepth();
   if (t.depth > most) {
     return refused("A distribution covers a tree of depth " + std::to_string(most) +
                    " at most on this network: a deeper one is split into shards");
@@ -224,6 +229,57 @@ Roe<void> Program::claim(Host& host, std::string_view args) const {
     return held;
   }
   return host.transfer(payee, kNative, share);
+}
+
+uint8_t Params::shardDepth() const {
+  return shardDepthOf(shardLeaves);
+}
+
+std::string Params::encode() const {
+  Writer out;
+  out.u8(VERSION).u64(shardLeaves);
+  return out.take();
+}
+
+Roe<Params> Params::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return refused("The distribution's parameters are of another version: update needed");
+  }
+  Params p;
+  p.shardLeaves = in.u64();
+  if (!in.done()) {
+    return refused("The distribution's parameters do not read");
+  }
+  return p;
+}
+
+Roe<void> Params::check() const {
+  if (shardLeaves < 1 || shardLeaves > MAX_SHARD_LEAVES || (shardLeaves & (shardLeaves - 1)) != 0) {
+    return refused("A distribution covers a power of two of leaves, 1 to " + std::to_string(MAX_SHARD_LEAVES));
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Params::describe() const {
+  return {{"Leaves one distribution covers, most", std::to_string(shardLeaves)}};
+}
+
+std::string Program::defaultParams() const {
+  return Params{}.encode();
+}
+
+Roe<void> Program::checkParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  if (!read) {
+    return read.error();
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
 }
 
 } // namespace pp::ledger::program::distribution

@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 /**
  * The distribution (projects/programs § 9.5): a pot paid out pro rata against a tree's root, each
@@ -15,6 +17,26 @@
 namespace pp::ledger::program::distribution {
 
 constexpr uint16_t M_CLAIM = 1;
+
+/** The distribution's network parameters (PG030). A member's initial value is a new network's default. */
+struct Params {
+  constexpr static uint8_t VERSION = 1;
+  /** A bitmap is one bit a leaf: 2^23 leaves are 1 MiB. */
+  constexpr static uint64_t MAX_SHARD_LEAVES = uint64_t{1} << 23;
+
+  /** The most leaves one distribution covers, a power of two: a deeper tree is split into shards. A 128 KiB bitmap (PG016). */
+  uint64_t shardLeaves{uint64_t{1} << 20};
+
+  /** The depth of a tree of `shardLeaves` leaves. */
+  uint8_t shardDepth() const;
+  std::string encode() const;
+  /** Exactly these bytes. */
+  static Roe<Params> decode(std::string_view bytes);
+  /** Within the bounds above. */
+  Roe<void> check() const;
+  /** A name and a value a line, as a person reads them. */
+  std::vector<std::pair<std::string, std::string>> describe() const;
+};
 
 /** Set at creation, never changed. */
 struct Terms {
@@ -73,6 +95,9 @@ class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
+  std::string defaultParams() const override;
+  Roe<void> checkParams(std::string_view params) const override;
+  std::vector<std::pair<std::string, std::string>> describeParams(std::string_view params) const override;
 
 private:
   Roe<void> claim(Host& host, std::string_view args) const;

@@ -24,10 +24,7 @@ Network testNetwork() {
   Network n;
   n.slotDuration = kSlotDuration;
   n.maxPledges = 4;
-  n.seriesMaxKept = 30;
-  n.graceMinSeconds = 86'400;
-  n.graceMaxSeconds = 7 * 86'400;
-  n.lateFeeMin = 100;
+  n.params[BuiltIn::SERIES] = series::Params{}.encode(); // K 30, grace a day to a week, late fee 1 %
   return n;
 }
 

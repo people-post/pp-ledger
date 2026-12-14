@@ -2,6 +2,7 @@
 
 #include "ledger/chain/Types.h"
 #include "ledger/ledger/AccountIds.h"
+#include "ledger/program/Program.h"
 #include "common/io/Json.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Utilities.h"
@@ -203,15 +204,19 @@ void describeConfig(const BlockChainConfig& c, Summary& s) {
   }
   line("Program call depth, most", c.programs.maxCallDepth);
   line("Pledges per program account, most", c.programs.maxPledges);
-  line("Commitments a series keeps, most", c.programs.seriesMaxKept);
-  line("A series' grace, least (s)", c.programs.graceMinSeconds);
-  line("A series' grace, most (s)", c.programs.graceMaxSeconds);
-  line("A series' late fee, least (parts in 10 000 a day)", c.programs.lateFeeMin);
-  line("Leaves one distribution covers, most", c.programs.distributionShardLeaves);
-  line("Rent periods a bond gives a distribution, least", c.programs.distributionMinRentPeriods);
-  line("A challenge's deposit, least", c.programs.challengeMinDeposit);
-  line("A challenge's answer window (s)", c.programs.answerWindowSeconds);
-  line("A bond's release delay, least (s)", c.programs.releaseDelayMinSeconds);
+  for (const auto& entry : c.programs.params) {
+    // Each program describes its own (PG030); bytes no program here reads show as their size.
+    const program::Program* program = program::Registry::builtIn().find(entry.program);
+    auto described =
+        program ? program->describeParams(entry.bytes) : std::vector<std::pair<std::string, std::string>>{};
+    if (described.empty()) {
+      s.lines.emplace_back("Params, program " + std::to_string(entry.program),
+                           std::to_string(entry.bytes.size()) + " bytes");
+    }
+    for (auto& [name, value] : described) {
+      s.lines.emplace_back(std::move(name), std::move(value));
+    }
+  }
   for (const auto& entry : c.programs.costs) {
     s.lines.emplace_back("Cost, program " + std::to_string(entry.program) + " method " + std::to_string(entry.method),
                          groupDigits(entry.cost));

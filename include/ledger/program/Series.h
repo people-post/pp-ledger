@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /**
@@ -17,6 +18,36 @@
 namespace pp::ledger::program::series {
 
 constexpr uint16_t M_COMMIT = 1;
+
+/**
+ * The series' network parameters (PG030), set by the network's config: bounds a series' terms keep
+ * to. A member's initial value is the default a new network starts with.
+ */
+struct Params {
+  constexpr static uint8_t VERSION = 1;
+  /** A ring is a storage value: 1024 commitments are about 75 KB. */
+  constexpr static uint32_t MAX_KEPT = 1024;
+  /** A grace of a year at most, so a bond is never held up longer. */
+  constexpr static uint64_t MAX_GRACE_SECONDS = 365ULL * 24 * 3600;
+  /** A late fee's parts: 10 000 are all of `held`. */
+  constexpr static uint32_t FEE_PARTS = 10'000;
+
+  /** The most commitments a series keeps (its *K*). */
+  uint32_t maxKept{30};
+  /** A series' `grace`, least and most, in seconds: a day to a week (PG024). */
+  uint64_t graceMinSeconds{24ULL * 3600};
+  uint64_t graceMaxSeconds{7ULL * 24 * 3600};
+  /** The least late fee a series with a bond states, in parts in 10 000 of the bond's `held` a day: 1 % (PG024). */
+  uint32_t lateFeeMin{100};
+
+  std::string encode() const;
+  /** Exactly these bytes. */
+  static Roe<Params> decode(std::string_view bytes);
+  /** Within the bounds above. */
+  Roe<void> check() const;
+  /** A name and a value a line, as a person reads them. */
+  std::vector<std::pair<std::string, std::string>> describe() const;
+};
 
 /** Set at creation, never changed. Times are in slots: the creator converts seconds with `⌈s / slotDuration⌉`. */
 struct Terms {
@@ -136,6 +167,9 @@ class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
+  std::string defaultParams() const override;
+  Roe<void> checkParams(std::string_view params) const override;
+  std::vector<std::pair<std::string, std::string>> describeParams(std::string_view params) const override;
 
 private:
   Roe<void> commit(Host& host, std::string_view args) const;

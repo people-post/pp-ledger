@@ -11,6 +11,7 @@
 #include "ledger/chain/ConfigPolicy.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
 #include "ledger/program/Tree.h"
 #include "ledger/program/Program.h"
@@ -354,18 +355,61 @@ TEST(ProgramConfigTest, ProgramSettingsAreChecked) {
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.maxCallDepth = chain_tx::kMaxProgramCallDepth + 1; }));
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.maxPledges = chain_tx::kMaxProgramPledges + 1; }));
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.costs = {{kProbe, 2, 0}, {kProbe, 1, 5}}; })) << "costs in order";
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.seriesMaxKept = 0; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.seriesMaxKept = chain_tx::kMaxSeriesKept + 1; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.graceMinSeconds = c.graceMaxSeconds + 1; })) << "least above most";
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.graceMaxSeconds = chain_tx::kMaxGraceSeconds + 1; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.lateFeeMin = chain_tx::kLateFeeParts + 1; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.distributionShardLeaves = 3; })) << "a power of two";
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.distributionShardLeaves = chain_tx::kMaxShardLeaves * 2; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.distributionMinRentPeriods = 0; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.challengeMinDeposit = 0; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.answerWindowSeconds = chain_tx::kMinAnswerWindowSeconds - 1; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.answerWindowSeconds = chain_tx::kMaxAnswerWindowSeconds + 1; }));
-  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.releaseDelayMinSeconds = chain_tx::kMaxReleaseDelaySeconds + 1; }));
+  // Each program's parameters are its own bytes, checked by the program (PG030).
+  using program::BuiltIn;
+  namespace series = program::series;
+  namespace bond = program::bond;
+  namespace challenge = program::challenge;
+  namespace distribution = program::distribution;
+  ASSERT_NE(good.paramsOf(BuiltIn::SERIES), nullptr) << "a new network has every program's defaults";
+  EXPECT_EQ(*good.paramsOf(BuiltIn::SERIES), series::Params{}.encode());
+  auto set = [](ProgramsConfig& c, uint64_t id, const std::string& bytes) {
+    for (auto& entry : c.params) {
+      if (entry.program == id) {
+        entry.bytes = bytes;
+      }
+    }
+  };
+  auto seriesWith = [&](const std::function<void(series::Params&)>& change) {
+    return refused([&](ProgramsConfig& c) {
+      series::Params p;
+      change(p);
+      set(c, BuiltIn::SERIES, p.encode());
+    });
+  };
+  EXPECT_TRUE(seriesWith([](series::Params& p) { p.maxKept = 0; }));
+  EXPECT_TRUE(seriesWith([](series::Params& p) { p.maxKept = series::Params::MAX_KEPT + 1; }));
+  EXPECT_TRUE(seriesWith([](series::Params& p) { p.graceMinSeconds = p.graceMaxSeconds + 1; })) << "least above most";
+  EXPECT_TRUE(seriesWith([](series::Params& p) { p.graceMaxSeconds = series::Params::MAX_GRACE_SECONDS + 1; }));
+  EXPECT_TRUE(seriesWith([](series::Params& p) { p.lateFeeMin = series::Params::FEE_PARTS + 1; }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) { set(c, BuiltIn::DISTRIBUTION, distribution::Params{3}.encode()); }))
+      << "a power of two";
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) {
+    set(c, BuiltIn::DISTRIBUTION, distribution::Params{distribution::Params::MAX_SHARD_LEAVES * 2}.encode());
+  }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) { set(c, BuiltIn::BOND, bond::Params{3600, 0}.encode()); }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) {
+    set(c, BuiltIn::BOND, bond::Params{bond::Params::MAX_RELEASE_DELAY_SECONDS + 1, 1}.encode());
+  }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) { set(c, BuiltIn::CHALLENGE, challenge::Params{0, 3600}.encode()); }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) {
+    set(c, BuiltIn::CHALLENGE, challenge::Params{100, challenge::Params::MIN_ANSWER_WINDOW_SECONDS - 1}.encode());
+  }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) {
+    set(c, BuiltIn::CHALLENGE, challenge::Params{100, challenge::Params::MAX_ANSWER_WINDOW_SECONDS + 1}.encode());
+  }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) { set(c, BuiltIn::SERIES, series::Params{}.encode() + "x"); }))
+      << "bytes that don't read";
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) {
+    set(c, BuiltIn::SERIES, "\x02" + series::Params{}.encode().substr(1));
+  })) << "another version";
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { std::swap(c.params[0], c.params[1]); })) << "params in order";
+  EXPECT_TRUE(refused([](ProgramsConfig& c) { c.params.push_back({kProbe + 7, ""}); })) << "a program this node lacks";
+  ProgramsConfig withSeries = good;
+  withSeries.enabled = {BuiltIn::SERIES, kProbe, kUnlisted};
+  EXPECT_TRUE(chain_tx::validatePrograms(withSeries).isOk());
+  withSeries.params.erase(withSeries.params.begin());
+  EXPECT_FALSE(chain_tx::validatePrograms(withSeries).isOk()) << "on, and takes params the config doesn't set";
   EXPECT_TRUE(refused([](ProgramsConfig& c) { c.costs = {{kProbe + 7, 1, 5}}; })) << "a cost for a program not on";
 
   // A change: on stays on, closed stays closed; anything else may move.
@@ -1052,12 +1096,23 @@ Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, 
   return tx;
 }
 
+/** A series' grace from 10 s, two slots. */
+void graceOfTwoSlots(Chain::BlockChainConfig& config) {
+  program::series::Params p;
+  p.graceMinSeconds = 10;
+  for (auto& entry : config.programs.params) {
+    if (entry.program == program::BuiltIn::SERIES) {
+      entry.bytes = p.encode();
+    }
+  }
+}
+
 TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   using program::BuiltIn;
   namespace series = program::series;
   Net net([](Chain::BlockChainConfig& config) {
     config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, kProbe};
-    config.programs.graceMinSeconds = 10; // two slots, so the test's periods stay short
+    graceOfTwoSlots(config);              // so the test's periods stay short
     config.maxCustomMetaSize = 64 * 1024; // a bond's terms carry its ML-DSA keys
   });
   net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
@@ -1134,7 +1189,7 @@ TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAcc
   namespace distribution = program::distribution;
   Net net([](Chain::BlockChainConfig& config) {
     config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::DISTRIBUTION};
-    config.programs.graceMinSeconds = 10;
+    graceOfTwoSlots(config);
     config.maxCustomMetaSize = 64 * 1024; // keys in the bond's terms, statements in a slash
   });
   net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
@@ -1226,7 +1281,7 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
   namespace bond = program::bond;
   Net net([](Chain::BlockChainConfig& config) {
     config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND};
-    config.programs.graceMinSeconds = 10;
+    graceOfTwoSlots(config);
     config.maxCustomMetaSize = 64 * 1024;
   });
   net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());

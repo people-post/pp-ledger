@@ -262,14 +262,19 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (net.slotDuration == 0) {
     return refused("The network states no slot duration");
   }
-  const uint64_t graceLeast = (net.graceMinSeconds + net.slotDuration - 1) / net.slotDuration;
-  const uint64_t graceMost = (net.graceMaxSeconds + net.slotDuration - 1) / net.slotDuration;
+  auto params = paramsOf<Params>(net, BuiltIn::SERIES);
+  if (!params) {
+    return params.error();
+  }
+  const Params& p = params.value();
+  const uint64_t graceLeast = (p.graceMinSeconds + net.slotDuration - 1) / net.slotDuration;
+  const uint64_t graceMost = (p.graceMaxSeconds + net.slotDuration - 1) / net.slotDuration;
   if (t.graceSlots < graceLeast || t.graceSlots > graceMost) {
     return refused("A series' grace is " + std::to_string(graceLeast) + " to " + std::to_string(graceMost) +
                    " slots on this network");
   }
-  if (t.kept == 0 || t.kept > net.seriesMaxKept) {
-    return refused("A series keeps 1 to " + std::to_string(net.seriesMaxKept) + " commitments on this network");
+  if (t.kept == 0 || t.kept > p.maxKept) {
+    return refused("A series keeps 1 to " + std::to_string(p.maxKept) + " commitments on this network");
   }
   if (t.domain.empty()) {
     return refused("A series names the domain of its statements");
@@ -285,8 +290,8 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
     if (t.bond < AccountIds::ID_FIRST_USER || t.bond >= AccountIds::ID_LIMIT) {
       return refused("A series' bond is a program account");
     }
-    if (t.lateFee < net.lateFeeMin || t.lateFee > kPartsPerWhole) {
-      return refused("A series with a bond pays a late fee of " + std::to_string(net.lateFeeMin) + " to " +
+    if (t.lateFee < p.lateFeeMin || t.lateFee > kPartsPerWhole) {
+      return refused("A series with a bond pays a late fee of " + std::to_string(p.lateFeeMin) + " to " +
                      std::to_string(kPartsPerWhole) + " parts in 10 000 a day");
     }
   }
@@ -412,6 +417,66 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   Writer head;
   head.u64(state.next + 1).u8(c.final ? 1 : 0).u64(floor);
   return host.writeStorage(kStateKey, 0, head.bytes());
+}
+
+std::string Params::encode() const {
+  Writer out;
+  out.u8(VERSION).u32(maxKept).u64(graceMinSeconds).u64(graceMaxSeconds).u32(lateFeeMin);
+  return out.take();
+}
+
+Roe<Params> Params::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return refused("The series' parameters are of another version: update needed");
+  }
+  Params p;
+  p.maxKept = in.u32();
+  p.graceMinSeconds = in.u64();
+  p.graceMaxSeconds = in.u64();
+  p.lateFeeMin = in.u32();
+  if (!in.done()) {
+    return refused("The series' parameters do not read");
+  }
+  return p;
+}
+
+Roe<void> Params::check() const {
+  if (maxKept < 1 || maxKept > MAX_KEPT) {
+    return refused("A series keeps 1 to " + std::to_string(MAX_KEPT) + " commitments at most");
+  }
+  if (graceMinSeconds > graceMaxSeconds || graceMaxSeconds > MAX_GRACE_SECONDS) {
+    return refused("A series' grace runs from its least to its most, at most " + std::to_string(MAX_GRACE_SECONDS) +
+                   " s");
+  }
+  if (lateFeeMin > FEE_PARTS) {
+    return refused("A series' least late fee is at most " + std::to_string(FEE_PARTS) + " parts");
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Params::describe() const {
+  return {{"Commitments a series keeps, most", std::to_string(maxKept)},
+          {"A series' grace, least (s)", std::to_string(graceMinSeconds)},
+          {"A series' grace, most (s)", std::to_string(graceMaxSeconds)},
+          {"A series' late fee, least (parts in 10 000 a day)", std::to_string(lateFeeMin)}};
+}
+
+std::string Program::defaultParams() const {
+  return Params{}.encode();
+}
+
+Roe<void> Program::checkParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  if (!read) {
+    return read.error();
+  }
+  return {};
+}
+
+std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+  auto read = readParams<Params>(params);
+  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
 }
 
 } // namespace pp::ledger::program::series

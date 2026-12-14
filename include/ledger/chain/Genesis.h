@@ -86,15 +86,6 @@ inline constexpr uint64_t kRecoveryDelaySeconds = 30ULL * 24 * 60 * 60; ///< abo
 inline constexpr uint64_t kFinalitySeconds = 24ULL * 3600;              ///< a day (FN001)
 inline constexpr uint32_t kProgramCallDepth = 4;                        ///< projects/programs PG005
 inline constexpr uint32_t kProgramMaxPledges = 16;                      ///< projects/programs PG021
-inline constexpr uint32_t kSeriesMaxKept = 30;                          ///< projects/programs § 12
-inline constexpr uint64_t kGraceMinSeconds = 24ULL * 3600;              ///< a day (PG024)
-inline constexpr uint64_t kGraceMaxSeconds = 7ULL * 24 * 3600;          ///< a week (PG024)
-inline constexpr uint32_t kLateFeeMin = 100;                            ///< 1 % of `held` a day (PG024)
-inline constexpr uint64_t kDistributionShardLeaves = 1ULL << 20;        ///< a 128 KiB bitmap (PG016)
-inline constexpr uint32_t kDistributionMinRentPeriods = 1;              ///< PG013
-inline constexpr uint64_t kChallengeMinDeposit = 100;                   ///< 100 × minFeeCoefficients[0] (§ 12)
-inline constexpr uint64_t kAnswerWindowSeconds = 72ULL * 3600;          ///< PG026
-inline constexpr uint64_t kReleaseDelayMinSeconds = 7ULL * 24 * 3600;   ///< a week (PG025)
 /** Genesis miners without a stake share 1/kGenesisMinerStakeShare of the supply. */
 inline constexpr uint64_t kGenesisMinerStakeShare = 10;
 } // namespace defaults
