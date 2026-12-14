@@ -67,6 +67,16 @@ struct ProgramsConfig {
   uint64_t graceMaxSeconds{0};
   /** The least late fee a series with a bond states: parts in 10 000 of the bond's `held` a day. */
   uint32_t lateFeeMin{0};
+  /** The most leaves one distribution covers (a power of two); a deeper tree is split into shards. */
+  uint64_t distributionShardLeaves{0};
+  /** The least renewal periods of rent a bond gives each distribution it makes. */
+  uint32_t distributionMinRentPeriods{0};
+  /** The least deposit a challenge holds, beside its rent, in the native token. */
+  uint64_t challengeMinDeposit{0};
+  /** How long a challenge waits for its answer, in seconds: the same for every challenge. */
+  uint64_t answerWindowSeconds{0};
+  /** The least release delay a bond states, in seconds. */
+  uint64_t releaseDelayMinSeconds{0};
   /** By program, then method, ascending. A method not listed costs no more than its size fee. */
   std::vector<ProgramMethodCost> costs;
 
@@ -79,7 +89,8 @@ struct ProgramsConfig {
   template <typename Archive>
   void serialize(Archive& ar) {
     ar & enabled & closed & maxCallDepth & maxPledges & seriesMaxKept & graceMinSeconds & graceMaxSeconds & lateFeeMin &
-        costs;
+        distributionShardLeaves & distributionMinRentPeriods & challengeMinDeposit & answerWindowSeconds &
+        releaseDelayMinSeconds & costs;
   }
 };
 
@@ -371,6 +382,7 @@ struct GenesisImport {
 struct GenesisAccountMeta {
   // 14: config.finalitySeconds (projects/finality); 15: the account's miner state carries its producer key;
   // 16: config.programs and the wallet's `pledgedTo` (projects/programs)
+  // 17: config.programs gains the series, bond, challenge and distribution limits (still unreleased)
   constexpr static const uint32_t VERSION = 17;
 
   BlockChainConfig config;

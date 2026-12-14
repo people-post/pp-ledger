@@ -71,6 +71,9 @@ struct FakeHost : Host {
   uint64_t value() const override { return value_; }
   Now now() const override { return now_; }
   const Network& network() const override { return network_; }
+  Roe<uint64_t> finalizedSlot() override { return uint64_t{0}; }
+  Roe<std::string> signerKey(uint32_t) override { return Error("no keys here"); }
+  Roe<uint64_t> rentOf(const NewAccount&) override { return uint64_t{1}; }
   const ProgramAccount& state() const override { return account; }
   Roe<AccountView> readAccount(uint64_t accountId) override {
     if (accountId != kBond || bondAccount.program == 0) {

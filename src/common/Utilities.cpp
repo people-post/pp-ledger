@@ -159,6 +159,15 @@ std::string sha256Raw(const std::string& input) {
   return std::string(reinterpret_cast<const char*>(hash), crypto_hash_sha256_BYTES);
 }
 
+std::string accountIdOf(const std::string& publicKey) {
+  unsigned char hash[crypto_generichash_BYTES]; // 32: BLAKE2b-256
+  if (crypto_generichash(hash, sizeof hash, reinterpret_cast<const unsigned char*>(publicKey.data()), publicKey.size(),
+                         nullptr, 0) != 0) {
+    throw std::runtime_error("crypto_generichash failed");
+  }
+  return std::string(reinterpret_cast<const char*>(hash), sizeof hash);
+}
+
 std::string hexEncode(const std::string& data) {
   std::stringstream ss;
   for (unsigned char c : data) {

@@ -53,7 +53,12 @@ std::ostream& operator<<(std::ostream& os, const BlockChainConfig& config) {
      << utl::join(config.programs.closed, ", ") << "], maxCallDepth: " << config.programs.maxCallDepth
      << ", maxPledges: " << config.programs.maxPledges << ", seriesMaxKept: " << config.programs.seriesMaxKept
      << ", grace: " << config.programs.graceMinSeconds << "-" << config.programs.graceMaxSeconds
-     << " s, lateFeeMin: " << config.programs.lateFeeMin << ", costs: " << config.programs.costs.size() << "}}";
+     << " s, lateFeeMin: " << config.programs.lateFeeMin
+     << ", distributionShardLeaves: " << config.programs.distributionShardLeaves
+     << ", distributionMinRentPeriods: " << config.programs.distributionMinRentPeriods
+     << ", challengeMinDeposit: " << config.programs.challengeMinDeposit
+     << ", answerWindowSeconds: " << config.programs.answerWindowSeconds
+     << ", releaseDelayMinSeconds: " << config.programs.releaseDelayMinSeconds << ", costs: " << config.programs.costs.size() << "}}";
   return os;
 }
 

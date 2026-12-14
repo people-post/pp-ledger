@@ -48,6 +48,9 @@ public:
   uint64_t value() const override { return 0; }
   Now now() const override { return {}; }
   const Network& network() const override { return network_; }
+  Roe<uint64_t> finalizedSlot() override { return uint64_t{0}; }
+  Roe<std::string> signerKey(uint32_t) override { return Error("no keys here"); }
+  Roe<uint64_t> rentOf(const NewAccount&) override { return uint64_t{1}; }
   const ProgramAccount& state() const override { return account; }
   Roe<AccountView> readAccount(uint64_t accountId) override {
     return Error(1, "Account not found: " + std::to_string(accountId));

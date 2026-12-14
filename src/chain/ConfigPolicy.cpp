@@ -87,6 +87,24 @@ Roe<void> validatePrograms(const ProgramsConfig& programs) {
   if (programs.lateFeeMin > kLateFeeParts) {
     return invalid("lateFeeMin must be at most " + std::to_string(kLateFeeParts) + " (all of `held` a day)");
   }
+  const uint64_t shard = programs.distributionShardLeaves;
+  if (shard < 1 || shard > kMaxShardLeaves || (shard & (shard - 1)) != 0) {
+    return invalid("distributionShardLeaves must be a power of two from 1 to " + std::to_string(kMaxShardLeaves));
+  }
+  if (programs.distributionMinRentPeriods < 1 || programs.distributionMinRentPeriods > kMaxDistributionRentPeriods) {
+    return invalid("distributionMinRentPeriods must be between 1 and " + std::to_string(kMaxDistributionRentPeriods));
+  }
+  if (programs.challengeMinDeposit < 1 ||
+      programs.challengeMinDeposit > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+    return invalid("challengeMinDeposit must be at least 1 and within int64_t");
+  }
+  if (programs.answerWindowSeconds < kMinAnswerWindowSeconds || programs.answerWindowSeconds > kMaxAnswerWindowSeconds) {
+    return invalid("answerWindowSeconds must be between " + std::to_string(kMinAnswerWindowSeconds) + " and " +
+                   std::to_string(kMaxAnswerWindowSeconds));
+  }
+  if (programs.releaseDelayMinSeconds > kMaxReleaseDelaySeconds) {
+    return invalid("releaseDelayMinSeconds must be at most " + std::to_string(kMaxReleaseDelaySeconds));
+  }
   for (size_t i = 0; i < programs.costs.size(); ++i) {
     const ProgramMethodCost& entry = programs.costs[i];
     if (!programs.isEnabled(entry.program)) {

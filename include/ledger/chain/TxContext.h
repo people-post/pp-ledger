@@ -104,6 +104,8 @@ struct BufferApplyContext {
    * alone by every other record; null when the caller keeps the record as it is.
    */
   std::string* completedData{nullptr};
+  /** The record being applied, its signatures checked (RecordHandler sets it). */
+  const Ledger::Record* record{nullptr};
 };
 
 /** Committed-chain (block replay) path after signature validation. */
@@ -113,6 +115,8 @@ struct BlockApplyContext {
   uint64_t blockSlot{0};
   uint64_t slotLeaderId{0};
   chain_block::BlockAdmissionMode admissionMode{chain_block::BlockAdmissionMode::Full};
+  /** The record being applied, its signatures checked (RecordHandler sets it). */
+  const Ledger::Record* record{nullptr};
 };
 
 } // namespace pp::ledger

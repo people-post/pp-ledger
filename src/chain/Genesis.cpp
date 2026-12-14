@@ -142,6 +142,11 @@ ProgramsConfig defaultPrograms() {
   programs.graceMinSeconds = defaults::kGraceMinSeconds;
   programs.graceMaxSeconds = defaults::kGraceMaxSeconds;
   programs.lateFeeMin = defaults::kLateFeeMin;
+  programs.distributionShardLeaves = defaults::kDistributionShardLeaves;
+  programs.distributionMinRentPeriods = defaults::kDistributionMinRentPeriods;
+  programs.challengeMinDeposit = defaults::kChallengeMinDeposit;
+  programs.answerWindowSeconds = defaults::kAnswerWindowSeconds;
+  programs.releaseDelayMinSeconds = defaults::kReleaseDelayMinSeconds;
   return programs;
 }
 

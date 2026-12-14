@@ -34,11 +34,76 @@ chain_tx::Roe<void> checkProgramsOpen(const TxContext& ctx, uint16_t type, uint6
   return {};
 }
 
+/**
+ * The slot of the highest block below `blockId` whose `finalAt` is at or before `slotStart` (0 when
+ * none is): `finalAt` never falls along the chain (FN007), so the final blocks are a prefix.
+ */
+chain_tx::Roe<uint64_t> finalizedSlotBelow(const Ledger& ledger, uint64_t blockId, int64_t slotStart) {
+  const uint64_t first = ledger.getStartingBlockId();
+  if (blockId <= first) {
+    return uint64_t{0};
+  }
+  auto read = [&](uint64_t id) -> chain_tx::Roe<Ledger::Block> {
+    auto node = ledger.readBlock(id);
+    if (!node) {
+      return chain_tx::TxError(chain_err::E_TX_PROGRAM,
+                               "Block " + std::to_string(id) + " can't be read for finality: " + node.error().message);
+    }
+    return node.value().block;
+  };
+  auto lowest = read(first);
+  if (!lowest) {
+    return lowest.error();
+  }
+  if (lowest.value().finalAt > slotStart) {
+    return uint64_t{0};
+  }
+  uint64_t lo = first, hi = blockId - 1;
+  while (lo < hi) {
+    const uint64_t mid = lo + (hi - lo + 1) / 2;
+    auto b = read(mid);
+    if (!b) {
+      return b.error();
+    }
+    if (b.value().finalAt <= slotStart) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  auto found = read(lo);
+  if (!found) {
+    return found.error();
+  }
+  return found.value().slot;
+}
+
+/**
+ * What a program running in block `blockId` at `slot` sees. With `record`, the call's signer is
+ * `signer`, and a key signed when one of the record's signatures verifies under it.
+ */
 program::Scope scopeOf(const TxContext& ctx, AccountBuffer& bank, const AccountBuffer* committed, uint64_t blockId,
-                       uint64_t slot) {
-  return program::Scope{
-      ctx.optChainConfig.value(), *ctx.programs, bank, committed,
-      program::Now{blockId, slot, ctx.consensus.getSlotStartTime(slot), ctx.consensus.getEpochFromSlot(slot)}};
+                       uint64_t slot, const Ledger::Record* record = nullptr, uint64_t signer = 0) {
+  const int64_t slotStart = ctx.consensus.getSlotStartTime(slot);
+  program::Scope scope{ctx.optChainConfig.value(), *ctx.programs, bank, committed,
+                       program::Now{blockId, slot, slotStart, ctx.consensus.getEpochFromSlot(slot)}};
+  scope.finalizedSlot = [&ctx, blockId, slotStart]() { return finalizedSlotBelow(ctx.ledger, blockId, slotStart); };
+  if (record != nullptr) {
+    scope.signedBy = [&ctx, &bank, record, signer](const std::string& publicKey) {
+      const auto account = bank.getAccount(signer);
+      if (!account) {
+        return false;
+      }
+      const std::string message = record->signingMessage(ctx.optChainConfig.value().networkId);
+      for (const std::string& signature : record->signatures) {
+        if (ctx.crypto.verify(account.value().wallet.keyType, publicKey, message, signature)) {
+          return true;
+        }
+      }
+      return false;
+    };
+  }
+  return scope;
 }
 
 ProgramAccount attachmentOf(const Ledger::TxProgramCreate& tx) {
@@ -254,7 +319,7 @@ chain_tx::Roe<void> ProgramCallTxHandler::applyBuffer(const Ledger::TypedTx& tx,
     return seeded;
   }
   // Whatever the record carries, a draft runs the call on its own state: the effects are this run's.
-  auto ran = run(call, c.ctx, bank, &c.ctx.bank, c.blockId, c.effectiveSlot);
+  auto ran = run(call, c.ctx, bank, &c.ctx.bank, c.blockId, c.effectiveSlot, c.record);
   if (!ran) {
     return ran.error();
   }
@@ -286,7 +351,7 @@ chain_tx::Roe<void> ProgramCallTxHandler::applyBlock(const Ledger::TypedTx& tx, 
   if (!chain_block::admissionTxStrict(c.admissionMode)) {
     return applyRecorded(call, bank, c.blockId);
   }
-  auto ran = run(call, c.ctx, bank, nullptr, c.blockId, c.blockSlot);
+  auto ran = run(call, c.ctx, bank, nullptr, c.blockId, c.blockSlot, c.record);
   if (!ran) {
     return ran.error();
   }
@@ -299,8 +364,9 @@ chain_tx::Roe<void> ProgramCallTxHandler::applyBlock(const Ledger::TypedTx& tx, 
 
 chain_tx::Roe<Ledger::TxProgramCall> ProgramCallTxHandler::run(const Ledger::TxProgramCall& tx, const TxContext& ctx,
                                                                AccountBuffer& bank, const AccountBuffer* committed,
-                                                               uint64_t blockId, uint64_t slot) const {
-  const program::Scope scope = scopeOf(ctx, bank, committed, blockId, slot);
+                                                               uint64_t blockId, uint64_t slot,
+                                                               const Ledger::Record* record) const {
+  const program::Scope scope = scopeOf(ctx, bank, committed, blockId, slot, record, tx.fromWalletId);
   // The fee first: the signer's own, whatever the call does with the rest of its balance.
   if (tx.fee > kMaxAmount) {
     return chain_tx::TxError(chain_err::E_TX_FEE, "Fee exceeds int64_t range");

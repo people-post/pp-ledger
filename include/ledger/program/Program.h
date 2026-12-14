@@ -59,6 +59,20 @@ struct Network {
   uint64_t graceMaxSeconds{0};
   /** The least `lateFee` a series with a bond states, in parts in 10 000 of the bond's `held` a day. */
   uint32_t lateFeeMin{0};
+  /** The most leaves one distribution covers: a power of two. */
+  uint64_t distributionShardLeaves{0};
+  /** The least renewal periods of rent a bond gives each distribution it makes. */
+  uint32_t distributionMinRentPeriods{0};
+  /** The least deposit a challenge holds, beside its rent. */
+  uint64_t challengeMinDeposit{0};
+  /** How long a challenge waits for its answer, in seconds. */
+  uint64_t answerWindowSeconds{0};
+  /** The least release delay a bond states, in seconds. */
+  uint64_t releaseDelayMinSeconds{0};
+  /** How often an account renews and pays its rent, in seconds (the checkpoint's least age). */
+  uint64_t renewalSeconds{0};
+  /** The network a signature binds to. */
+  std::string networkId;
 };
 
 /** An account as a program reads it: current state only. */
@@ -107,6 +121,19 @@ public:
   virtual uint64_t value() const = 0;
   virtual Now now() const = 0;
   virtual const Network& network() const = 0;
+  /**
+   * The finalized slot, as the chain's headers say (never a node's clock): the slot of the highest
+   * block whose `finalAt` is at or before the start of the slot `now()` names; 0 when none is. A limit
+   * this slot has passed can no longer move by a rewind.
+   */
+  virtual Roe<uint64_t> finalizedSlot() = 0;
+  /**
+   * Key `index` of the transaction's signer, when that key signed this transaction: refused for a key
+   * the signer's account doesn't have, or one whose signature the record doesn't carry.
+   */
+  virtual Roe<std::string> signerKey(uint32_t index) = 0;
+  /** What one renewal period of `account`'s rent costs, as the network charges it. */
+  virtual Roe<uint64_t> rentOf(const NewAccount& account) = 0;
 
   /** The running account's own program fields, as the call has left them so far. */
   virtual const ProgramAccount& state() const = 0;

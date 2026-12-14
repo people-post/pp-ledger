@@ -57,7 +57,8 @@ public:
 private:
   /** Runs the call on `bank` after taking its fee; the transaction as a block carries it. */
   chain_tx::Roe<Ledger::TxProgramCall> run(const Ledger::TxProgramCall& tx, const TxContext& ctx, AccountBuffer& bank,
-                                           const AccountBuffer* committed, uint64_t blockId, uint64_t slot) const;
+                                           const AccountBuffer* committed, uint64_t blockId, uint64_t slot,
+                                           const Ledger::Record* record) const;
   chain_tx::Roe<void> applyRecorded(const Ledger::TxProgramCall& tx, AccountBuffer& bank, uint64_t blockId) const;
 };
 

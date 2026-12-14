@@ -55,6 +55,15 @@ inline constexpr uint32_t kMaxSeriesKept = 1024;
 inline constexpr uint64_t kMaxGraceSeconds = 365ULL * 24 * 3600;
 /** A late fee's parts: 10 000 are all of `held`. */
 inline constexpr uint32_t kLateFeeParts = 10'000;
+/** A distribution's bitmap is one bit a leaf: 2^23 leaves are 1 MiB. */
+inline constexpr uint64_t kMaxShardLeaves = uint64_t{1} << 23;
+/** Rent periods a bond may be held to give a distribution, at least. */
+inline constexpr uint32_t kMaxDistributionRentPeriods = 100;
+/** A challenge's answer window: an hour to 30 days. */
+inline constexpr uint64_t kMinAnswerWindowSeconds = 3600;
+inline constexpr uint64_t kMaxAnswerWindowSeconds = 30ULL * 24 * 3600;
+/** A bond's least release delay: a year at most. */
+inline constexpr uint64_t kMaxReleaseDelaySeconds = 365ULL * 24 * 3600;
 
 /**
  * Program settings, at genesis init and in every T_CONFIG (projects/programs): `enabled` ascending
