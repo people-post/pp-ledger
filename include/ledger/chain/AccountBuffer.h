@@ -1,7 +1,7 @@
 #ifndef PP_LEDGER_ACCOUNT_BUFFER_H
 #define PP_LEDGER_ACCOUNT_BUFFER_H
 
-#include "ledger/client/AccountIds.h"
+#include "ledger/ledger/AccountIds.h"
 #include "ledger/client/Client.h"
 #include "ledger/consensus/SlotCommittee.h"
 #include "ledger/chain/AccountStateTree.h"
@@ -28,7 +28,7 @@ namespace pp::ledger {
  */
 class AccountBuffer {
 public:
-  // Well-known account IDs (defined in client/AccountIds.h)
+  // Well-known account IDs (defined in ledger/AccountIds.h)
   constexpr static uint64_t ID_GENESIS = AccountIds::ID_GENESIS;
   constexpr static uint64_t ID_FEE = AccountIds::ID_FEE;
   constexpr static uint64_t ID_RESERVE = AccountIds::ID_RESERVE;
