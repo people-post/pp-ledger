@@ -23,8 +23,8 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   leaves and its equivocation, the owner's authorization, `holds` answers that need it, the salt chain and target
   periods, the hold leaf and its claim, pp-client commands
 - [ ] **pg6** The vault ([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)):
-  deposits, withdrawals and returns, payouts gated by commitment, delay and standing, the freeze, the period's cap
-  (PG037), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal
+  deposits, withdrawals and returns, payouts gated by commitment, delay and standing, the period's cap
+  (PG037), settlement after a slash (PG038), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal
 - [ ] **pg7** Docs: WIRE_SCHEMA sections, this project closed into `docs/contracts/`
 - [ ] **pg8** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
   it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25
