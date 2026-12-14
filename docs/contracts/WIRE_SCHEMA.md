@@ -670,7 +670,7 @@ program ids are `[2¹⁶, 2²⁰)`; `closed` within `enabled`), `maxCallDepth` (
 (`uint32`, ≤ 1024, default 16), `costs` (`{program, method, cost}[]`, by program then method). A `T_CONFIG` never
 takes a program out of `enabled` or `closed` (`chain_tx::validatePrograms`, `validateProgramsChange`).
 
-Code: `ProgramAccount`, `program::Host` / `Program` / `Registry` (`ledger/chain/Program.h`), `ProgramEngine`,
+Code: `ProgramAccount`, `program::Host` / `Program` / `Registry` (`ledger/program/Program.h`, the `pp_program` library), `ProgramEngine`,
 `ProgramTxHandler`, `EndUserTxHandler`.
 
 ## Producer statistics

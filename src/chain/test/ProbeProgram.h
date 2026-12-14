@@ -4,7 +4,7 @@
 
 #include "ledger/chain/AccountBuffer.h"
 #include "ledger/chain/ErrorCodes.h"
-#include "ledger/chain/Program.h"
+#include "ledger/program/Program.h"
 #include "ledger/client/AccountIds.h"
 #include "ledger/common/BinaryPack.hpp"
 
@@ -122,14 +122,14 @@ struct IdArg {
 /** One method per host function, and nothing of its own. */
 class Probe final : public program::Program {
 public:
-  chain_tx::Roe<void> checkCreate(const program::Creation& creation) const override {
+  program::Roe<void> checkCreate(const program::Creation& creation) const override {
     if (creation.account.terms == "refuse") {
       return refused("the probe refuses these terms");
     }
     return {};
   }
 
-  chain_tx::Roe<void> call(program::Host& host, uint16_t method, std::string_view args) const override {
+  program::Roe<void> call(program::Host& host, uint16_t method, std::string_view args) const override {
     const std::string raw(args);
     switch (method) {
       case M_PUT: {
@@ -206,8 +206,8 @@ public:
   }
 
 private:
-  static chain_tx::TxError refused(const std::string& why) { return chain_tx::TxError(chain_err::E_TX_PROGRAM, why); }
-  static chain_tx::TxError badArgs() { return refused("the probe's arguments do not read"); }
+  static program::Error refused(const std::string& why) { return program::Error(why); }
+  static program::Error badArgs() { return refused("the probe's arguments do not read"); }
 };
 
 } // namespace pp::ledger::chain_test

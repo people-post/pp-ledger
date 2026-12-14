@@ -2,7 +2,7 @@
 // A program account's attachment (projects/programs DESIGN § 2): what an account that runs a program
 // holds beside its balances. Pure data, like Account.h.
 
-#include "ledger/client/AccountIds.h"
+#include "ledger/ledger/AccountIds.h"
 
 #include <cstdint>
 #include <map>

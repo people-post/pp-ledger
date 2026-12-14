@@ -1,8 +1,9 @@
 #ifndef PP_LEDGER_PROGRAM_H
 #define PP_LEDGER_PROGRAM_H
 
-#include "ledger/chain/TxError.h"
-#include "ledger/client/Client.h"
+#include "common/ResultOrError.hpp"
+#include "ledger/ledger/Account.h"
+#include "ledger/ledger/AccountIds.h"
 #include "ledger/ledger/ProgramAccount.h"
 
 #include <cstdint>
@@ -16,8 +17,23 @@
  * The program slot (projects/programs DESIGN § 5): what a program is to the ledger, and the host
  * functions, which are all a program reaches the ledger through (PG004). A built-in program is code
  * in the node behind this interface; a contract engine later runs behind the same one.
+ *
+ * This library knows the ledger's stored formats and nothing of the chain: a program cannot name the
+ * accounts' buffer, a block or the network, only `Host`. The chain runs programs (its engine and its
+ * two transaction handlers); it is not theirs to reach.
  */
 namespace pp::ledger::program {
+
+/**
+ * Why a program, or a host function, said no. A program gives a message; a host function's error
+ * also carries the ledger's code, which is kept when the program passes it on.
+ */
+struct Error : RoeErrorBase {
+  using RoeErrorBase::RoeErrorBase;
+};
+
+template <typename T>
+using Roe = ResultOrError<T, Error>;
 
 /** The block a call runs in: every deadline is read against it, lazily (PG014). */
 struct Now {
@@ -31,7 +47,7 @@ struct Now {
 /** An account as a program reads it: current state only. */
 struct AccountView {
   /** Its keys, balances and `pledgedTo`. */
-  Client::Wallet wallet;
+  Wallet wallet;
   /** A program account's program, terms, `held`, pledges and storage; none for any other account. */
   std::shared_ptr<const ProgramAccount> program;
 };
@@ -77,33 +93,33 @@ public:
   /** The running account's own program fields, as the call has left them so far. */
   virtual const ProgramAccount& state() const = 0;
   /** Any account, as the transaction has left it so far. */
-  virtual chain_tx::Roe<AccountView> readAccount(uint64_t accountId) = 0;
+  virtual Roe<AccountView> readAccount(uint64_t accountId) = 0;
   /** The accounts pledged to the running account (each names it back), ascending. */
-  virtual chain_tx::Roe<std::vector<Pledge>> pledges() = 0;
+  virtual Roe<std::vector<Pledge>> pledges() = 0;
 
   /** Moves the running account's tokens to an account that exists; never its `held` native balance. */
-  virtual chain_tx::Roe<void> transfer(uint64_t toAccountId, uint64_t tokenId, uint64_t amount) = 0;
+  virtual Roe<void> transfer(uint64_t toAccountId, uint64_t tokenId, uint64_t amount) = 0;
   /** The running account's `held`: at most its native balance. */
-  virtual chain_tx::Roe<void> setHeld(uint64_t held) = 0;
+  virtual Roe<void> setHeld(uint64_t held) = 0;
   /** Writes a range of the running account's storage (`ProgramAccount::write`), within its capacity. */
-  virtual chain_tx::Roe<void> writeStorage(std::string_view key, uint64_t offset, std::string_view bytes) = 0;
+  virtual Roe<void> writeStorage(std::string_view key, uint64_t offset, std::string_view bytes) = 0;
   /**
    * Creates a program account at the next id the transaction named, funded from the running account,
    * which is its creator. The id.
    */
-  virtual chain_tx::Roe<uint64_t> create(const NewAccount& account) = 0;
+  virtual Roe<uint64_t> create(const NewAccount& account) = 0;
   /**
    * Calls another program account's method, paying `value` native tokens into it first. The callee
    * sees the running account as its caller. Refused for an account already running in this
    * transaction (no re-entry) and past the network's call depth.
    */
-  virtual chain_tx::Roe<void> call(uint64_t accountId, uint16_t method, std::string_view args, uint64_t value) = 0;
+  virtual Roe<void> call(uint64_t accountId, uint16_t method, std::string_view args, uint64_t value) = 0;
   /**
    * The signer's pledge: to the running account, or cleared. Only when the signer called directly:
    * its signature is its consent. Setting needs the signer to be an ordinary account with no pledge
    * that counts, and room in the running account (its capacity, the network's `maxPledges`).
    */
-  virtual chain_tx::Roe<void> setPledge(bool pledged) = 0;
+  virtual Roe<void> setPledge(bool pledged) = 0;
 };
 
 /** What a program is asked before an account running it is made. */
@@ -124,9 +140,9 @@ class Program {
 public:
   virtual ~Program() = default;
   /** May this account be made? Its terms, capacity and funding, and who makes it. Changes nothing. */
-  virtual chain_tx::Roe<void> checkCreate(const Creation& creation) const = 0;
+  virtual Roe<void> checkCreate(const Creation& creation) const = 0;
   /** Runs `method`; an unknown method is an error. */
-  virtual chain_tx::Roe<void> call(Host& host, uint16_t method, std::string_view args) const = 0;
+  virtual Roe<void> call(Host& host, uint16_t method, std::string_view args) const = 0;
 };
 
 /** The programs a node can run, by id. A network runs the ones its config switches on. */

@@ -20,6 +20,7 @@ flowchart TD
 
     subgraph services[" "]
         client["client"]
+        program["program"]
         chain["chain"]
     end
 
@@ -41,8 +42,12 @@ flowchart TD
     client --> network
     client -.-> consensus
 
+    program --> lib
+    program --> ledger
+
     chain --> lib
     chain --> ledger
+    chain --> program
     chain --> client
     chain --> consensus
     chain --> network
@@ -72,6 +77,7 @@ flowchart TD
 **Notes**
 
 - **`chain`** is the `pp_chain` static library: `Chain`, `AccountBuffer`, transaction helper modules (`ChainTx*`), and `Genesis` (block 0's records from a plan, for the beacon's init and an offline-signed genesis). Its data types (`Types.h`: chain config, genesis meta, beacon certificate, recovery announcement) are `pp_chain_types`, which links only `lib` and `ledger` — no network code.
+- **`program`** is `pp_program`: what a program is to the ledger (`program::Program`), the host functions it reaches the ledger through (`program::Host`) and the programs a node can run (`program::Registry`); the built-in programs join it ([projects/programs](../../projects/programs/DESIGN.md)). It links `lib` and `ledger` only, and `scripts/check/check_includes.sh` holds its includes to those two and itself: a program cannot name the accounts' buffer, a block or the network. Running programs is the chain's (`ProgramEngine`, `ProgramTxHandler` in `src/chain`), which implements `Host` over its account state. A program account's stored form (`ProgramAccount`) is in `ledger`, with the other account types.
 - **`operation`** is `pp_operation`: operation files ([OPERATION_FILE.md](../contracts/OPERATION_FILE.md)). It links `pp_chain_types`, `ledger` and `lib` only, so an offline signer needs no network code. Account state types (`UserAccount`, `Wallet`, `MinerState`) live in `ledger` (`Account.h`) for the same reason; `Client` keeps aliases.
 - **`server`** still links `lib`, `ledger`, `client`, `consensus`, and `network` directly because Beacon / Miner / Relay code includes those headers for AMP and consensus types, in addition to linking **`pp_chain`** for chain state and validation.
 
@@ -105,6 +111,7 @@ and cpp-httplib keep their own (`<CLI/CLI.hpp>`, `<httplib.h>`). `scripts/check/
 |----------|----------------|---------|
 | `src/chain/test/` | `pp_chain`, gtest | `test_chain`, `test_account_buffer` |
 | `src/operation/test/` | `pp_operation`, gtest | `test_operation` (links no network code) |
+| `src/program/test/` | `pp_program`, gtest | `test_program`: a program run behind a host made in the test (no chain) |
 
 Other component tests remain under their folders (e.g. `src/common/test`, `src/ledger/test`, `src/network/test`).
 
@@ -115,7 +122,8 @@ Other component tests remain under their folders (e.g. `src/common/test`, `src/l
 | **1 – Base** | `common` | — |
 | **2 – Core** | `consensus`, `network`, `ledger` | `common` |
 | **3 – Client API** | `client` | `common` + core; also uses `consensus` (types, no link) |
-| **4 – Chain domain** | `chain` | `common`, `ledger`, `client`, `consensus`, `network` |
+| **3 – Programs** | `program` | `common`, `ledger` |
+| **4 – Chain domain** | `chain` | `common`, `ledger`, `program`, `client`, `consensus`, `network` |
 | **5 – Servers** | `server` | `chain` and the same core/client stack as before (direct links plus `pp_chain`) |
 | **6 – Entrypoints** | `app` | `common`, `server`; some executables also use `client`, `ledger`, `consensus` as needed |
 
@@ -128,7 +136,8 @@ Other component tests remain under their folders (e.g. `src/common/test`, `src/l
 | **network** | common | AMP ledger RPC: AmpHost (LedgerAmpRuntime, HostedAmpRuntime), AmpLedgerServer, ServerAmpSupport, NetworkTuning |
 | **ledger** | common | Ledger, DirStore, FileStore, FileDirStore, VolumeStore |
 | **client** | common, ledger, network | Client; also includes `consensus/Types.hpp` (no `pp_consensus` link in CMake) |
-| **chain** | common, ledger, client, consensus, network | `pp_chain`: Chain, AccountBuffer, `Tx*`, handler interface; `pp_chain_types` (Types) links common and ledger only |
+| **program** | common, ledger | `pp_program`: Program, Host, Registry, and the built-in programs |
+| **chain** | common, ledger, program, client, consensus, network | `pp_chain`: Chain, AccountBuffer, `Tx*`, handler interface, the program engine; `pp_chain_types` (Types) links common and ledger only |
 | **operation** | common, ledger, chain (`pp_chain_types` only) | `pp_operation`: operation files — build, read, sign, merge, summarize |
 | **server** | common, ledger, client, consensus, network, **chain** | Beacon, Miner, Relay, `Server*` facades (Chain comes from `pp_chain`) |
 | **app** | common, server, chain | `pp-beacon`, `pp-relay`, `pp-miner` link `pp_server`; `pp-client` links `pp_client`, `pp_ledger`, `pp_operation`; `pp-http` links `pp_client` and `pp_chain` (decoding) |
@@ -142,9 +151,10 @@ The root `CMakeLists.txt` adds `src/`, and `src/CMakeLists.txt` adds subdirector
 3. `src/network`
 4. `src/client`
 5. `src/ledger`
-6. **`src/chain`**
-7. `src/operation`
-8. `src/server`
-9. `src/app`
+6. `src/program`
+7. **`src/chain`**
+8. `src/operation`
+9. `src/server`
+10. `src/app`
 
 This order respects the folder dependency graph above (`chain` before `server`).

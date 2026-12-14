@@ -9,13 +9,16 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <type_traits>
 
 namespace pp::ledger::program {
 
 namespace {
 
-using chain_tx::Roe;
 using chain_tx::TxError;
+/** The chain's result. `Roe` here is the program's: what a host function gives a program. */
+template <typename T>
+using TxRoe = chain_tx::Roe<T>;
 
 constexpr uint64_t kNative = AccountBuffer::ID_GENESIS;
 constexpr uint64_t kMaxAmount = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
@@ -24,7 +27,16 @@ TxError failed(const std::string& why) {
   return TxError(chain_err::E_TX_PROGRAM, why);
 }
 
-Roe<void> fromBuffer(const AccountBuffer::Roe<void>& result, const std::string& what) {
+/** A program's refusal as the transaction's: the ledger's code where a host function gave one. */
+TxError fromProgram(const Error& error) {
+  return TxError(error.code < 0 ? chain_err::E_TX_PROGRAM : error.code, error.message);
+}
+
+Error toProgram(const TxError& error) {
+  return Error(error.code, error.message);
+}
+
+TxRoe<void> fromBuffer(const AccountBuffer::Roe<void>& result, const std::string& what) {
   if (!result) {
     return failed(what + ": " + result.error().message);
   }
@@ -44,7 +56,7 @@ class Engine {
 public:
   Engine(const Scope& scope, const CallInput& input) : scope_(scope), input_(input) {}
 
-  Roe<CallOutput> run();
+  TxRoe<CallOutput> run();
 
   const Scope& scope() const { return scope_; }
   uint64_t signer() const { return input_.signer; }
@@ -55,9 +67,9 @@ public:
   ProgramAccount& ownState(uint64_t self);
   Ledger::ProgramEffects::Account& touch(uint64_t id);
 
-  Roe<void> move(uint64_t from, uint64_t to, uint64_t tokenId, uint64_t amount);
-  Roe<void> invoke(const Frame& frame, uint16_t method, std::string_view args);
-  Roe<uint64_t> create(uint64_t creator, const NewAccount& account);
+  TxRoe<void> move(uint64_t from, uint64_t to, uint64_t tokenId, uint64_t amount);
+  TxRoe<void> invoke(const Frame& frame, uint16_t method, std::string_view args);
+  TxRoe<uint64_t> create(uint64_t creator, const NewAccount& account);
   /** `accountId` is pledged to `programAccountId`, and that account lists it. */
   bool pledgeCounts(uint64_t accountId, uint64_t programAccountId);
   /**
@@ -65,16 +77,23 @@ public:
    * transaction, whatever the program does with the error: it may have been part done.
    */
   template <typename T>
-  Roe<T> changed(Roe<T> result) {
-    if (!result && !failure_) {
-      failure_ = result.error();
+  Roe<T> changed(const TxRoe<T>& result) {
+    if (!result) {
+      if (!failure_) {
+        failure_ = result.error();
+      }
+      return toProgram(result.error());
     }
-    return result;
+    if constexpr (std::is_void_v<T>) {
+      return {};
+    } else {
+      return result.value();
+    }
   }
 
 private:
-  Roe<void> charge(uint64_t amount);
-  Roe<void> addDelta(uint64_t id, uint64_t tokenId, int64_t delta);
+  TxRoe<void> charge(uint64_t amount);
+  TxRoe<void> addDelta(uint64_t id, uint64_t tokenId, int64_t delta);
 
   const Scope& scope_;
   const CallInput& input_;
@@ -104,7 +123,7 @@ public:
 
   Roe<AccountView> readAccount(uint64_t accountId) override {
     if (!holdAccount(engine_.scope(), accountId)) {
-      return TxError(chain_err::E_ACCOUNT_NOT_FOUND, "Account not found: " + std::to_string(accountId));
+      return Error(chain_err::E_ACCOUNT_NOT_FOUND, "Account not found: " + std::to_string(accountId));
     }
     // Held by name: getAccount gives a copy, and a reference into a temporary would dangle.
     const auto found = engine_.scope().bank.getAccount(accountId);
@@ -150,7 +169,7 @@ public:
   Roe<void> setPledge(bool pledged) override { return engine_.changed(doSetPledge(pledged)); }
 
 private:
-  Roe<void> doSetHeld(uint64_t held) {
+  TxRoe<void> doSetHeld(uint64_t held) {
     const int64_t balance = engine_.scope().bank.getBalance(frame_.self, kNative);
     if (balance < 0 || held > static_cast<uint64_t>(balance)) {
       return failed("An account holds no more than its native balance: " + std::to_string(held));
@@ -160,7 +179,7 @@ private:
     return {};
   }
 
-  Roe<void> doWriteStorage(std::string_view key, uint64_t offset, std::string_view bytes) {
+  TxRoe<void> doWriteStorage(std::string_view key, uint64_t offset, std::string_view bytes) {
     if (!engine_.ownState(frame_.self).write(key, offset, bytes)) {
       return failed("A storage write past the capacity of account " + std::to_string(frame_.self));
     }
@@ -168,7 +187,7 @@ private:
     return {};
   }
 
-  Roe<void> doSetPledge(bool pledged) {
+  TxRoe<void> doSetPledge(bool pledged) {
     if (!frame_.callerIsSigner) {
       return failed("An account's pledge changes only by its own call");
     }
@@ -245,7 +264,7 @@ bool Engine::pledgeCounts(uint64_t accountId, uint64_t programAccountId) {
          program->hasPledge(accountId);
 }
 
-Roe<void> Engine::charge(uint64_t amount) {
+TxRoe<void> Engine::charge(uint64_t amount) {
   if (amount > kMaxAmount - charges_) {
     return failed("The call's charges are out of range");
   }
@@ -253,7 +272,7 @@ Roe<void> Engine::charge(uint64_t amount) {
   return {};
 }
 
-Roe<void> Engine::addDelta(uint64_t id, uint64_t tokenId, int64_t delta) {
+TxRoe<void> Engine::addDelta(uint64_t id, uint64_t tokenId, int64_t delta) {
   int64_t& total = touch(id).deltas[tokenId];
   if ((delta > 0 && total > std::numeric_limits<int64_t>::max() - delta) ||
       (delta < 0 && total < std::numeric_limits<int64_t>::min() - delta)) {
@@ -263,7 +282,7 @@ Roe<void> Engine::addDelta(uint64_t id, uint64_t tokenId, int64_t delta) {
   return {};
 }
 
-Roe<void> Engine::move(uint64_t from, uint64_t to, uint64_t tokenId, uint64_t amount) {
+TxRoe<void> Engine::move(uint64_t from, uint64_t to, uint64_t tokenId, uint64_t amount) {
   if (amount == 0) {
     return {};
   }
@@ -299,7 +318,7 @@ Roe<void> Engine::move(uint64_t from, uint64_t to, uint64_t tokenId, uint64_t am
   return addDelta(to, tokenId, signedAmount);
 }
 
-Roe<void> Engine::invoke(const Frame& frame, uint16_t method, std::string_view args) {
+TxRoe<void> Engine::invoke(const Frame& frame, uint16_t method, std::string_view args) {
   if (stack_.size() >= scope_.config.programs.maxCallDepth) {
     return failed("Calls chain no deeper than " + std::to_string(scope_.config.programs.maxCallDepth));
   }
@@ -329,10 +348,13 @@ Roe<void> Engine::invoke(const Frame& frame, uint16_t method, std::string_view a
   FrameHost host(*this, frame);
   auto ran = program->call(host, method, args);
   stack_.pop_back();
-  return ran;
+  if (!ran) {
+    return fromProgram(ran.error());
+  }
+  return {};
 }
 
-Roe<uint64_t> Engine::create(uint64_t creator, const NewAccount& account) {
+TxRoe<uint64_t> Engine::create(uint64_t creator, const NewAccount& account) {
   if (nextNewId_ >= input_.newAccountIds.size()) {
     return failed("The call creates more accounts than its transaction named ids for");
   }
@@ -359,7 +381,7 @@ Roe<uint64_t> Engine::create(uint64_t creator, const NewAccount& account) {
   return id;
 }
 
-Roe<CallOutput> Engine::run() {
+TxRoe<CallOutput> Engine::run() {
   if (!holdAccount(scope_, input_.signer)) {
     return TxError(chain_err::E_ACCOUNT_NOT_FOUND, "Account not found: " + std::to_string(input_.signer));
   }
@@ -436,7 +458,7 @@ chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccou
     return rent.error();
   }
   if (auto allowed = program->checkCreate(Creation{account, id, creator, creatorIsSigner, scope.now}); !allowed) {
-    return allowed.error();
+    return fromProgram(allowed.error());
   }
   return made;
 }

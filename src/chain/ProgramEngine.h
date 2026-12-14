@@ -2,7 +2,7 @@
 #define PP_LEDGER_PROGRAM_ENGINE_H
 
 #include "ledger/chain/AccountBuffer.h"
-#include "ledger/chain/Program.h"
+#include "ledger/program/Program.h"
 #include "ledger/chain/TxError.h"
 #include "ledger/chain/Types.h"
 #include "ledger/ledger/Ledger.h"

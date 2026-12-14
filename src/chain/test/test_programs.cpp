@@ -9,7 +9,7 @@
 #include "chain/EndUserTxHandler.h"
 #include "chain/ProgramEngine.h"
 #include "ledger/chain/ConfigPolicy.h"
-#include "ledger/chain/Program.h"
+#include "ledger/program/Program.h"
 #include "ledger/ledger/ProgramAccount.h"
 
 #include <gtest/gtest.h>

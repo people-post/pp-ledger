@@ -5,6 +5,7 @@ function(pp_ledger_define_aliases)
       pp_consensus:consensus
       pp_network:network
       pp_ledger:ledger
+      pp_program:program
       pp_client:client
       pp_chain:chain
       pp_chain_types:chain_types
