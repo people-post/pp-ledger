@@ -457,7 +457,9 @@ Money locked against faults, in `held`.
   ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)). "At least", because a later credit
   may raise it. A target period carries the check across periods: an owner with no statement since period *q* holds
   the holder to its balance in any later period still in the ring, revealing only the salt of *q*, which links its
-  leaves from *q* on ([PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period)). A later debit lowers it
+  leaves from *q* on ([PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period)). The owner targets
+  the first period whose leaf it can't verify: a slash pays from the commitment before the target, which must not
+  already hold the drop. A later debit lowers it
   only as far as the leaf's owner signed
   ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)): the owner's authorizations carry a running
   total, so one authorization, the one that brought `debited` to the later statement's, answers for every debit

@@ -605,7 +605,9 @@ ring, with the statement's salt and the owner's ids (for a hold, both parties' a
 leaf's key for the target, and the holder answers with that leaf and its path, or with a later statement naming the
 leaf's key for its own period, by PG033's test: one in the target period, or an earlier one with `amount` 0 (an
 emptied account needn't keep a leaf). The challenge's period is the target: an unanswered one is slashed
-with the commitment before the target as the last good one, and its freeze floor is that commitment's.  
+with the commitment before the target as the last good one, and its freeze floor is that commitment's. So an owner
+targets the first period whose leaf it can't verify: a later target's last good commitment would already hold the
+drop.  
 **Rationale:** Salts change each period so leaves don't link across commitments, and a challenge is judged in its
 statement's period. So an account with no entry in a period had nothing to challenge that period's tree with: a
 holder could lower a dormant balance in a new period, and the owner's check would show the drop without a statement
@@ -613,8 +615,10 @@ to prove it. A chain lets one revealed salt prove the keys of every later period
 dispute links an account's leaves only from the statement on, and only when its owner chooses to challenge. A
 holder that breaks the chain can't answer, so the chain needs no other enforcement.  
 **Costs accepted:** a dispute publicly links the challenger's leaves from its statement's period on; an app that
-wants them unlinked again re-keys, its owner authorizing a move of the whole balance to a leaf on a fresh salt (the
-old chain then ends in a statement of 0, which answers any later challenge of it). A holder must keep the chain for
+wants them unlinked again re-keys, its owner authorizing a move of the whole balance to a leaf on a fresh salt (with
+its next signed entry, say). The old chain then ends in a statement of 0, which answers any later challenge of it; a
+fresh salt with no such move would leave statements already given out on the old chain (a payer's credit receipt,
+say) unanswerable. A holder must keep the chain for
 every owned leaf. A target that has left the series' ring can't be reached, so an owner checks at least once within
 the ring's span (*K* periods).  
 **Alternatives rejected:** a carry-over statement to every account each period (a signature per account per period,
