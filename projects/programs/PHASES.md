@@ -18,8 +18,10 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   them: [PG032](DECISIONS.md#pg032--the-l1-smoke-covers-what-fits-in-real-time)). An app's path beside them is the
   app's own
 - [ ] **pg5** Owners and holds ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
-  [PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners)): `debited` in leaf statements and its equivocation, the
-  owner's authorization, `holds` answers that need it, the hold leaf and its claim, pp-client commands
+  [PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners),
+  [PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period)): `debited` in leaf statements and owned
+  leaves and its equivocation, the owner's authorization, `holds` answers that need it, the salt chain and target
+  periods, the hold leaf and its claim, pp-client commands
 - [ ] **pg6** The vault ([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)):
   deposits, withdrawals and returns, payouts gated by commitment, delay and standing, the freeze, the series' cover by
   a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal

@@ -286,10 +286,15 @@ and commits off the ledger, and gets the ledger's checks for free.
   | Prefix | Kind | Key | `contentHash` | `amount` |
   |---|---|---|---|---|
   | `0x01` | a statement | `0x01 ‖ H("pp-ledger/statement-leaf/v1" ‖ LenUtf8 domain ‖ u64 sequence)` | the statement's | none |
-  | `0x02` | a claimable leaf | `0x02 ‖ H("pp-ledger/claim-leaf/v1" ‖ salt ‖ accountId)` ([§ 9.5](#95-distribution)) | the service's | the amount owed |
-  | `0x03` | a hold | `0x03 ‖ H("pp-ledger/hold-leaf/v1" ‖ salt ‖ payerId ‖ payeeId ‖ u64 expirySlot)` ([PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners)) | the service's | the amount held |
+  | `0x02` | a claimable leaf | `0x02 ‖ H("pp-ledger/claim-leaf/v1" ‖ salt ‖ accountId)` ([§ 9.5](#95-distribution)) | `H("pp-ledger/owned-leaf/v1" ‖ u64 debited ‖ Bytes32 content)`, `content` the service's | the amount owed |
+  | `0x03` | a hold | `0x03 ‖ H("pp-ledger/hold-leaf/v1" ‖ salt ‖ payerId ‖ payeeId ‖ u64 expirySlot)` ([PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners)) | as a claimable leaf's | the amount held |
   | `0x80`–`0xFF` | a service's own leaf | the prefix, then the service's own bytes | the service's | the amount owed, or none |
 
+  Claimable leaves and holds are **owned** ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)): their
+  `contentHash` commits to `debited`, the leaf's lowering so far, so a path shows it. An owned leaf's salt changes
+  each period by a chain: the salt in the series' period *p* + 1 is `H("pp-ledger/salt/v1" ‖ salt_p)`, so its key in
+  any later period follows from one salt and the owner's ids, and leaves of earlier periods stay unlinked
+  ([PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period)).
   `0x04`–`0x7F` are the ledger's, kept for later kinds. A service's own leaves are for what the ledger needn't name: it
   checks only their order and their sum; a statement can name one and a `holds` challenge reach it (below), but no one
   can claim it: its share of a pot stays there until the pot ends.
@@ -432,8 +437,8 @@ Money locked against faults, in `held`.
 - **Created by** a challenger through the bond (`challenge`), with a deposit, kept as it was opened: at least a
   network minimum, and enough to pay the challenge's rent for the whole answer window. Refused with less.
 - **Holds** a signed statement by one of the bond's keys, in the series' `domain`, its period as the series finds it
-  ([§ 9.2](#92-series): refused when it has none), a copy of that period's commitment and of the one before it
-  (`root`, `total`, `depth`, `lastSequence`), the kind of challenge, and the deadline: the slot it was opened in plus
+  ([§ 9.2](#92-series): refused when it has none), a copy of that period's commitment (or, with a target, the
+  target's) and of the one before it (`root`, `total`, `depth`, `lastSequence`), the kind of challenge, and the deadline: the slot it was opened in plus
   the network's answer window ([§ 12](#12-network-parameters)), the same for every challenge whatever the series'
   period ([PG026](DECISIONS.md#pg026--a-challenge-has-one-window-and-carries-its-commitments)). An answer and a slash
   are checked against the copies, so they need nothing the series' ring has dropped since.
@@ -442,7 +447,7 @@ Money locked against faults, in `held`.
   | Kind | Says | Answered by |
   |---|---|---|
   | `included` | "this statement is in your commitment" | the statement's leaf ([§ 8](#8-shared-formats)) and its path to the period's root |
-  | `holds` (a statement naming a leaf, with its `key`, `amount`, `debited` and `other`) | "leaf `key` holds at least `amount`, less what its owner lowered it by since" | the leaf `key` in the period's tree with at least `amount`, and its path; **or** a later statement in the same period (its sequence above the challenged one, at most the period's `lastSequence`) by one of the bond's keys, naming the same `key`, with `debited` at least the challenged one's and `amount` at least the challenged `amount` less the difference; when `debited` grew, with the owner's authorization whose `prevDebited + decrease` is the later `debited`, its public key and the salt (and, for a hold, the other party's Account ID and the expiry) |
+  | `holds` (a statement naming a leaf, with its `key`, `amount`, `debited` and `other`; for an owned leaf, optionally a later **target** period with the statement's salt and the owner's ids) | "leaf `key` holds at least `amount`, less what its owner lowered it by since, in the statement's period or in the target" | for an owned leaf: its leaf in the target period's tree (the key the salt chain gives for that period), its path, `debited` and `content`, passing the **owner's test**: `debited` at least the statement's, `amount` at least the statement's less the growth, and, when `debited` grew, the owner's authorization whose `prevDebited + decrease` is the leaf's `debited`, with its public key; **or** a later statement up to the target period's `lastSequence`, naming the leaf's key for its own period, passing the same test (an account its owner emptied needn't keep a leaf). For a service's own leaf, in the statement's period only: the leaf with at least `amount` and its path, or a later statement in the period naming it |
 
 - A valid answer ends the challenge and pays the deposit to the answerer. An answer is refused once the block that
   would include it is past the deadline: there is no late answer and no fee for one, the window is long instead.
@@ -450,7 +455,10 @@ Money locked against faults, in `held`.
 - **`holds`** makes the fault a holder of others' money most needs to answer for punishable: a balance left out of
   its tree, or shown lower than it signed
   ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)). "At least", because a later credit
-  may raise it. A later debit lowers it only as far as the leaf's owner signed
+  may raise it. A target period carries the check across periods: an owner with no statement since period *q* holds
+  the holder to its balance in any later period still in the ring, revealing only the salt of *q*, which links its
+  leaves from *q* on ([PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period)). A later debit lowers it
+  only as far as the leaf's owner signed
   ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)): the owner's authorizations carry a running
   total, so one authorization, the one that brought `debited` to the later statement's, answers for every debit
   between, and an answer is about 9 KB (two signatures and a public key) however busy the leaf. A hold's payer
