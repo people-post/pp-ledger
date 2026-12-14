@@ -1,4 +1,6 @@
 #include "ClientOp.h"
+
+#include "ledger/ledger/ProgramAccount.h"
 #include "ClientCards.h"
 
 #include "ledger/client/AccountAttachment.h"
@@ -6,6 +8,8 @@
 #include "ledger/client/Client.h"
 #include "ledger/chain/Domains.h"
 #include "ledger/operation/Operation.h"
+#include "ledger/program/Program.h"
+#include "ledger/chain/ConfigPolicy.h"
 #include "ledger/common/Crypto.h"
 #include "ledger/common/Utilities.h"
 
@@ -195,6 +199,14 @@ OpCommands::OpCommands(CLI::App& app) {
   mint_.cmd->add_option("--amount", amount_, "Amount")->required();
   addCreateOptions(mint_, true);
 
+  programsOn_.cmd = op_->add_subcommand(
+      "programs-on", "Create a config update switching programs on, from the next epoch (the admin keys sign)");
+  programsOn_.cmd
+      ->add_option("--program", programsOn_names_,
+                   "A program to switch on: series, bond, challenge, distribution, or its id (repeat)")
+      ->required();
+  addCreateOptions(programsOn_, false);
+
   newAccount_.cmd = op_->add_subcommand("new-account", "Create a new account, funded by a (multi-signature) account");
   newAccount_.cmd->add_option("--from", from_, "Funding account (its keys sign; the registrar for issued ids)")
       ->required();
@@ -297,7 +309,7 @@ bool OpCommands::signedByRecoverySet(const Create& create, bool hasRecoverySet) 
 }
 
 const OpCommands::Create* OpCommands::parsedCreate() const {
-  for (const Create* create : {&transfer_, &batch_, &mint_, &newAccount_, &updateKeys_, &setRecovery_,
+  for (const Create* create : {&transfer_, &batch_, &mint_, &programsOn_, &newAccount_, &updateKeys_, &setRecovery_,
                                &withdrawRecovery_, &recover_, &assignDomain_, &minerProducerKey_, &wrap_}) {
     if (create->cmd->parsed()) {
       return create;
@@ -316,7 +328,7 @@ bool OpCommands::needsNode() const {
   }
   const Create* create = parsedCreate();
   // An account's update carries its balances as they are: always read from the node.
-  const bool update = create == &updateKeys_ || create == &setRecovery_;
+  const bool update = create == &updateKeys_ || create == &setRecovery_ || create == &programsOn_;
   return create && (update || create->networkId.empty() || create->signerKeys.empty());
 }
 
@@ -382,6 +394,19 @@ int OpCommands::run(pp::ledger::Client* client) {
     }
     if (operation.value().kind == op::Kind::Genesis) {
       return fail("a genesis is not submitted: it starts a beacon (pp-beacon --init --genesis-op " + file_ + ")");
+    }
+    if (const uint64_t program = operation.value().program; program != 0) {
+      // A call shows its arguments as the program its creator names: the node must agree.
+      auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxProgramCall>(operation.value().record.data);
+      if (!tx) {
+        return fail("the call does not decode");
+      }
+      auto callee = client->fetchUserAccount(tx.value().toWalletId);
+      pp::ledger::ProgramAccount attached;
+      if (!callee || !attached.ltsFromString(callee.value().meta) || attached.program != program) {
+        return fail("the file shows this call as program " + std::to_string(program) +
+                    "'s, and the node does not say the account runs it: not sent");
+      }
     }
     auto records = op::signedRecords(operation.value());
     if (!records) {
@@ -449,7 +474,7 @@ int OpCommands::runCreate(const Create& create, pp::ledger::Client* client) {
     }
     wrapped = record.value();
     account = op::signerAccountOf(wrapped);
-  } else if (&create == &mint_) {
+  } else if (&create == &mint_ || &create == &programsOn_) {
     account = pp::ledger::AccountIds::ID_GENESIS;
   } else if (&create == &assignDomain_) {
     account = pp::ledger::AccountIds::ID_REGISTRAR;
@@ -534,6 +559,37 @@ int OpCommands::runCreate(const Create& create, pp::ledger::Client* client) {
     built = op::transfers(common, payments.value(), create.fee, meta_);
   } else if (&create == &mint_) {
     built = op::mint(common, amount_, create.fee);
+  } else if (&create == &programsOn_) {
+    // The config in force, with these programs on: the rest as it is.
+    auto meta = client->fetchGenesisMeta();
+    if (!meta) {
+      return fail("reading the config in force: " + meta.error().message);
+    }
+    pp::ledger::GenesisAccountMeta next = meta.value();
+    auto& enabled = next.config.programs.enabled;
+    const auto& registry = pp::ledger::program::Registry::builtIn();
+    for (const auto& name : programsOn_names_) {
+      uint64_t id = 0;
+      for (uint64_t known : registry.ids()) {
+        if (registry.find(known)->name() == name || std::to_string(known) == name) {
+          id = known;
+        }
+      }
+      if (id == 0) {
+        return fail("--program " + name + ": not a built-in program this tool knows");
+      }
+      if (std::find(enabled.begin(), enabled.end(), id) == enabled.end()) {
+        enabled.push_back(id);
+      }
+    }
+    std::sort(enabled.begin(), enabled.end());
+    if (next.config.programs == meta.value().config.programs) {
+      return fail("those programs are on already");
+    }
+    if (auto ok = pp::ledger::chain_tx::validatePrograms(next.config.programs); !ok) {
+      return fail(ok.error().message);
+    }
+    built = op::configUpdate(common, next);
   } else if (&create == &updateKeys_) {
     auto keys = readPublicKeys(newKeys_, "--new-key");
     if (!keys) {
