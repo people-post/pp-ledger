@@ -713,8 +713,9 @@ holder naming a full share and slashing itself still gets its stake back).
 **Decision:** An owned leaf's content gains `creditedBefore` (its `amount + debited` before the period's credits),
 `creditsRoot`, a sum tree in the one tree format (PG027) of the credits it took in the period, each keyed by a credit
 id with its amount: a payer's authorization (`0x01 ‖ H(authorization)`), a vault's deposit (`0x02` and the deposit's
-number), or the service's own (`0x80`+), and `creditsTotal`, its total. `amount + debited` is
-`creditedBefore + creditsTotal` (the sum rule), and `creditedBefore` is at least the leaf's `amount + debited` in any
+number), or the service's own (`0x80`+). The list's total is derived, never stated: any path in the list, or its
+root opened one level, gives it, as the tree's node hashes commit to their sums. `amount + debited` is
+`creditedBefore` plus that total (the sum rule), and `creditedBefore` is at least the leaf's `amount + debited` in any
 earlier period (the floor). Both are part of the owner's test of a `holds` answer (the floor against the challenged
 statement, when its period is earlier than the leaf's), so a timely challenge moves the base back past a leaf
 breaking them; and a leaf breaking them is a fault by itself, proven by its path, or by two paths the chain links,
@@ -754,7 +755,7 @@ by all its ids, since a hold of a payee's id can be its payer's after expiry. Th
 the holder's fee is explicit. Who checks is left to whoever is paid or moved to: a payee checks its own list from a note (the authorization's hash,
 the amount, the nonce), so the payer's receipt, which shows its balance, leaves it only for a dispute, and the evidence
 carries no key.  
-**Costs accepted:** an owned leaf's content gains 48 bytes, a path the same; the holder keeps a list per leaf per
+**Costs accepted:** an owned leaf's content gains 40 bytes, and a `holds` answer by a leaf the root's opening (up to 80 bytes); the holder keeps a list per leaf per
 period it credits; a dispute shows the payer's and payee's salts and that one payment's link; a challenge carries two
 signatures and a public key (about 9 KB); a payer waits for each receipt, or for a commitment showing its last debit,
 before signing the next, else a debit that isn't its period's last and has no receipt can't be traced to its payee;
@@ -764,7 +765,8 @@ the payee's consent (its receipt already shows it paid).
 **Alternatives rejected:** a `credited` challenge open to anyone holding the receipt (a payer of one unit, or a
 depositor, could read the payee's balance and link its later leaves); a late `credited` challenge setting aside the
 named amount (every payee of a gone holder could claim each credit of the ring again from the bond); the sum rule and
-floor as faults only (the base could be the short commitment); the payee's lifetime total, with the challenge naming its receipts (masked, as above, and a
+floor as faults only (the base could be the short commitment); the list's total stated in the leaf (a stated total could leave a listed credit out, and would need its own
+check against the tree); the payee's lifetime total, with the challenge naming its receipts (masked, as above, and a
 busy payee must name nearly all of them); the answer accounting for the whole rise since a statement (megabytes for a
 busy leaf); the purpose pinning one payee leaf through a code the payee publishes (an invoice or address to keep, and a
 link to carry across a move to a fresh salt, for nothing the Account ID doesn't give); a running hash of credit ids in
