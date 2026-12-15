@@ -73,6 +73,13 @@ struct Claim {
   ClaimForm form{ClaimForm::Account};
   /** 32 bytes, the claimant's own: the leaf's key is `0x02 ‖ H(tag ‖ salt ‖ accountId)`. */
   std::string salt;
+  /**
+   * The leaf's kind: a claimable leaf, its claimant's; or a hold (PG034), its payer's, the claim
+   * carrying the payee's Account ID and the expiry that rebuild its key.
+   */
+  uint8_t kind{Leaf::KIND_CLAIM};
+  std::string payeeId;
+  uint64_t expirySlot{0};
   /** The leaf's content hash and amount. */
   std::string contentHash;
   uint64_t amount{0};

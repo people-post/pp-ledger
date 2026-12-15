@@ -158,7 +158,7 @@ with `-o FILE` for the account's signers; both take `--from ACCOUNT` (it signs a
 | `program challenge open --bond B --statement FILE [--holds KEY --amount N [--other H]] [--deposit N] [--id ID]` | A challenge: the statement is not committed (or its leaf does not hold what it names) |
 | `program challenge answer --challenge C (--tree FILE \| --later FILE --amount N [--other H])` | The answer: the leaf's path in the commitment, or a later statement |
 | `program distribution create --tree FILE --pot N [--amount N] [--id ID]` | A pot paid out over a tree's amounts |
-| `program claim --distribution D --tree FILE --salt H (--key-index I \| --claim-key KEY [--claim-pub PUB] --to A)` | A leaf's share: from the account holding the key (its key at index I signs), or with the key itself, paid to A |
+| `program claim --distribution D --tree FILE --salt H (--key-index I \| --claim-key KEY [--claim-pub PUB] --to A) [--hold-payee ID --hold-expiry SLOT]` | A leaf's share: from the account holding the key (its key at index I signs), or with the key itself, paid to A; with `--hold-payee`, a hold claimed by its payer (the payee's Account ID and the expiry rebuild its key) |
 
 Two files carry what the proofs are built from:
 

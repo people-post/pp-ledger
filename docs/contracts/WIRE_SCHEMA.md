@@ -973,9 +973,11 @@ Program `2¹⁶ + 4` (design § 9.5). Code: `program::distribution`. Anyone may 
 unless `depth` ≤ `log2 shardLeaves`, `held` = `pot`, and `capacity` ≥ `23 + ⌈2^depth / 8⌉`.
 **Storage:** `"claimed"`: leaf `i` is bit `i mod 8` (least first) of byte `⌊i / 8⌋`.
 
-**`claim`** (method 1): `u8 version (1) ‖ u8 form ‖ Bytes32 salt ‖ Bytes32 contentHash ‖ u64 amount ‖ path ‖ …`, the
-path of the distribution's depth. The leaf is `claimKey(salt, accountIdOf(key))` with that content hash and amount,
-and must reach the root and total. Form 1, from an account: `u32 keyIndex`; the signer calls directly, key
+**`claim`** (method 1): `u8 version (1) ‖ u8 form ‖ Bytes32 salt ‖ u8 kind ‖ (kind 3) Bytes32 payeeId ‖ u64
+expirySlot ‖ Bytes32 contentHash ‖ u64 amount ‖ path ‖ …`, the path of the distribution's depth. Kind 2, a claimable
+leaf: the leaf is `claimKey(salt, accountIdOf(key))`; kind 3, a hold claimed by its payer (PG034): `holdKey(salt,
+accountIdOf(key), payeeId, expirySlot)`; any other kind doesn't read. The leaf, with that content hash and amount,
+must reach the root and total. Form 1, from an account: `u32 keyIndex`; the signer calls directly, key
 `keyIndex` of its account signed the transaction, and the signer is paid. Form 2, with the key: `LenBytes publicKey ‖
 u64 destination ‖ LenBytes signature`, the signature `u8 1 ‖ ML-DSA-65` over `"pp-ledger:claim" ‖ 00 ‖ u8 1 ‖
 LenUtf8 networkId ‖ u64 distribution ‖ u64 leafIndex ‖ u64 destination`; the destination is paid. Each leaf once (its
