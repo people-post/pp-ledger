@@ -517,3 +517,189 @@ past finality.
 (`kMinFinalitySeconds`), longer than a smoke should run. Lowering that bound for tests would test a chain no network
 runs. The chain tests run the same code with the clock moved.  
 **Alternatives rejected:** a test-only finality (above); an hour-long smoke in L1.
+
+## PG033 — No leaf is lowered without its owner
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14)  
+**Decision:** A statement naming a leaf also states `debited`, the leaf's total lowering so far, which only grows. A
+leaf's owner (the key that rebuilds its key) lowers it by signing an authorization: the series, the leaf, `prevDebited`,
+`decrease` and a `purpose`. An owned leaf's `contentHash` commits to its `debited` and to `lastAuth`, the hash of the last authorization
+applied. A `holds` challenge of an owned leaf is answered by its leaf, or by a later statement naming it, only when
+`debited` is at least the challenged one's, `amount + debited` (all the leaf was ever credited) is at least the
+challenged one's, and, when `debited` grew, with the owner's authorization that brought it to that value. An
+authorization counts only for the key it names, in that key's period (linked across periods by PG036's chain). Two
+statements naming one leaf, the later with the lower `debited`, are equivocation, across periods too, the proof
+carrying the salt that links the keys. A service's own
+leaf (`0x80`+) has no owner the ledger knows and keeps PG020's answer. This narrows PG020's answer by a later
+statement.  
+**Rationale:** Under PG020 a holder could lower a balance with an entry the owner never asked for and answer any
+challenge with it; with a vault ([PG035](#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)) that is the
+one theft left (lower a leaf, credit a key the holder made, withdraw). A running total makes one authorization
+answer for every debit between the challenged statement and the later one, so an answer is two signatures and a
+public key, about 9 KB, however busy the leaf. The owner counts its own debits, so it signs without knowing what was
+credited (no re-signing when a credit lands first), and it vouches only for its debits: a credit statement someone
+else holds keeps its force, because the owner never signed a balance that leaves it out. A credit statement that
+understated `debited` to make room would contradict the owner's own receipts, which is the equivocation above.  
+**Costs accepted:** a credit never stated to anyone (a payer's money the holder keeps, telling neither side) is not
+caught by this; the payer's authorization could name the payee and amount in its `purpose` for a later challenge kind,
+left for when a service needs it ([PG010](#pg010--no-wider-than-the-first-programs-need)). The leaf statement's
+content gains 8 bytes.  
+**Alternatives rejected:** the owner signing each step, the answer carrying the chain of statements (size grows with
+the leaf's activity); the owner signing the previous statement's hash or balance (one signature answers too, but the
+owner then vouches for a whole balance, credits it never saw included, and must sign again whenever a credit lands
+first); a size cap on answers (an answer the honest holder can't give would slash it).
+
+## PG034 — A hold leaf has two owners
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14)  
+**Decision:** A leaf kind `0x03`, a hold: `H(tag ‖ salt ‖ payerId ‖ payeeId ‖ u64 expirySlot)`, the amount a payer set
+aside for a payee. The payee's authorization lowers it at any time (a capture). The payer's lowers it only in a period
+that starts after `expirySlot` (a release), read from the series' terms and the statement's period. On a slash the
+payer claims it.  
+**Rationale:** A promise to pay needs money that neither side can take alone: the payer can't spend it before it
+expires, the holder can't move it without one of them, and if the holder fails the money goes back to the payer, who
+set it aside. The ledger can't pair two statements (a release proven by a matching credit), but it can check a
+signature, so the release is the payer's; an app can sign the release when it places the hold, and a hold nobody
+releases stays the payer's to claim.  
+**Alternatives rejected:** a release proven by a matching credit to the payer's leaf (the ledger would have to read
+two statements as one entry); a release with no signature after expiry (the holder could move it anywhere).
+
+## PG035 — A vault holds money that leaves only as its owners ask
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14)  
+**Decision:** A fifth program, the vault: money held for others in `held`, linked to a series and its bond. It comes
+in from anyone (`deposit`, with a reference that hides, and commits to, the Account ID of the leaf owner it is for)
+and leaves only as:
+
+- a payout to the destination a leaf's owner signed (`withdraw`, with the owner's authorization, PG033, and the debit
+  statement or the committed leaf that shows it applied);
+- a return of a recorded deposit to its sender;
+- at a settlement or the end: refunds of deposits no good tree has, the payouts the last good (or final) commitment
+  covers, then distributions over it.
+
+A payout is paid only once a commitment covering its debit has stood the bond's `checkWindow`, the series stands
+`current` (or `closed`), and no timely challenge is open against that commitment's period or an earlier one; due
+payouts are paid in any order, with no per-period cap (PG037). A series with a vault
+commits only when its total is at most the vault's `held` less the payouts its commitment covers. A deposit record
+stays until the first period that can count it has stood the check window and no return of it is pending, and a
+`holds` challenge may make a leaf show the final deposits for its owner. An authorization pays once: its period is pinned by its key, and its record stays until that
+period leaves the series' ring. A payout the ledger can't pay stays owed and its owner re-points it. No method pays
+the owner; `onEnd` is the recycle account.  
+**Rationale:** Cover proves a holder has the money; a holder could still move it between commitments, and on a fault
+the holders of the leaves got the bond, not their money. In a vault the money can't leave except as its owners sign,
+in public and after a delay, and a fault returns the money itself. The delay is the check window, from the
+commitment that shows a debit, since that is when its owner can see it, and with PG038 it is also what makes a paid
+payout final. A payout is held only by what could undo it, a timely challenge against its covering period or an
+earlier one, so its wait is bounded (about the check window, an answer window and the finality lag) whatever anyone
+opens, and a holder can't stall withdrawals by challenging itself. Deposits commit to their owner and can't be erased before they are
+final, so a deposit the holder neither credits nor returns is provable, and every deposit a settlement rolls back can
+be refunded.  
+**Costs accepted:** a withdrawal waits at least the check window after the next commitment, and pauses while a
+timely challenge on its period or an earlier one is open (the vault keeps the lowest period open challenges target,
+clamped to the commitments still young enough to have one open, so overlapping challenges hold no payout past the
+bound); an owner who doesn't check a commitment within the window can lose to a forged debit (PG038);
+a full deposit ring refuses deposits until records are final (the holder prices it by its least deposit); an id
+ended and taken anew before a payout is paid pays the new holder of the id; a new account needs an opening statement
+to challenge with.  
+**Alternatives rejected:** a bond as large as what is held (the same safety, but the holder locks its own money equal
+to everything it holds); pledged cover alone (PG021: a fault is caught, the money is gone); a freeze only after a
+challenge goes unanswered for hours (a payout could be paid in that time and then undone); no payout while any
+challenge is open (a holder challenging itself through another account could stall every payout with no fault); an expiry signed into
+each payout (pinning the debit's period does the same with no field); a cancelled payout credited back by the holder
+(another credit it could withhold); a leaf proof by `debited` alone (a later or idle leaf would prove an old
+authorization again).
+
+## PG036 — A balance is held to in every later period
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14)  
+**Decision:** An owned leaf's salt changes each period by a chain, `salt_{p+1} = H("pp-ledger/salt/v1" ‖ salt_p)`. A
+`holds` challenge of an owned leaf may name a **target** period later than its statement's, still in the series'
+ring, with the statement's salt and the owner's ids (for a hold, both parties' and the expiry). The ledger derives the
+leaf's key for the target, and the holder answers with that leaf and its path, or with a later statement naming the
+leaf's key for its own period, by PG033's test: one in the target period, or an earlier one with `amount` 0 (an
+emptied account needn't keep a leaf). The challenge's period is the target: an unanswered one is slashed
+with the commitment before the target as the last good one (PG038). So an owner
+targets the first period whose leaf it can't verify: a later target's last good commitment would already hold the
+drop.  
+**Rationale:** Salts change each period so leaves don't link across commitments, and a challenge is judged in its
+statement's period. So an account with no entry in a period had nothing to challenge that period's tree with: a
+holder could lower a dormant balance in a new period, and the owner's check would show the drop without a statement
+to prove it. A chain lets one revealed salt prove the keys of every later period and none of the earlier ones, so a
+dispute links an account's leaves only from the statement on, and only when its owner chooses to challenge. A
+holder that breaks the chain can't answer, so the chain needs no other enforcement.  
+**Costs accepted:** a dispute publicly links the challenger's leaves from its statement's period on; an app that
+wants them unlinked again re-keys, its owner authorizing a move of the whole balance to a leaf on a fresh salt (with
+its next signed entry, say). The old chain then ends in a statement of 0, which answers any later challenge of it; a
+fresh salt with no such move would leave statements already given out on the old chain (a payer's credit receipt,
+say) unanswerable. A holder must keep the chain for
+every owned leaf. A target that has left the series' ring can't be reached, so an owner checks at least once within
+the ring's span (*K* periods); to be made whole, rather than paid from the bond, within the check window (PG038).  
+**Alternatives rejected:** a carry-over statement to every account each period (a signature per account per period,
+and a holder can simply not issue it); salts from a per-account seed, `H(seed ‖ p)` (one reveal links every period,
+earlier ones included); one salt for all periods (every leaf linked always).
+
+## PG037 — A vault's payouts have no per-period cap
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14: a per-period cap was considered and dropped)  
+**Decision:** A vault pays every due payout, in any order, with no limit on what one period pays out. The bond's
+`held` bounds the slash, not the vault's withdrawals.  
+**Rationale:** The aim was to stop a holder moving balances to its own leaf and withdrawing them. For owners who check,
+PG033 (no leaf lowered without its owner), the check window and a settlement on a commitment that stood it (PG038)
+already stop that. For owners who don't check, a cap only slows the holder: a slash pays out over the stood tree
+uncapped, and with no deep rollback the time a cap buys recovers nothing. Its cost was slow exits in a run, the
+moment owners most need to leave. With no cap no paying order is needed either: the series' cover keeps every
+covered payout's money in the vault, so no payout waits on another.  
+**Costs accepted:** an owner who doesn't check a commitment within the window can lose a forged withdrawal in full,
+less what a late challenge pays from the bond (PG038); protecting such owners is a watcher's job (the follow-up).  
+**Alternatives rejected:** withdrawals paid in one series period capped at the bond's `held` less the prover's share,
+paid in the order of their debits' sequence, with one above the cap refused (slows exits in a run, and bounds a
+theft from owners who don't check only in time, which recovers nothing); a cap by slot window (the same, on a
+second clock).
+
+## PG038 — A slash settles on a commitment its owners had time to check
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14; bounded rollback and the challenger's share his decisions)  
+**Decision:** A bond's terms gain `checkWindow` (at least a network minimum): how long the holders of its series'
+leaves have to check a commitment. A challenge is timely when opened within `checkWindow` of the commitment it holds
+the holder to. A slash, for any fault, pays the prover's share at once (at most a network maximum) and marks the bond
+slashed; the rest waits for `settle`, which anyone calls once every kept commitment has stood `checkWindow` and every
+timely challenge is answered or past its deadline, the holder still able to answer meanwhile. The prover's share of
+an unanswered challenge goes to the account that opened the challenge the slash names, whoever calls `slash`; other
+unanswered challenges get their deposits back. For a missed commitment or equivocation it goes to the caller, who
+brings the proof. The last good
+commitment is the newest with no timely challenge left unanswered against its period or an earlier one; `settle`
+drains the vault and makes the distributions from it. A late challenge, unanswered, slashes and is paid from the bond
+alone, its prover's share (to its opener, if it is the challenge the slash names) and, for `holds` of an owned leaf,
+the credits the leaf lost (the statement's `amount + debited` less the leaf's in the last good commitment, shown
+present there by the challenger; an absent leaf proves nothing, since an emptied account needn't keep one), set
+aside at `settle` for the Account ID the challenge opens the leaf's key to and claimed as a claimable leaf is (from
+a ledger account holding that key, or with the key and a destination), but never moves the last good commitment
+back. This
+amends the slash for every bond.  
+**Rationale:** The last good commitment decides who gets all the money, so it must be one its owners had time to
+check. Taken as the newest when the fault is proven, a holder could commit a tree moving balances to its own leaves
+and at once prove its own equivocation, or stop, and be paid out over a tree nobody had checked; that also handed a
+plain bond back through the holder's own leaves, past PG029. Waiting for every kept commitment's window lets a timely
+challenge move the base back; bounding the move by the window makes payments older than it final, so nothing a
+vault paid is claimed again and no deposit is lost to a deep rollback. Credits lost are checkable from the leaf
+alone; debits are not once the holder is gone (the owner could keep back its own last authorization), so a late
+challenge gets no more. The ledger keeps only what checking needs: anyone holding the evidence can challenge, the
+evidence (a signed statement, a salt and ids) can be handed over without keys, and the reward reaches the challenger;
+the checking itself is left to whoever is paid or moved to do it, with no watcher program, registry or stake
+(Hongwei, 2026-12-14). Paying the caller would let anyone wait for a challenge's deadline and take the reward for
+the challenger's work. Lost credits go to the leaf's owner, not the opener, as they are the owner's money: a
+watcher's pay is the prover's share.  
+**Costs accepted:** distributions wait the check window after a slash; an owner absent longer than the window
+recovers only what a late challenge pays, from the bond, and a forged debit then only its prover's share (a watcher
+that checks for absent owners is the follow-up); the prover's share is capped for every bond.  
+**Alternatives rejected:** the newest commitment as the base (above); deep rollback, any challenge in the series'
+ring moving the base back (it undoes everyone's last *K* periods, claims paid withdrawals twice and loses deposits
+whose records are gone); a late challenge paid pro rata from the vault (an unanswered challenge against a dead holder
+proves no loss, and the others would pay for it); paying the prover's share only at settlement, without a maximum (a
+holder naming a full share and slashing itself still gets its stake back).
