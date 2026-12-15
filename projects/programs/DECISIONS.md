@@ -724,7 +724,8 @@ leaf signs a credit purpose, `H("pp-ledger/credit/v1" ‖ u8 kind ‖ ids ‖ u6
 payee's Account ID (kind `0x02`, any claimable leaf of it) or a hold's ids (kind `0x03`), and the amount the payee
 gains. A new challenge kind, `credited`, carries one such authorization, its proof of being applied (PG040's debit
 statement, or the payer's committed leaf with it as `lastAuth`), the purpose's opening, and the payee's consent (its
-key's signature over the credit id; for a hold, either party's); the holder answers with an
+key's signature over the credit id, for a hold either party's, or a delegate's under a delegation that key signed
+for this series until an expiry slot); the holder answers with an
 owned leaf of the named ids in the debit's period, its salt, and the credit's path in its list. A deposit is the same
 challenge: the vault's record, its reference's opening and the owner's consent, answered by a claimable leaf of that
 Account ID listing it, with at least the record's amount left (less returns queued or paid),
@@ -741,7 +742,9 @@ answering with one path keeps the answer small however busy the leaf: accounting
 answer or the challenge, would run to megabytes for a merchant, and an answer an honest holder can't give is a slash
 (PG033's alternatives). The consent keeps the answer, which shows the payee's leaf and balance, the payee's to ask for: a payer of one
 unit or a depositor can't make the holder publish a merchant's balance, and a watcher the payee consents to still
-needs no key. `creditedBefore` makes the list's total checkable from one leaf, and its floor across
+needs no key. Per-credit consent would need the payee's key online for each credit, and the credits that arrive while
+it is away are the ones a watcher exists for; a delegation, bounded by its series, its use and its expiry, hands that
+consent over without the key, and expiring needs no revoke. `creditedBefore` makes the list's total checkable from one leaf, and its floor across
 periods closes the one way left to hide a listed credit (lowering what came before); a leaf absent in a period breaks
 nothing, as `creditedBefore` is compared with any earlier one. Both rules sit in the owner's test as well: as
 faults alone, a slash could settle on the very commitment short by the hidden credit, while in the test a timely
@@ -762,7 +765,8 @@ before signing the next, else a debit that isn't its period's last and has no re
 the service's own credits (`0x80`+) are listed but checked only by their sum; a credit withheld from a payee who
 doesn't check within the window is lost to it, the challenge paying only its share; a payer can't challenge without
 the payee's consent (its receipt already shows it paid).  
-**Alternatives rejected:** a `credited` challenge open to anyone holding the receipt (a payer of one unit, or a
+**Alternatives rejected:** consent only per credit (a payee away can't sign, and its credits lapse past the window);
+a delegation with no expiry (it would need a revoke the ledger keeps); a `credited` challenge open to anyone holding the receipt (a payer of one unit, or a
 depositor, could read the payee's balance and link its later leaves); a late `credited` challenge setting aside the
 named amount (every payee of a gone holder could claim each credit of the ring again from the bond); the sum rule and
 floor as faults only (the base could be the short commitment); the list's total stated in the leaf (a stated total could leave a listed credit out, and would need its own
