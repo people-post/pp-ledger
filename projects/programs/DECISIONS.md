@@ -542,8 +542,7 @@ credited (no re-signing when a credit lands first), and it vouches only for its 
 else holds keeps its force, because the owner never signed a balance that leaves it out. A credit statement that
 understated `debited` to make room would contradict the owner's own receipts, which is the equivocation above.  
 **Costs accepted:** a credit never stated to anyone (a payer's money the holder keeps, telling neither side) is not
-caught by this; the payer's authorization could name the payee and amount in its `purpose` for a later challenge kind,
-left for when a service needs it ([PG010](#pg010--no-wider-than-the-first-programs-need)). The leaf statement's
+caught by this; [PG039](#pg039--each-owned-leaf-lists-the-credits-of-its-period) catches it. The leaf statement's
 content gains 8 bytes.  
 **Alternatives rejected:** the owner signing each step, the answer carrying the chain of statements (size grows with
 the leaf's activity); the owner signing the previous statement's hash or balance (one signature answers too, but the
@@ -585,7 +584,8 @@ A payout is paid only once a commitment covering its debit has stood the bond's 
 payouts are paid in any order, with no per-period cap (PG037). A series with a vault
 commits only when its total is at most the vault's `held` less the payouts its commitment covers. A deposit record
 stays until the first period that can count it has stood the check window and no return of it is pending, and a
-`holds` challenge may make a leaf show the final deposits for its owner. An authorization pays once: its period is pinned by its key, and its record stays until that
+`credited` challenge holds the holder to listing it in its owner's leaf
+([PG039](#pg039--each-owned-leaf-lists-the-credits-of-its-period)). An authorization pays once: its period is pinned by its key, and its record stays until that
 period leaves the series' ring. A payout the ledger can't pay stays owed and its owner re-points it. No method pays
 the owner; `onEnd` is the recycle account.  
 **Rationale:** Cover proves a holder has the money; a holder could still move it between commitments, and on a fault
@@ -638,6 +638,8 @@ fresh salt with no such move would leave statements already given out on the old
 say) unanswerable. A holder must keep the chain for
 every owned leaf. A target that has left the series' ring can't be reached, so an owner checks at least once within
 the ring's span (*K* periods); to be made whole, rather than paid from the bond, within the check window (PG038).  
+Amended by [PG041](#pg041--a-leafs-salt-comes-from-a-chain-state-only-its-owner-reveals): the chain runs
+on a state, and a leaf's salt is derived from it.  
 **Alternatives rejected:** a carry-over statement to every account each period (a signature per account per period,
 and a holder can simply not issue it); salts from a per-account seed, `H(seed ‖ p)` (one reveal links every period,
 earlier ones included); one salt for all periods (every leaf linked always).
@@ -703,3 +705,109 @@ ring moving the base back (it undoes everyone's last *K* periods, claims paid wi
 whose records are gone); a late challenge paid pro rata from the vault (an unanswered challenge against a dead holder
 proves no loss, and the others would pay for it); paying the prover's share only at settlement, without a maximum (a
 holder naming a full share and slashing itself still gets its stake back).
+
+## PG039 — Each owned leaf lists the credits of its period
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-15)  
+**Decision:** An owned leaf's content gains `creditedBefore` (its `amount + debited` before the period's credits),
+`creditsRoot`, a sum tree in the one tree format (PG027) of the credits it took in the period, each keyed by a credit
+id with its amount: a payer's authorization (`0x01 ‖ H(authorization)`), a vault's deposit (`0x02` and the deposit's
+number), or the service's own (`0x80`+). The list's total is derived, never stated: any path in the list, or its
+root opened one level, gives it, as the tree's node hashes commit to their sums. `amount + debited` is
+`creditedBefore` plus that total (the sum rule), and `creditedBefore` is at least the leaf's `amount + debited` in any
+earlier period (the floor). Both are part of the owner's test of a `holds` answer (the floor against the challenged
+statement, when its period is earlier than the leaf's), so a timely challenge moves the base back past a leaf
+breaking them; and a leaf breaking them is a fault by itself, proven by its path, or by two paths the chain links,
+like equivocation, whose shortfall, late, is set aside for the owner as a late `holds` challenge's lost credits are. A payer moving money to another owned
+leaf signs a credit purpose, `H("pp-ledger/credit/v1" ‖ u8 kind ‖ ids ‖ u64 credited ‖ Bytes32 nonce)`, naming the
+payee's Account ID (kind `0x02`, any claimable leaf of it) or a hold's ids (kind `0x03`), and the amount the payee
+gains. A new challenge kind, `credited`, carries one such authorization, its proof of being applied (PG040's debit
+statement, or the payer's committed leaf with it as `lastAuth`), the purpose's opening, and the payee's consent (its
+key's signature over the credit id, for a hold either party's, or a delegate's under a delegation that key signed
+for this series until an expiry slot); the holder answers with an
+owned leaf of the named ids in the debit's period, its salt, and the credit's path in its list. A deposit is the same
+challenge: the vault's record, its reference's opening and the owner's consent, answered by a claimable leaf of that
+Account ID listing it, with at least the record's amount left (less returns queued or paid),
+in any period from the deposit's through the first that starts after it is final (the deadline, not the only place: a
+holder may credit a deposit as soon as it trusts it). The holder's fee, the rest of `decrease`, is listed by the same
+id where it lands in an owned leaf. A `credited` challenge is timely, settles and pays as any other
+(PG038); late and unanswered, it gets its prover's share only. Captures, releases and moves to a fresh salt are credits. This amends PG033
+(the credit it left open), PG035 (a deposit is checked by its own challenge, not by naming it in `holds`) and the
+owned leaf's content.  
+**Rationale:** PG033 holds the holder to the debits an owner signs; the money those debits move went nowhere the
+ledger could check, and a deposit was checked only against a lifetime total, which another credit the owner hasn't
+heard of can mask (a holder withholds *X* and credits *Y* ≥ *X*). Checking a credit by its id can't be masked, and
+answering with one path keeps the answer small however busy the leaf: accounting for a whole period's rise, in the
+answer or the challenge, would run to megabytes for a merchant, and an answer an honest holder can't give is a slash
+(PG033's alternatives). The consent keeps the answer, which shows the payee's leaf and balance, the payee's to ask for: a payer of one
+unit or a depositor can't make the holder publish a merchant's balance, and a watcher the payee consents to still
+needs no key. Per-credit consent would need the payee's key online for each credit, and the credits that arrive while
+it is away are the ones a watcher exists for; a delegation, bounded by its series, its use and its expiry, hands that
+consent over without the key, and expiring needs no revoke. `creditedBefore` makes the list's total checkable from one leaf, and its floor across
+periods closes the one way left to hide a listed credit (lowering what came before); a leaf absent in a period breaks
+nothing, as `creditedBefore` is compared with any earlier one. Both rules sit in the owner's test as well: as
+faults alone, a slash could settle on the very commitment short by the hidden credit, while in the test a timely
+`holds` challenge moves the base back past it, and forces out a faulty leaf's path the holder keeps to itself. A late
+`credited` challenge gets only its share, as a late `holds` challenge gets no more than it shows (PG038): unanswered
+against a gone holder it proves no loss, and the payee can't show the credit absent, as any leaf of its id may hold
+it. Naming the payee's Account ID rather than a leaf needs no
+invoice or published code and survives a move to a fresh salt: any claimable leaf of that key is the payee's, as only
+the payee's key lowers it, and the answer's salt is all the payee needs to claim or withdraw from it. A hold is named
+by all its ids, since a hold of a payee's id can be its payer's after expiry. The purpose names what is credited, so
+the holder's fee is explicit. Who checks is left to whoever is paid or moved to: a payee checks its own list from a note (the authorization's hash,
+the amount, the nonce), so the payer's receipt, which shows its balance, leaves it only for a dispute, and the evidence
+carries no key.  
+**Costs accepted:** an owned leaf's content gains 40 bytes, and a `holds` answer by a leaf the root's opening (up to 80 bytes); the holder keeps a list per leaf per
+period it credits; a dispute shows the payer's and payee's salts and that one payment's link; a challenge carries two
+signatures and a public key (about 9 KB); a payer waits for each receipt, or for a commitment showing its last debit,
+before signing the next, else a debit that isn't its period's last and has no receipt can't be traced to its payee;
+the service's own credits (`0x80`+) are listed but checked only by their sum; a credit withheld from a payee who
+doesn't check within the window is lost to it, the challenge paying only its share; a payer can't challenge without
+the payee's consent (its receipt already shows it paid).  
+**Alternatives rejected:** consent only per credit (a payee away can't sign, and its credits lapse past the window);
+a delegation with no expiry (it would need a revoke the ledger keeps); a `credited` challenge open to anyone holding the receipt (a payer of one unit, or a
+depositor, could read the payee's balance and link its later leaves); a late `credited` challenge setting aside the
+named amount (every payee of a gone holder could claim each credit of the ring again from the bond); the sum rule and
+floor as faults only (the base could be the short commitment); the list's total stated in the leaf (a stated total could leave a listed credit out, and would need its own
+check against the tree); the payee's lifetime total, with the challenge naming its receipts (masked, as above, and a
+busy payee must name nearly all of them); the answer accounting for the whole rise since a statement (megabytes for a
+busy leaf); the purpose pinning one payee leaf through a code the payee publishes (an invoice or address to keep, and a
+link to carry across a move to a fresh salt, for nothing the Account ID doesn't give); a running hash of credit ids in
+the leaf (an answer must reveal the whole period's chain); `amount + debited` compared only with the previous
+period's (a leaf absent in that period would break the chain).
+
+## PG040 — A debit statement names the authorization it applied
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-15)  
+**Decision:** A leaf statement's content gains `lastAuth`, the hash of the owner's authorization it applies (zeros
+for none, and for a service's own leaf). Where a debit statement proves an authorization was applied (`withdraw`, a
+`credited` challenge), its `lastAuth` must be that authorization's hash. This amends PG033's statement and PG035's
+`withdraw`.  
+**Rationale:** An owner can sign two authorizations with the same `prevDebited` and `decrease` and different purposes.
+Matched by the numbers alone, a debit statement for the one the holder applied would prove the other too: the owner
+could withdraw through the vault with the second while the first's payee was credited, and the series' cover would
+then fail at its next commitment, or a payee of the second could hold an honest holder to a credit it never owed.
+Naming the authorization binds the statement to the one applied, as a committed leaf's `lastAuth` already does.  
+**Costs accepted:** a leaf statement's content gains 32 bytes.  
+**Alternatives rejected:** refusing a second authorization with the same `prevDebited` (the ledger sees authorizations
+only when they are used, and never the one applied off-ledger).
+
+## PG041 — A leaf's salt comes from a chain state only its owner reveals
+
+**Date:** 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-15)  
+**Decision:** An owned leaf's chain (PG036) runs on a state: `state_{p+1} = H("pp-ledger/salt-state/v1" ‖ state_p)`,
+and its salt in period *p* is `H("pp-ledger/salt/v1" ‖ state_p)`. A salt opens that period's leaf only. Claims,
+`withdraw` proofs and answers (`holds`, `credited`) reveal salts; a carry challenge (a `holds` with a target), a
+cross-period equivocation proof and a floor fault (PG039) reveal a state, which links the leaf's keys from its
+period on. This amends PG036.  
+**Rationale:** Under PG036 a salt was also the next period's seed, so every revealed salt linked the leaf's later
+keys: a claim, an owner's own withdrawal or a `credited` answer would publish the account's future leaves. With a
+state behind the salt, only an act that needs the link reveals it, and the carry challenge, its main use, is the
+owner's choice, as before.  
+**Costs accepted:** one more hash per period per leaf; the owner keeps a state where it kept a salt.  
+**Alternatives rejected:** PG036's single chain (every salt reveal links forward); a fresh unlinked salt each period
+(no carry challenge, PG036's reason).
+
