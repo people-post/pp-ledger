@@ -638,7 +638,7 @@ fresh salt with no such move would leave statements already given out on the old
 say) unanswerable. A holder must keep the chain for
 every owned leaf. A target that has left the series' ring can't be reached, so an owner checks at least once within
 the ring's span (*K* periods); to be made whole, rather than paid from the bond, within the check window (PG038).  
-Amended by [PG041](#pg041--a-leafs-salt-comes-from-a-chain-state-only-its-owner-reveals) (proposed): the chain runs
+Amended by [PG041](#pg041--a-leafs-salt-comes-from-a-chain-state-only-its-owner-reveals): the chain runs
 on a state, and a leaf's salt is derived from it.  
 **Alternatives rejected:** a carry-over statement to every account each period (a signature per account per period,
 and a holder can simply not issue it); salts from a per-account seed, `H(seed ‖ p)` (one reveal links every period,
@@ -709,7 +709,7 @@ holder naming a full share and slashing itself still gets its stake back).
 ## PG039 — Each owned leaf lists the credits of its period
 
 **Date:** 2026-12-14  
-**Status:** Proposed (the direction is Hongwei's, 2026-12-14)  
+**Status:** Accepted (Hongwei, 2026-12-15)  
 **Decision:** An owned leaf's content gains `creditedBefore` (its `amount + debited` before the period's credits),
 `creditsRoot`, a sum tree in the one tree format (PG027) of the credits it took in the period, each keyed by a credit
 id with its amount: a payer's authorization (`0x01 ‖ H(authorization)`), a vault's deposit (`0x02` and the deposit's
@@ -780,7 +780,7 @@ period's (a leaf absent in that period would break the chain).
 ## PG040 — A debit statement names the authorization it applied
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-15)  
 **Decision:** A leaf statement's content gains `lastAuth`, the hash of the owner's authorization it applies (zeros
 for none, and for a service's own leaf). Where a debit statement proves an authorization was applied (`withdraw`, a
 `credited` challenge), its `lastAuth` must be that authorization's hash. This amends PG033's statement and PG035's
@@ -797,7 +797,7 @@ only when they are used, and never the one applied off-ledger).
 ## PG041 — A leaf's salt comes from a chain state only its owner reveals
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-15)  
 **Decision:** An owned leaf's chain (PG036) runs on a state: `state_{p+1} = H("pp-ledger/salt-state/v1" ‖ state_p)`,
 and its salt in period *p* is `H("pp-ledger/salt/v1" ‖ state_p)`. A salt opens that period's leaf only. Claims,
 `withdraw` proofs and answers (`holds`, `credited`) reveal salts; a carry challenge (a `holds` with a target), a
