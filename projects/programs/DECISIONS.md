@@ -598,8 +598,9 @@ opens, and a holder can't stall withdrawals by challenging itself. Deposits comm
 final, so a deposit the holder neither credits nor returns is provable, and every deposit a settlement rolls back can
 be refunded.  
 **Costs accepted:** a withdrawal waits at least the check window after the next commitment, and pauses while a
-timely challenge on its period or an earlier one is open (the vault keeps the lowest such period, so overlapping
-challenges may hold a little more than each alone); an owner who doesn't check a commitment within the window can lose to a forged debit (PG038);
+timely challenge on its period or an earlier one is open (the vault keeps the lowest period open challenges target,
+clamped to the commitments still young enough to have one open, so overlapping challenges hold no payout past the
+bound); an owner who doesn't check a commitment within the window can lose to a forged debit (PG038);
 a full deposit ring refuses deposits until records are final (the holder prices it by its least deposit); an id
 ended and taken anew before a payout is paid pays the new holder of the id; a new account needs an opening statement
 to challenge with.  

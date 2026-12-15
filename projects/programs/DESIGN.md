@@ -583,8 +583,12 @@ where a leaf's owner signed, or back to whoever paid it in.
   - that commitment (the oldest that covers it, read from the series' ring; one the ring dropped is older than the
     ring's oldest) has stood `checkWindow`;
   - the series stands `current`, or `closed` after its final commitment, at the tip;
-  - no timely challenge is open against its covering commitment's period or an earlier one (the vault keeps a count
-    of open timely challenges and the lowest such period, told by the bond as each opens and ends);
+  - no timely challenge is open against its covering commitment's period or an earlier one. The vault keeps a count
+    of open timely challenges and the lowest period they target, told by the bond as each opens and ends, and reads
+    the floor as the higher of that lowest period and the oldest period in the series' ring whose commitment is
+    younger than `checkWindow`, an answer window and the finality lag (none younger: nothing is held). A timely
+    challenge can't still be open against an older commitment, so overlapping challenges that keep the count above
+    0 can't hold a payout longer than its own commitment's window;
   - for a withdrawal, it fits the **period's cap**: the withdrawals paid in the series period of the paying block's
     slot add up to at most the bond's `held` less the prover's share of it, read when paying
     ([PG037](DECISIONS.md#pg037--a-vault-pays-out-at-most-its-bonds-stake-a-period)). Due withdrawals are paid in
