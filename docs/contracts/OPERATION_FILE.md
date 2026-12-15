@@ -136,8 +136,8 @@ account that pays.
 - **Submit.** `op submit` reads the account's program from the node and refuses a call whose `program` names another,
   before anything is sent.
 - **Switching on.** `op programs-on` makes the `config-update` the admin keys sign; it takes effect at the next epoch
-  start, as every config change. No network switches a program on before the programs project's phases pg5 and pg6
-  are built: the programs built so far predate its settlement rules
+  start, as every config change. No network people use switches a program on before the programs project's phases pg5
+  and pg6 are built (the L1 smoke's throwaway chain does, to test them): the programs built so far predate its settlement rules
   ([PHASES](../../projects/programs/PHASES.md), pg8).
 
 `pp-client program …` makes them. Each creation or call signs with `-k KEY` and sends, or writes an operation file

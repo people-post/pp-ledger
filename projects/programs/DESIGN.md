@@ -354,7 +354,7 @@ Five programs, and the statement format above. Each lists the services that need
 > (pg2–pg4) is in [WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md#shared-formats-statements-leaves-the-tree); it
 > predates [PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)–[PG041](DECISIONS.md#pg041--a-leafs-salt-comes-from-a-chain-state-only-its-owner-reveals),
 > and the differences are listed in [CURRENT_STATE](CURRENT_STATE.md). pg5 and pg6 rebuild the bond and the challenge
-> to this design, and no program is switched on before they are ([PHASES](PHASES.md)).
+> to this design, and no network people use switches a program on before they are ([PHASES](PHASES.md)).
 
 ### 9.1 What they serve
 

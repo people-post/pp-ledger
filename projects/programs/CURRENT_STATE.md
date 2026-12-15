@@ -13,5 +13,6 @@
 | The credit list | Designed, accepted (Hongwei, 2026-12-15) | [DESIGN § 8](DESIGN.md#8-shared-formats), [§ 9.4](DESIGN.md#94-challenge): each owned leaf lists its period's credits by id and the `credited` challenge holds the holder to one ([PG039](DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)); a debit statement names the authorization it applied ([PG040](DECISIONS.md#pg040--a-debit-statement-names-the-authorization-it-applied)); a leaf's salt comes from a chain state only its owner reveals ([PG041](DECISIONS.md#pg041--a-leafs-salt-comes-from-a-chain-state-only-its-owner-reveals)). Changes the owned leaf; pg5 builds it |
 | Everything else | Not started | Next: pg5; order in [PHASES.md](PHASES.md) |
 
-**Switching on.** No program is switched on, on any network, before pg5 and pg6 are built: the programs built so far
+**Switching on.** No program is switched on, on any network people use, before pg5 and pg6 are built (the L1
+smoke's throwaway chain is the exception): the programs built so far
 predate PG033–PG041 and are never switched on alone ([PHASES](PHASES.md), pg8).

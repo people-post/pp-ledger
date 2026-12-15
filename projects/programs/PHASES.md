@@ -37,6 +37,6 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
 - [ ] **pg7** Docs: WIRE_SCHEMA sections, this project closed into `docs/contracts/`
 - [ ] **pg8** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
   it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25
-  are refused, so nodes on mixed versions never fork. **No program is switched on, on any network, before pg5 and pg6
-  are built:** the four built in pg2–pg3 predate PG033–PG041 (a holder could prove its own equivocation right after a
+  are refused, so nodes on mixed versions never fork. **No program is switched on, on any network people use, before pg5
+  and pg6 are built** (the L1 smoke's throwaway chain switches them on to test them): the four built in pg2–pg3 predate PG033–PG041 (a holder could prove its own equivocation right after a
   commitment and be settled over it; a prover's share could be the whole bond), so they are never switched on alone
