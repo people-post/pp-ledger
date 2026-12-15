@@ -19,11 +19,14 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   app's own
 - [ ] **pg5** Owners and holds ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
   [PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners),
-  [PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period)): `debited` in leaf statements and owned
-  leaves and its equivocation, the owner's authorization, `holds` answers that need it, the salt chain and target
+  [PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period),
+  [PG039](DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period),
+  [PG040](DECISIONS.md#pg040--a-debit-statement-names-the-authorization-it-applied)): `debited` and `lastAuth` in
+  leaf statements and owned leaves and its equivocation, the owner's authorization and the credit purpose, each owned
+  leaf's credit list and its fault, the `credited` challenge, `holds` answers that need them, the salt chain and target
   periods, the hold leaf and its claim, pp-client commands
 - [ ] **pg6** The vault ([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)):
-  deposits, withdrawals and returns, payouts gated by commitment, delay and standing, settlement after a slash (PG038), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal
+  deposits (numbered, checked by `credited`), withdrawals and returns, payouts gated by commitment, delay and standing, settlement after a slash (PG038), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal
 - [ ] **pg7** Docs: WIRE_SCHEMA sections, this project closed into `docs/contracts/`
 - [ ] **pg8** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
   it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25
