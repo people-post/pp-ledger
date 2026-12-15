@@ -719,8 +719,10 @@ payee's Account ID (kind `0x02`, any claimable leaf of it) or a hold's ids (kind
 gains. A new challenge kind, `credited`, carries one such authorization, its proof of being applied (PG040's debit
 statement, or the payer's committed leaf with it as `lastAuth`) and the purpose's opening; the holder answers with an
 owned leaf of the named ids in the debit's period, its salt, and the credit's path in its list. A deposit is the same
-challenge: the vault's record and its reference's opening, answered by a claimable leaf of that Account ID in the
-first period that starts after the deposit is final. A `credited` challenge is timely, settles and pays as any other
+challenge: the vault's record and its reference's opening, answered by a claimable leaf of that Account ID listing it
+in any period from the deposit's through the first that starts after it is final (the deadline, not the only place: a
+holder may credit a deposit as soon as it trusts it). The holder's fee, the rest of `decrease`, is listed by the same
+id where it lands in an owned leaf. A `credited` challenge is timely, settles and pays as any other
 (PG038); late and unanswered, it sets aside the named amount for the payee (a hold's payer for a hold) if the debit
 is in or before the last good commitment. Captures, releases and moves to a fresh salt are credits. This amends PG033
 (the credit it left open), PG035 (a deposit is checked by its own challenge, not by naming it in `holds`) and the
