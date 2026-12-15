@@ -569,9 +569,7 @@ where a leaf's owner signed, or back to whoever paid it in.
   tree with its path, `debited` `prevDebited + decrease` and `lastAuth` the authorization's hash. The second lets an
   owner withdraw when the holder keeps the statement back. The authorization's `purpose` is
   `H("pp-ledger/payout/v1" ‖ u64 vault ‖ u64 amount ‖ u64 destination)`, and `amount` is at most the `decrease`
-  (the rest is the holder's fee, inside what the owner signed) and at most the period's cap
-  ([PG037](DECISIONS.md#pg037--a-vault-pays-out-at-most-its-bonds-stake-a-period)); an app splits a larger one. The
-  destination must exist. An authorization counts only in the period of the key it names, so the debit's period is
+  (the rest is the holder's fee, inside what the owner signed). The destination must exist. An authorization counts only in the period of the key it names, so the debit's period is
   pinned: a withdrawal is refused once that period has left the series' ring, and a payout's record is kept, paid or
   not, until then; one already recorded (the same key and `prevDebited`) is refused. A hold is paid out from the
   leaf its capture or release credits.
@@ -588,12 +586,11 @@ where a leaf's owner signed, or back to whoever paid it in.
     the floor as the higher of that lowest period and the oldest period in the series' ring whose commitment is
     younger than `checkWindow`, an answer window and the finality lag (none younger: nothing is held). A timely
     challenge can't still be open against an older commitment, so overlapping challenges that keep the count above
-    0 can't hold a payout longer than its own commitment's window;
-  - for a withdrawal, it fits the **period's cap**: the withdrawals paid in the series period of the paying block's
-    slot add up to at most the bond's `held` less the prover's share of it, read when paying
-    ([PG037](DECISIONS.md#pg037--a-vault-pays-out-at-most-its-bonds-stake-a-period)). Due withdrawals are paid in
-    the order of their debits' sequence, whoever proposes or pays them; one that doesn't fit waits for the next
-    period, and those after it wait too. Returns go to whoever paid in and don't count.
+    0 can't hold a payout longer than its own commitment's window.
+
+  Every due payout is payable, in any order: the series' cover keeps the money for all of them in the vault, so
+  none waits on another, and nothing caps what a period pays out
+  ([PG037](DECISIONS.md#pg037--a-vaults-payouts-have-no-per-period-cap)).
 
   Nothing paid can be undone by a slash: only a timely challenge against its covering commitment's period or an
   earlier one could move the last good commitment behind it, a payout waits while one is open, and once that
@@ -614,7 +611,7 @@ where a leaf's owner signed, or back to whoever paid it in.
 - **`drain`** (from its bond's `settle` only), with the last good commitment's `lastSequence` and height: payouts
   covered past it are cancelled (their money is still in the owners' leaves in that commitment); deposits recorded
   after its height are kept for refunds, since no good tree has them; payouts it covers stay owed and are paid as
-  they come due, with no cap from then on (their money is set aside); everything else goes to the bond for the
+  they come due (their money is set aside); everything else goes to the bond for the
   distributions ([§ 9.3](#93-bond)). The vault takes no deposit after a slash.
 - **`refund`** (anyone, after a drain or a close): pays a kept deposit record's amount left back to its sender.
 - **`close`** (anyone): once the series' final commitment is older than the bond's release delay, with no challenge
@@ -623,7 +620,7 @@ where a leaf's owner signed, or back to whoever paid it in.
 
 What the vault keeps: two rings in storage, deposit records of 56 bytes (sender, amount left, height, reference) and
 payouts of 74 (state, covering sequence, amount, destination, the authorization's key and `prevDebited` hashed,
-height, period), the period it last paid in and what it paid there, and whether it was drained or closed. A holder
+height, period), the timely-challenge count and its lowest period, and whether it was drained or closed. A holder
 with 10 000 payouts in its ring and 50 000 deposits waiting to be final keeps about 3.5 MB, paid for as rent.
 
 ## 10. Contracts later

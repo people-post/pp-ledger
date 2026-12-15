@@ -581,8 +581,8 @@ and leaves only as:
   covers, then distributions over it.
 
 A payout is paid only once a commitment covering its debit has stood the bond's `checkWindow`, the series stands
-`current` (or `closed`), no timely challenge is open against that commitment's period or an earlier one, and it fits
-the period's cap (PG037). A series with a vault
+`current` (or `closed`), and no timely challenge is open against that commitment's period or an earlier one; due
+payouts are paid in any order, with no per-period cap (PG037). A series with a vault
 commits only when its total is at most the vault's `held` less the payouts its commitment covers. A deposit record
 stays until the first period that can count it has stood the check window and no return of it is pending, and a
 `holds` challenge may make a leaf show the final deposits for its owner. An authorization pays once: its period is pinned by its key, and its record stays until that
@@ -642,31 +642,24 @@ the ring's span (*K* periods); to be made whole, rather than paid from the bond,
 and a holder can simply not issue it); salts from a per-account seed, `H(seed ‖ p)` (one reveal links every period,
 earlier ones included); one salt for all periods (every leaf linked always).
 
-## PG037 — A vault pays out at most its bond's stake a period
+## PG037 — A vault's payouts have no per-period cap
 
 **Date:** 2026-12-14  
-**Status:** Proposed (the rule is Hongwei's, 2026-12-14)  
-**Decision:** The withdrawals a vault pays in one series period, counted by the period of the paying block's slot, add
-up to at most its bond's `held` less the prover's share of it, read when paying. Due withdrawals are paid in the order
-of their debits' sequence, whoever proposes or pays them; one that doesn't fit what is left of the period's cap waits
-for the next period, and those after it wait too. A withdrawal above the cap is refused when proposed. Returns to a
-deposit's sender don't count. A drain ends the cap: the payouts it leaves owed have their money set aside.  
-**Rationale:** A forged withdrawal can slip past every check (an owner that doesn't look in time). With the cap it
-takes at most what a slash puts into the distributions from the bond, beside the vault's own money, so a theft
-caught within the period it was paid in is repaid in full but for the distributions' rent. The bond becomes the
-vault's insurance, sized by the holder to its usual withdrawals a period; it need only be above zero. Ordering by
-debit sequence takes the order out of the hands of whoever submits or pays, so a holder can't put chosen
-withdrawals first when the cap binds, beyond the order it gave their debits, which its statements show.  
-**Costs accepted:** a rush of withdrawals queues across periods (the money stays in the vault); what the cap bounds
-is a forged withdrawal from commitments that stood their check window unchallenged (owners who didn't check, PG038),
-up to *n* caps over *n* periods, and distributions over a stood tree are not capped; a large withdrawal is split into several, each with its own authorization; a holder can debit its own leaves (or
-leaves it made) first in a run, but as every leaf is fully covered, that delays the others by at most its own balance
-over the cap, in periods, and takes nothing from them;
-the ledger can't tell the holder's own leaf from the others' (a holder naming one could use another key), so it can't put it last.  
-**Alternatives rejected:** a cap by slot window rather than series period (a second clock beside the series'); counting
-returns (they go back to whoever paid in, and cover already guards them, PG035); the order withdrawals were proposed
-in (the proposer's choice); pro rata per account when the cap binds (the ledger doesn't know accounts, only leaves,
-and one owner can have many); a cap after a drain (the money is already set aside, so it would only delay).
+**Status:** Accepted (Hongwei, 2026-12-14: a per-period cap was considered and dropped)  
+**Decision:** A vault pays every due payout, in any order, with no limit on what one period pays out. The bond's
+`held` bounds the slash, not the vault's withdrawals.  
+**Rationale:** The aim was to stop a holder moving balances to its own leaf and withdrawing them. For owners who check,
+PG033 (no leaf lowered without its owner), the check window and a settlement on a commitment that stood it (PG038)
+already stop that. For owners who don't check, a cap only slows the holder: a slash pays out over the stood tree
+uncapped, and with no deep rollback the time a cap buys recovers nothing. Its cost was slow exits in a run, the
+moment owners most need to leave. With no cap no paying order is needed either: the series' cover keeps every
+covered payout's money in the vault, so no payout waits on another.  
+**Costs accepted:** an owner who doesn't check a commitment within the window can lose a forged withdrawal in full,
+less what a late challenge pays from the bond (PG038); protecting such owners is a watcher's job (the follow-up).  
+**Alternatives rejected:** withdrawals paid in one series period capped at the bond's `held` less the prover's share,
+paid in the order of their debits' sequence, with one above the cap refused (slows exits in a run, and bounds a
+theft from owners who don't check only in time, which recovers nothing); a cap by slot window (the same, on a
+second clock).
 
 ## PG038 — A slash settles on a commitment its owners had time to check
 
