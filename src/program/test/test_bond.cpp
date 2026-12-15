@@ -63,7 +63,7 @@ struct Scene {
     w.network.slotDuration = 5;
     w.network.maxPledges = 4;
     w.network.params[BuiltIn::SERIES] = series::Params{30, 3600, 86'400, 100}.encode();
-    w.network.params[BuiltIn::BOND] = bond::Params{3600, 1}.encode();
+    w.network.params[BuiltIn::BOND] = bond::Params{3600, 1, 3600, 1'000}.encode();
     w.network.params[BuiltIn::CHALLENGE] = challenge::Params{100, 3600}.encode();
     w.network.params[BuiltIn::DISTRIBUTION] = distribution::Params{shardLeaves}.encode();
     w.network.renewalSeconds = 86'400;
@@ -82,6 +82,7 @@ struct Scene {
     bondTerms.proverShare = 1'000; // 10 %
     bondTerms.releaseDelaySlots = 720;
     bondTerms.rentPeriods = 1;
+    bondTerms.checkWindowSlots = 720;
     NewAccount bond{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
     EXPECT_EQ(w.make(kOwner, kBond, bond), "");
 
@@ -144,12 +145,29 @@ struct Scene {
     return w.call(kOwner, kSeries, series::M_COMMIT, c.encode());
   }
   bond::State bondState() const { return bond::State::read(w.state(kBond)).value(); }
+  /** The newest kept commitment's slot, or none. */
+  uint64_t newestSlot() const {
+    const auto read = series::State::read(seriesTerms, w.state(kSeries));
+    return read.value().kept.empty() ? 0 : read.value().kept.back().slot;
+  }
+  /** Settles the bond as anyone, once the newest commitment stood the window. */
+  std::string settle(std::vector<Node> shards = {}, uint64_t caller = kElsewhere) {
+    w.now.slot = std::max(w.now.slot, newestSlot() + bondTerms.checkWindowSlots + 1);
+    bond::Settlement settlement;
+    settlement.shards = std::move(shards);
+    return w.call(caller, kBond, bond::M_SETTLE, settlement.encode());
+  }
 };
 
-std::string slashFor(bond::Fault fault, std::vector<Node> shards = {}, uint64_t challenge = 0) {
+std::string slashFor(bond::Fault fault, uint64_t challenge = 0) {
   bond::Slash s;
   s.fault = fault;
   s.challenge = challenge;
+  return s.encode();
+}
+
+std::string settlementOf(std::vector<Node> shards = {}) {
+  bond::Settlement s;
   s.shards = std::move(shards);
   return s.encode();
 }
@@ -177,7 +195,9 @@ TEST(BondTest, CreationKeepsToTheNetworksBounds) {
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.keys = {"short"}; }), "");
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.faults = 0; }), "");
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.faults = 0x08; }), "");
-  EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.proverShare = 10'001; }), "");
+  EXPECT_TRUE(has(check([](bond::Terms& t, NewAccount&) { t.proverShare = 1'001; }), "at most 1000"))
+      << "a holder naming a full share and slashing itself would get its stake back (PG038)";
+  EXPECT_TRUE(has(check([](bond::Terms& t, NewAccount&) { t.checkWindowSlots = 719; }), "check window"));
   EXPECT_TRUE(has(check([](bond::Terms& t, NewAccount&) { t.releaseDelaySlots = 719; }), "720"));
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.rentPeriods = 0; }), "");
   EXPECT_NE(check([](bond::Terms&, NewAccount& a) { a.capacity -= 1; }), "");
@@ -204,10 +224,19 @@ TEST(BondTest, EquivocationPaysTheProverAndTheRestIntoADistribution) {
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "one of the bond's keys"));
 
   slash.second = b;
-  s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
-  EXPECT_EQ(s.w.balance(kProver), 1'000 + 1'000) << "10 % of the stake";
+  EXPECT_EQ(s.w.balance(kProver), 1'000 + 1'000) << "10 % of the stake, at once";
   EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+  EXPECT_EQ(s.w.state(kBond).held, 9'000u) << "the rest waits for settle";
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "slashed")) << "once";
+
+  // The rest, once every kept commitment stood the check window: anyone settles.
+  const uint64_t windowEnd = s.newestSlot() + 720;
+  s.w.now.slot = windowEnd;
+  EXPECT_TRUE(has(s.w.call(kElsewhere, kBond, bond::M_SETTLE, settlementOf()), "check window runs to slot"));
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.settle(), "");
+  EXPECT_EQ(s.bondState().status, bond::Status::Settled);
   ASSERT_EQ(s.w.created.size(), 1u);
   const auto made = distribution::Terms::decode(s.w.state(kNew).terms).value();
   EXPECT_EQ(made.root, t.root().hash) << "the last good commitment";
@@ -219,7 +248,18 @@ TEST(BondTest, EquivocationPaysTheProverAndTheRestIntoADistribution) {
   EXPECT_EQ(s.w.balance(kBond), 0) << "nothing slashed stays in the bond";
 
   s.w.newIds = {kNew + 1};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "slashed")) << "once";
+  EXPECT_TRUE(has(s.settle(), "settled")) << "once";
+}
+
+TEST(BondTest, ASlashedBondsSeriesCommitsNoMore) {
+  Scene s;
+  ASSERT_EQ(s.commit(s.standard(), 1), "");
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = s.statement(5, bytes32('a'));
+  slash.second = s.statement(5, bytes32('b'));
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  EXPECT_TRUE(has(s.commit(s.standard(), 1), "slashed")) << "committing on would put the settlement off";
 }
 
 TEST(BondTest, AClaimIsPaidOnceFromAnAccountOrWithTheKey) {
@@ -230,8 +270,9 @@ TEST(BondTest, AClaimIsPaidOnceFromAnAccountOrWithTheKey) {
   slash.fault = bond::Fault::Equivocation;
   slash.first = s.statement(5, bytes32('a'));
   slash.second = s.statement(5, bytes32('b'));
-  s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.settle(), "");
   const uint64_t pot = 8'997;
 
   // From the claimant's own account: the transaction's signature is the proof.
@@ -290,7 +331,6 @@ TEST(BondTest, AMissedCommitmentIsSlashedOnceItsGraceIsFinal) {
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "not missed"))
       << "a commitment could still be in a block that isn't final";
   s.w.finalized = graceEnd + 1;
-  s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
   EXPECT_EQ(s.w.balance(kProver), 2'000);
 }
@@ -300,6 +340,7 @@ TEST(BondTest, WithNothingCommittedOrAnAccountNamedTheRestGoesThere) {
   const uint64_t graceEnd = *s.seriesTerms.graceEndOf(0);
   s.w.finalized = graceEnd + 1;
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
+  ASSERT_EQ(s.settle(), "") << "nothing committed: no window to wait for";
   EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000) << "no tree: recycled";
 
   Scene p;
@@ -316,6 +357,7 @@ TEST(BondTest, WithNothingCommittedOrAnAccountNamedTheRestGoesThere) {
   EXPECT_TRUE(has(p.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "not slashed for fault 1"));
   p.w.finalized = graceEnd + 1;
   ASSERT_EQ(p.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
+  ASSERT_EQ(p.settle(), "");
   EXPECT_EQ(p.w.balance(kElsewhere), 9'000);
 }
 
@@ -331,32 +373,30 @@ TEST(BondTest, ADeepTreeIsSplitIntoShardsByItsNodes) {
   slash.fault = bond::Fault::Equivocation;
   slash.first = s.statement(5, bytes32('a'));
   slash.second = s.statement(5, bytes32('b'));
-
-  s.w.newIds = {kNew, kNew + 1, kNew + 2};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "shard nodes")) << "none given";
-  slash.shards = t.level(2);
-  ASSERT_EQ(slash.shards.size(), 2u);
-  s.w.newIds = {kNew, kNew + 1, kNew + 2};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "shard nodes")) << "the wrong level";
-  slash.shards = t.level(1);
-  ASSERT_EQ(slash.shards.size(), 4u);
-  std::vector<Node> forged = slash.shards;
-  forged[0].sum += 1;
-  bond::Slash bad = slash;
-  bad.shards = forged;
-  s.w.newIds = {kNew, kNew + 1, kNew + 2};
-  EXPECT_NE(s.w.call(kProver, kBond, bond::M_SLASH, bad.encode()), "");
-
-  s.w.newIds = {kNew, kNew + 1, kNew + 2};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+
+  s.w.newIds = {kNew, kNew + 1, kNew + 2};
+  EXPECT_TRUE(has(s.settle(), "shard nodes")) << "none given";
+  ASSERT_EQ(t.level(2).size(), 2u);
+  s.w.newIds = {kNew, kNew + 1, kNew + 2};
+  EXPECT_TRUE(has(s.settle(t.level(2)), "shard nodes")) << "the wrong level";
+  const std::vector<Node> shards = t.level(1);
+  ASSERT_EQ(shards.size(), 4u);
+  std::vector<Node> forged = shards;
+  forged[0].sum += 1;
+  s.w.newIds = {kNew, kNew + 1, kNew + 2};
+  EXPECT_NE(s.settle(forged), "");
+
+  s.w.newIds = {kNew, kNew + 1, kNew + 2};
+  ASSERT_EQ(s.settle(shards), "");
   ASSERT_EQ(s.w.created.size(), 3u) << "the padding node makes none";
   const uint64_t pots = 9'000 - 3 * 3;
   uint64_t paid = 0;
   for (size_t i = 0; i < 3; ++i) {
     const auto terms = distribution::Terms::decode(s.w.state(kNew + i).terms).value();
-    EXPECT_EQ(terms.root, slash.shards[i].hash);
+    EXPECT_EQ(terms.root, shards[i].hash);
     EXPECT_EQ(terms.depth, 1u);
-    EXPECT_EQ(terms.pot, pots * slash.shards[i].sum / 500);
+    EXPECT_EQ(terms.pot, pots * shards[i].sum / 500);
     paid += terms.pot;
   }
   EXPECT_LE(paid, pots);
@@ -446,7 +486,7 @@ TEST(ChallengeTest, AnIncludedStatementIsShownByItsPath) {
   EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_ANSWERED, {}), "Only a challenge"));
 }
 
-TEST(ChallengeTest, UnansweredItSlashesTheBondAgainstTheCommitmentBefore) {
+TEST(ChallengeTest, UnansweredItSlashesTheBondAndSettlesAgainstTheCommitmentBefore) {
   Scene s;
   const Tree before = s.standard();
   ASSERT_EQ(s.commit(before, 1), "");
@@ -457,31 +497,105 @@ TEST(ChallengeTest, UnansweredItSlashesTheBondAgainstTheCommitmentBefore) {
   const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
   ASSERT_TRUE(terms.before);
   EXPECT_EQ(terms.before->root, before.root().hash);
+  EXPECT_TRUE(terms.timely) << "opened right after the commitment";
+  EXPECT_EQ(s.bondState().openTimely, 1u);
 
   s.w.finalized = terms.deadlineSlot;
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, {}, kNew)), "not past"));
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "not past"));
   EXPECT_NE(s.w.call(kProver, kBond, bond::M_RELEASE, {}), "");
+  EXPECT_TRUE(has(s.w.call(kProver, kNew, challenge::M_SETTLE, {}), "through its bond"))
+      << "settled past the bond, the bond would count it open";
   s.w.finalized = terms.deadlineSlot + 1;
   const int64_t prover = s.w.balance(kProver);
-  s.w.newIds = {kNew + 1};
-  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, {}, kNew)), "");
+  // Whoever calls, the share goes to the challenge's opener: nobody takes it by calling first.
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
   EXPECT_EQ(s.w.balance(kProver), prover + 1'000 + 200) << "the share and the deposit back";
+  EXPECT_EQ(s.w.balance(kElsewhere), 0);
   EXPECT_EQ(challenge::statusOf(s.w.state(kNew)), challenge::Status::Settled);
+  const bond::State st = s.bondState();
+  EXPECT_EQ(st.openChallenges, 0u);
+  EXPECT_EQ(st.openTimely, 0u);
+  ASSERT_TRUE(st.badPeriod);
+  EXPECT_EQ(*st.badPeriod, 1u);
+
+  s.w.newIds = {kNew + 1};
+  ASSERT_EQ(s.settle(), "");
   EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 1).terms).value().root, before.root().hash)
       << "paid against the commitment before the challenged one";
 }
 
-TEST(ChallengeTest, AnUnansweredChallengeSettlesWithoutASlashToo) {
+TEST(ChallengeTest, OnceSlashedAnUnansweredChallengeGetsItsDepositBackAndNoShare) {
   Scene s;
   ASSERT_EQ(s.commit(s.standard(), 1), "");
   s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 200), "");
+  s.w.newIds = {kNew + 1};
+  ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_CHALLENGE, opening(s.first), 200), "");
   const uint64_t deadline = challenge::Terms::decode(s.w.state(kNew).terms).value().deadlineSlot;
-  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_SETTLE, {}), "not past"));
   s.w.finalized = deadline + 1;
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "was settled"));
+  EXPECT_TRUE(has(s.settle(), "1 timely challenge(s) open")) << "settle waits for the timely ones";
+  const int64_t opener = s.w.balance(kOwner);
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew + 1)), "");
+  EXPECT_EQ(s.w.balance(kOwner), opener + 200) << "the deposit, and no second share";
+  EXPECT_EQ(s.w.state(kBond).held, 9'000u);
+  EXPECT_EQ(s.bondState().openChallenges, 0u);
+  ASSERT_EQ(s.settle(), "");
+  EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000) << "period 0 left unanswered: nothing good before it";
+}
+
+TEST(ChallengeTest, ALateChallengeNeverMovesTheLastGoodCommitmentBack) {
+  Scene s;
+  ASSERT_EQ(s.commit(s.standard(), 1), "");
+  const Tree newest = Scene::tree({s.claimLeaf(s.claimantKey.publicKey, 5)});
+  ASSERT_EQ(s.commit(newest, 2), "");
+  s.w.now.slot = s.newestSlot() + 721; // period 1 stood the window, and so did period 0
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(2, bytes32('2'))), 200), "");
+  const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
+  EXPECT_FALSE(terms.timely);
+  EXPECT_EQ(s.bondState().openTimely, 0u);
+  s.w.finalized = terms.deadlineSlot + 1;
   const int64_t prover = s.w.balance(kProver);
-  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_SETTLE, {}), "");
-  EXPECT_EQ(s.w.balance(kProver), prover + 200);
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
+  EXPECT_EQ(s.w.balance(kProver), prover + 1'000 + 200) << "it slashes: the share to its opener";
+  EXPECT_FALSE(s.bondState().badPeriod);
+  s.w.newIds = {kNew + 1};
+  ASSERT_EQ(s.settle(), "");
+  EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 1).terms).value().root, newest.root().hash)
+      << "the newest commitment, which every owner had time to check";
+}
+
+TEST(ChallengeTest, TheEarliestTimelyPeriodLeftUnansweredDecides) {
+  Scene s;
+  const Tree first = s.standard();
+  ASSERT_EQ(s.commit(first, 1), "");
+  ASSERT_EQ(s.commit(Scene::tree({s.claimLeaf(s.claimantKey.publicKey, 5)}), 2), "");
+  ASSERT_EQ(s.commit(Scene::tree({s.claimLeaf(s.claimantKey.publicKey, 7)}), 3), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(3, bytes32('3'))), 200), "");
+  s.w.newIds = {kNew + 1};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(2, bytes32('2'))), 200), "");
+  s.w.finalized = s.w.now.slot + 721;
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
+  EXPECT_EQ(*s.bondState().badPeriod, 2u);
+  // Opened after the slash, while period 2 is still in its window: timely too.
+  s.w.newIds = {kNew + 2};
+  ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_CHALLENGE, opening(s.statement(3, bytes32('x'))), 200), "")
+      << "a slashed bond takes challenges until it settles";
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew + 1)), "");
+  EXPECT_EQ(*s.bondState().badPeriod, 1u);
+  s.w.finalized = challenge::Terms::decode(s.w.state(kNew + 2).terms).value().deadlineSlot + 1;
+  EXPECT_TRUE(has(s.settle(), "timely")) << "the third is still open";
+  // Period 2's, unanswered too: later than the earliest, it changes nothing.
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew + 2)), "");
+  EXPECT_EQ(*s.bondState().badPeriod, 1u);
+  s.w.newIds = {kNew + 3};
+  ASSERT_EQ(s.settle(), "");
+  EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 3).terms).value().root, first.root().hash);
+  s.w.newIds = {kNew + 4};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 200), "settled"));
 }
 
 TEST(ChallengeTest, AHoldsChallengeIsAnsweredByTheLeafOrALaterStatement) {

@@ -151,12 +151,12 @@ with `-o FILE` for the account's signers; both take `--from ACCOUNT` (it signs a
 | `program tree LEAVES -o FILE` | A tree file from a leaves file |
 | `program series create --domain D --period-seconds P --deadline-seconds S --kept K --amount N [--start-slot S] [--grace-seconds G --bond B --late-fee F --cover-ratio R] [--id ID]` | A series (its period 0 starts two slots from now by default) |
 | `program series commit --series S --tree FILE --last-sequence N [--final] [--pay N]` | A period's commitment: the tree's root, total and depth; `--pay` a late one's fee |
-| `program bond create --series S --statement-key K… --stake N [--faults …] [--prover-share P] [--pay-to A] [--release-delay-seconds S] [--rent-periods R] [--amount N] [--id ID]` | A bond answering for a series that names it; its stake held |
+| `program bond create --series S --statement-key K… --stake N [--faults …] [--prover-share P] [--pay-to A] [--release-delay-seconds S] [--check-window-seconds W] [--rent-periods R] [--amount N] [--id ID]` | A bond answering for a series that names it; its stake held |
 | `program bond release --bond B` | Its stake back to its owner, after the final commitment and the delay |
-| `program bond slash --bond B (--equivocation FILE FILE \| --missed \| --unanswered C) [--tree FILE]` | A slash as its prover; with the last good commitment's tree, one distribution per shard |
+| `program bond slash --bond B (--equivocation FILE FILE \| --missed \| --unanswered C)` | A slash as its prover, the share paid at once (an unanswered challenge's to its opener, its deposit back); on a slashed bond, `--unanswered` only settles the challenge |
+| `program bond settle --bond B [--tree FILE]` | A slashed bond's rest paid out once every commitment stood its check window; with the last good commitment's tree, one distribution per shard |
 | `program challenge open --bond B --statement FILE [--holds KEY --amount N [--other H]] [--deposit N] [--id ID]` | A challenge: the statement is not committed (or its leaf does not hold what it names) |
 | `program challenge answer --challenge C (--tree FILE \| --later FILE --amount N [--other H])` | The answer: the leaf's path in the commitment, or a later statement |
-| `program challenge settle --challenge C` | An unanswered challenge's deposit back to its challenger, once its deadline is final |
 | `program distribution create --tree FILE --pot N [--amount N] [--id ID]` | A pot paid out over a tree's amounts |
 | `program claim --distribution D --tree FILE --salt H (--key-index I \| --claim-key KEY [--claim-pub PUB] --to A)` | A leaf's share: from the account holding the key (its key at index I signs), or with the key itself, paid to A |
 

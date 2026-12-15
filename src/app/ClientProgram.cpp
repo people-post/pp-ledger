@@ -365,20 +365,29 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   bondCreate_.cmd->add_option("--release-delay-seconds", releaseDelaySeconds_,
                               "After the final commitment, before release (default: the network's least)");
   bondCreate_.cmd->add_option("--rent-periods", rentPeriods_, "Rent periods each distribution it makes gets");
+  bondCreate_.cmd->add_option("--check-window-seconds", checkWindowSeconds_,
+                              "How long holders have to check a commitment (default: the network's least)");
   bondCreate_.cmd->add_option("--amount", amount_, "Beside the stake: its rent (default: 4 periods)");
 
   bondRelease_.cmd = bond->add_subcommand("release", "Release a bond's stake to its owner");
   addSendOptions(bondRelease_, "The bond's owner");
   bondRelease_.cmd->add_option("--bond", bond_, "The bond account")->required();
 
-  bondSlash_.cmd = bond->add_subcommand("slash", "Slash a bond for a fault, as its prover");
-  addSendOptions(bondSlash_, "The prover, who gets its share");
+  bondSlash_.cmd =
+      bond->add_subcommand("slash", "Slash a bond for a fault, as its prover; or settle an unanswered challenge");
+  addSendOptions(bondSlash_, "The prover, who gets its share (an unanswered challenge's: its opener)");
   bondSlash_.cmd->add_option("--bond", bond_, "The bond account")->required();
   bondSlash_.cmd->add_option("--equivocation", equivocation_, "Two statement files: one key, domain and number")
       ->expected(2);
   bondSlash_.cmd->add_flag("--missed", missed_, "A commitment missed past its grace");
-  bondSlash_.cmd->add_option("--unanswered", unanswered_, "A challenge left unanswered past its deadline");
-  bondSlash_.cmd->add_option("--tree", treeFile_, "The last good commitment's tree, when it is split into shards");
+  bondSlash_.cmd->add_option("--unanswered", unanswered_,
+                             "A challenge left unanswered past its deadline (the deposit goes back)");
+
+  bondSettle_.cmd =
+      bond->add_subcommand("settle", "Pay a slashed bond's rest out, once every commitment stood its check window");
+  addSendOptions(bondSettle_, "Anyone");
+  bondSettle_.cmd->add_option("--bond", bond_, "The bond account")->required();
+  bondSettle_.cmd->add_option("--tree", treeFile_, "The last good commitment's tree, when it is split into shards");
 
   auto* challenge = program_->add_subcommand("challenge", "A challenge to a bond's series");
   challenge->require_subcommand(1);
@@ -403,11 +412,6 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   challengeAnswer_.cmd->add_option("--debited", holdsDebited_, "With --later: the debited it names");
   challengeAnswer_.cmd->add_option("--last-auth", holdsLastAuth_, "With --later: the authorization id it names (hex)");
   challengeAnswer_.cmd->add_option("--other", holdsOther_, "With --later: the 32 bytes it names (hex)");
-
-  challengeSettle_.cmd =
-      challenge->add_subcommand("settle", "Settle an unanswered challenge once its deadline is final");
-  addSendOptions(challengeSettle_, "Anyone: the deposit goes back to the challenger");
-  challengeSettle_.cmd->add_option("--challenge", challenge_, "The challenge account")->required();
 
   auto* distribution = program_->add_subcommand("distribution", "A pot paid out over a tree");
   distribution->require_subcommand(1);
@@ -447,8 +451,8 @@ bool ProgramCommands::needsNode() const {
 }
 
 const ProgramCommands::Send* ProgramCommands::parsedSend() const {
-  for (const Send* send : {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &challengeOpen_,
-                           &challengeAnswer_, &challengeSettle_, &distributionCreate_, &claim_}) {
+  for (const Send* send : {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &bondSettle_,
+                           &challengeOpen_, &challengeAnswer_, &distributionCreate_, &claim_}) {
     if (send->cmd->parsed()) {
       return send;
     }
@@ -675,6 +679,8 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     t.releaseDelaySlots = slotsOf(
         releaseDelaySeconds_ != 0 ? releaseDelaySeconds_ : params.value().releaseDelayMinSeconds, config.slotDuration);
     t.rentPeriods = rentPeriods_;
+    t.checkWindowSlots = slotsOf(checkWindowSeconds_ != 0 ? checkWindowSeconds_ : params.value().checkWindowMinSeconds,
+                                 config.slotDuration);
     op::ProgramAccountSpec spec;
     spec.id = newId;
     spec.program = prog::BuiltIn::BOND;
@@ -695,14 +701,6 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
   } else if (&send == &bondRelease_) {
     call(bond_, prog::BuiltIn::BOND, prog::bond::M_RELEASE, "", 0, {});
   } else if (&send == &bondSlash_) {
-    auto account = readProgramAccount(client, bond_);
-    if (!account) {
-      return fail(account.error().message);
-    }
-    auto t = termsOf<prog::bond::Terms>(account.value(), prog::BuiltIn::BOND, "bond");
-    if (!t) {
-      return fail(t.error().message);
-    }
     prog::bond::Slash s;
     if (!equivocation_.empty()) {
       auto first = readStatement(equivocation_[0]);
@@ -721,6 +719,17 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     } else {
       return fail("give the fault: --equivocation A B, --missed or --unanswered CHALLENGE");
     }
+    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SLASH, s.encode(), 0, {});
+  } else if (&send == &bondSettle_) {
+    auto account = readProgramAccount(client, bond_);
+    if (!account) {
+      return fail(account.error().message);
+    }
+    auto t = termsOf<prog::bond::Terms>(account.value(), prog::BuiltIn::BOND, "bond");
+    if (!t) {
+      return fail(t.error().message);
+    }
+    prog::bond::Settlement s;
     // The distributions it makes: one, or one per non-empty shard node of the tree given.
     std::vector<uint64_t> ids;
     if (t.value().payTo == 0) {
@@ -748,7 +757,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
         ids.push_back(randomUserId());
       }
     }
-    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SLASH, s.encode(), 0, ids);
+    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SETTLE, s.encode(), 0, ids);
     for (uint64_t id : ids) {
       std::cout << "Distribution account, if one is made: " << id << "\n";
     }
@@ -843,8 +852,6 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       a.path = tree.value().path(*index);
     }
     call(challenge_, prog::BuiltIn::CHALLENGE, prog::challenge::M_ANSWER, a.encode(), 0, {});
-  } else if (&send == &challengeSettle_) {
-    call(challenge_, prog::BuiltIn::CHALLENGE, prog::challenge::M_SETTLE, "", 0, {});
   } else if (&send == &distributionCreate_) {
     auto tree = readTree(treeFile_);
     if (!tree) {

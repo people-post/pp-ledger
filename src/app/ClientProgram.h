@@ -47,9 +47,9 @@ private:
   Send bondCreate_;
   Send bondRelease_;
   Send bondSlash_;
+  Send bondSettle_;
   Send challengeOpen_;
   Send challengeAnswer_;
-  Send challengeSettle_;
   Send distributionCreate_;
   Send claim_;
 
@@ -92,6 +92,7 @@ private:
   uint64_t payTo_{0};
   uint64_t releaseDelaySeconds_{0};
   uint32_t rentPeriods_{1};
+  uint64_t checkWindowSeconds_{0};
   std::vector<std::string> equivocation_;
   bool missed_{false};
   uint64_t unanswered_{0};

@@ -21,7 +21,7 @@
 namespace pp::ledger::program::challenge {
 
 constexpr uint16_t M_ANSWER = 1;
-/** After an unanswered deadline is final: the deposit goes back to the challenger. */
+/** From its bond, after an unanswered deadline is final: the deposit goes back to the challenger. */
 constexpr uint16_t M_SETTLE = 2;
 
 /**
@@ -88,6 +88,11 @@ struct Terms {
   std::optional<series::Kept> before;
   /** The last slot an answer can be in. */
   uint64_t deadlineSlot{0};
+  /**
+   * Opened within the bond's check window of `commitment` (PG038): unanswered, it moves the bond's last
+   * good commitment back to `before`. A late one never does.
+   */
+  bool timely{false};
 
   std::string encode() const;
   static ResultOrError<Terms, RoeErrorBase> decode(std::string_view bytes);

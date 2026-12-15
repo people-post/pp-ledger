@@ -821,32 +821,47 @@ ended, else none yet. Standing (read, never stored): `closed` after a final comm
 Program `2¹⁶ + 2` (design § 9.3). Code: `program::bond`.
 
 **Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u8 keyCount (1–8) ‖ keyCount × LenBytes key ‖ u8 faults ‖
-u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods`. Each key is a raw ML-DSA-65 public key (1 952
-bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one); `proverShare` in parts in
-10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless: the creator is `owner`;
-the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
-`rentPeriods` from `minRentPeriods` to 100; `capacity` ≥ 26. The series and the bond name each other: a
-series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it.
+u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots`. Each key is a raw
+ML-DSA-65 public key (1 952 bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one);
+`proverShare` in parts in 10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless:
+the creator is `owner`; the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id;
+`proverShare` ≤ `proverShareMax`; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
+`checkWindowSlots` from `⌈checkWindowMinSeconds / slotDuration⌉` to 2⁴⁰; `rentPeriods` from `minRentPeriods` to
+100; `capacity` ≥ 113. The series and the bond name each other: a series' terms name the bond, the bond's the
+series, and each refuses the other otherwise when it reads it. A series commits only while its bond is open.
 
-**Storage:** `"state"`: `u8 status (0 open, 1 slashed, 2 released) ‖ u32 openChallenges`.
+**Storage:** `"state"`, 92 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
+u32 openTimely ‖ u8 hasBad ‖ u64 badPeriod ‖ u8 hasBefore ‖ beforeBad (73 bytes, as the series' ring; zeros when
+hasBefore is 0)`. `openTimely` counts the open challenges that are timely; `badPeriod` is the earliest period a timely
+challenge was left unanswered on, and `beforeBad` the commitment that challenge copied before it, if any
+([PG038](../../projects/programs/DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
 
-**`slash`** (method 1, anyone): `u8 version (1) ‖ u8 fault ‖ proof ‖ u32 count ‖ count × (Bytes32 hash ‖ u64 sum)`,
-the last part the shard nodes. Refused unless the bond is open and its terms slash for the fault. The proofs:
+**`slash`** (method 1, anyone): `u8 version (1) ‖ u8 fault ‖ proof`. Refused unless the bond's terms slash for the
+fault, and the bond is open (or, for fault 3 only, slashed or settled). The proofs:
 
-| Fault | Proof | Accepted when | Last good commitment |
+| Fault | Proof | Accepted when | The share goes to |
 |---|---|---|---|
-| 1 equivocation | `LenBytes statement ‖ LenBytes statement` | one of the bond's keys signed both, in the series' domain, one sequence, two content hashes | the series' newest |
-| 2 missed | none | the series hasn't ended and the finalized slot is past its next period's grace | the series' newest |
-| 3 unanswered | `u64 challenge` | a challenge of this bond, not answered, its deadline before the finalized slot; settled in the same call if still open | the one the challenge copied before its own |
+| 1 equivocation | `LenBytes statement ‖ LenBytes statement` | one of the bond's keys signed both, in the series' domain, one sequence, two content hashes | the caller |
+| 2 missed | none | the series hasn't ended and the finalized slot is past its next period's grace | the caller |
+| 3 unanswered | `u64 challenge` | a challenge of this bond, still open, its deadline before the finalized slot | the challenge's challenger |
 
-Then: `held` is freed; the prover's share (`⌊held × proverShare / 10 000⌋`) goes to the caller; the rest goes to
+For fault 3 the bond settles the challenge in the same call (its whole balance back to its challenger), counts it
+closed and, if it is timely and its period is below `badPeriod` (or there is none), sets `badPeriod` to its period
+and `beforeBad` to the commitment it copied before it. Then, if the bond was open: it is slashed, and the prover's
+share (`⌊held × proverShare / 10 000⌋`) leaves `held` for the account above; the rest stays held for `settle`. A bond
+already slashed or settled pays no share: such a call only settles its challenge.
+
+**`settle`** (method 5, anyone): `u8 version (1) ‖ u32 count ‖ count × (Bytes32 hash ‖ u64 sum)`, the shard nodes.
+Refused unless the bond is slashed, `openTimely` is 0, and the call's slot is past the series' newest kept
+commitment's slot plus `checkWindowSlots`. The last good commitment is `beforeBad` when `badPeriod` is set (none if it
+has none), or else the series' newest kept commitment. `held` is freed, the bond is settled, and the rest goes to
 `payTo`, or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
 the rest goes to the recycle account. A tree no deeper than a shard (`log2 shardLeaves`, the distribution's parameter) makes one
-distribution, and the slash carries no nodes; a deeper one needs every node at the shard level, left to right, that
+distribution, and the call carries no nodes; a deeper one needs every node at the shard level, left to right, that
 join up to the commitment's root and total, and each node with a sum above 0 makes one. Each distribution: terms as
 below, `onEnd` the recycle account, its bitmap's `capacity`, `held` its pot, and `rentPeriods × rentOf` above it. Pots are
 `⌊(rest − all rents) × sum / total⌋`; if the rents take all of the rest, it goes to the recycle account, as does what rounding
-leaves. Nothing a slash moves reaches the bond's `onEnd`. The call names an id for each new account.
+leaves. Nothing a slash or a settlement moves reaches the bond's `onEnd`. The call names an id for each new account.
 
 **`release`** (method 2, the owner): refused unless the bond is open, no challenge is open, the series has made a final
 commitment, and the call's slot is at least `releaseDelaySlots` after that commitment's slot. Pays the bond's whole
@@ -854,17 +869,23 @@ native balance to the owner.
 
 **`challenge`** (method 3, anyone; the call's `amount` is the deposit): `u8 version (1) ‖ u8 kind ‖ LenBytes statement
 ‖ (holds only) LenBytes key ‖ u64 amount ‖ Bytes32 other`. Kind 1 `included`, kind 2 `holds` (the statement's content
-hash must be the leaf-statement hash of `key`, `amount`, `other`). Refused unless the bond is open, one of its keys
-signed the statement, in the series' domain, and the series finds the statement a period. Makes a challenge account
+hash must be the leaf-statement hash of `key`, `amount`, `other`). Refused unless the bond is open or slashed, its
+terms slash for an unanswered challenge, one of its keys signed the statement, in the series' domain, and the
+series finds the statement a period. The challenge is timely when the call's slot is at most that period's
+commitment slot plus `checkWindowSlots`. Makes a challenge account
 (terms below, `onEnd` the challenger, `capacity` 22) funded with the whole `amount`, which must be at least
 the challenge's `minDeposit` plus `(⌈answerWindowSeconds / renewal⌉ + 1) × rentOf` (every renewal the window can meet);
 `held` is `amount` less that rent. The deadline is the call's slot plus `⌈answerWindowSeconds / slotDuration⌉`.
-`openChallenges` counts it.
+`openChallenges` counts it, and `openTimely` if it is timely.
 
-**`answered`** (method 4): only from a challenge of this bond, once it is answered; `openChallenges` goes down by one.
+**`answered`** (method 4): only from a challenge of this bond, once it is answered; `openChallenges` goes down by one,
+and `openTimely` too if it is timely.
 
-**Parameters** (`bond::Params`): `u8 1 ‖ u64 releaseDelayMinSeconds ‖ u32 minRentPeriods`. `releaseDelayMinSeconds` ≤
-one year (default 604 800); `minRentPeriods` 1–100 (default 1).
+**Parameters** (`bond::Params`): `u8 2 ‖ u64 releaseDelayMinSeconds ‖ u32 minRentPeriods ‖ u64 checkWindowMinSeconds ‖
+u32 proverShareMax`. `releaseDelayMinSeconds` ≤ one year (default 604 800); `minRentPeriods` 1–100 (default 1);
+`checkWindowMinSeconds` ≤ 90 days (default 86 400); `proverShareMax` ≤ 10 000 (default 1 000). Version 1, the first
+two members alone, still reads, the other two at their defaults: a network made before them carries it in every
+config it updates.
 
 ### The challenge
 
@@ -872,8 +893,8 @@ Program `2¹⁶ + 3` (design § 9.4). Code: `program::challenge`. Made only by i
 is the signer, or not the bond its terms name).
 
 **Terms:** `u8 version (1) ‖ u64 bond ‖ u64 challenger ‖ LenBytes opening ‖ commitment (73 bytes, as the series' ring) ‖
-u8 hasBefore ‖ (if 1) the commitment before (73 bytes) ‖ u64 deadlineSlot`, the opening as the bond's `challenge`
-arguments. **Storage:** `"state"`: `u8 status (0 open, 1 answered, 2 settled)`.
+u8 hasBefore ‖ (if 1) the commitment before (73 bytes) ‖ u64 deadlineSlot ‖ u8 timely (0 or 1)`, the opening as the
+bond's `challenge` arguments. **Storage:** `"state"`: `u8 status (0 open, 1 answered, 2 settled)`.
 
 **`answer`** (method 1, anyone, up to the deadline slot): `u8 version (1) ‖ u8 form ‖ …`:
 
@@ -887,8 +908,8 @@ arguments. **Storage:** `"state"`: `u8 status (0 open, 1 answered, 2 settled)`.
 
 The challenge's whole balance goes to the caller, and it calls the bond's `answered`.
 
-**`settle`** (method 2, anyone): once the finalized slot is past the deadline and it is still open, its whole balance
-goes back to the challenger. A slash for it settles it too.
+**`settle`** (method 2, only from its bond, by a `slash` for it): once the finalized slot is past the deadline and it
+is still open, its whole balance goes back to the challenger.
 
 **Parameters** (`challenge::Params`, read by the bond that opens one): `u8 1 ‖ u64 minDeposit ‖ u64
 answerWindowSeconds`. `minDeposit` 1 to 2⁶³ − 1 (default 100); `answerWindowSeconds` 3 600–2 592 000 (default

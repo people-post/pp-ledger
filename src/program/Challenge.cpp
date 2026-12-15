@@ -122,7 +122,7 @@ std::string Terms::encode() const {
   if (before) {
     out.raw(before->encode());
   }
-  out.u64(deadlineSlot);
+  out.u64(deadlineSlot).u8(timely ? 1 : 0);
   return out.take();
 }
 
@@ -153,9 +153,11 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
     t.before = std::move(before).value();
   }
   t.deadlineSlot = in.u64();
-  if (!in.done()) {
+  const uint8_t timely = in.u8();
+  if (!in.done() || timely > 1) {
     return RoeErrorBase("A challenge's terms do not read");
   }
+  t.timely = timely == 1;
   return t;
 }
 
@@ -319,6 +321,10 @@ Roe<void> Program::settle(Host& host) const {
   if (!terms) {
     return refused(terms.error().message);
   }
+  // Its bond settles it, counting it closed (PG038): settled past the bond, the bond would count it open.
+  if (host.caller() != terms.value().bond) {
+    return refused("A challenge is settled through its bond");
+  }
   if (statusOf(account) != Status::Open) {
     return refused("The challenge is closed");
   }
@@ -400,7 +406,8 @@ Lines Program::describeTerms(std::string_view terms) const {
                  {"Claim", t.opening.kind == Kind::Included ? "the statement is in its commitment" : "the leaf holds"},
                  {"Statement", t.opening.statement.domain + " #" + std::to_string(t.opening.statement.sequence)},
                  {"Commitment", "period " + std::to_string(t.commitment.period) + ", root " + hexOf(t.commitment.root)},
-                 {"Answer by slot", std::to_string(t.deadlineSlot)}};
+                 {"Answer by slot", std::to_string(t.deadlineSlot)},
+                 {"Opened", t.timely ? "within the check window" : "late, after the check window"}};
   if (t.opening.kind == Kind::Holds) {
     lines.emplace_back("Leaf", hexOf(t.opening.key));
     lines.emplace_back("At least", std::to_string(t.opening.amount));
