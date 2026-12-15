@@ -47,9 +47,9 @@ private:
   Send bondCreate_;
   Send bondRelease_;
   Send bondSlash_;
+  Send bondSettle_;
   Send challengeOpen_;
   Send challengeAnswer_;
-  Send challengeSettle_;
   Send distributionCreate_;
   Send claim_;
 
@@ -62,6 +62,8 @@ private:
   std::string contentHash_;
   std::string namesLeaf_;
   uint64_t leafAmount_{0};
+  uint64_t leafDebited_{0};
+  std::string leafLastAuth_;
   std::string leafOther_;
   std::string out_;
   // tree
@@ -90,6 +92,7 @@ private:
   uint64_t payTo_{0};
   uint64_t releaseDelaySeconds_{0};
   uint32_t rentPeriods_{1};
+  uint64_t checkWindowSeconds_{0};
   std::vector<std::string> equivocation_;
   bool missed_{false};
   uint64_t unanswered_{0};
@@ -97,6 +100,8 @@ private:
   std::string statementFile_;
   std::string holdsKey_;
   uint64_t holdsAmount_{0};
+  uint64_t holdsDebited_{0};
+  std::string holdsLastAuth_;
   std::string holdsOther_;
   uint64_t deposit_{0};
   uint64_t challenge_{0};
@@ -109,5 +114,7 @@ private:
   std::string claimKey_;
   std::string claimPub_;
   uint64_t to_{0};
+  std::string holdPayee_;
+  uint64_t holdExpiry_{0};
   std::string contentOf_;
 };

@@ -1,3 +1,4 @@
+#include "ledger/program/Owner.h"
 #include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
 
@@ -125,10 +126,10 @@ TEST(LeafTest, TheLedgerFixesItsKindsKeys) {
   EXPECT_FALSE((Leaf{key, hashOf('c'), uint64_t{1} << 63}.check().isOk()));
 
   // A statement that names a leaf binds the key, the amount and the service's own hash.
-  const std::string named = Leaf::leafStatementHash(claim, 40, hashOf('o'));
+  const std::string named = Leaf::leafStatementHash(claim, 40, 0, owned::zeros(), hashOf('o'));
   EXPECT_EQ(named.size(), 32u);
-  EXPECT_NE(named, Leaf::leafStatementHash(claim, 41, hashOf('o')));
-  EXPECT_NE(named, Leaf::leafStatementHash(claim, 40, hashOf('p')));
+  EXPECT_NE(named, Leaf::leafStatementHash(claim, 41, 0, owned::zeros(), hashOf('o')));
+  EXPECT_NE(named, Leaf::leafStatementHash(claim, 40, 0, owned::zeros(), hashOf('p')));
 }
 
 TEST(TreeTest, EveryLeafHasAPathToTheRootAndItsSum) {
@@ -193,8 +194,8 @@ TEST(FormatsTest, KnownAnswers) {
             "0145b5db6b0d97f786ab6be8a7781c2189102946f2317a018aa297885ece77cd24");
   const std::string claim = Leaf::claimKey(hashOf('s'), hashOf('a'));
   EXPECT_EQ(hex(claim), "02c2b1fb4e58f5956d98368d26949dde10cb82652738722f92fa4b104804ddf680");
-  EXPECT_EQ(hex(Leaf::leafStatementHash(claim, 40, hashOf('o'))),
-            "1d37e6f1f4345d7155da5496cb9ae8c78c96cd59a5bec3811a86df60b3b05845");
+  EXPECT_EQ(hex(Leaf::leafStatementHash(claim, 40, 0, owned::zeros(), hashOf('o'))),
+            "725b8e0c81ba17043e79ad9b9bfd63dd480978250cf5fa1743256bbd129c7d06");
   EXPECT_EQ(hex(Node::empty().hash), "cdc584763ad39ba2a4ccb81f5881cc4be79b35a7477d942dc6a1373855a2cf77");
   auto tree = Tree::build({serviceLeaf('a', 0), serviceLeaf('b', 10), serviceLeaf('c', 20)});
   ASSERT_TRUE(tree.isOk());

@@ -310,6 +310,9 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   statement_->add_option("--content-hash", contentHash_, "What it says: 32 bytes in hex");
   statement_->add_option("--names-leaf", namesLeaf_, "Or: the leaf it names (its key in hex), holding --amount");
   statement_->add_option("--amount", leafAmount_, "With --names-leaf: what the leaf holds");
+  statement_->add_option("--debited", leafDebited_, "With --names-leaf: what its owner lowered it by in all");
+  statement_->add_option("--last-auth", leafLastAuth_,
+                         "With --names-leaf: the id of the owner's authorization it applies (hex; default zeros)");
   statement_->add_option("--other", leafOther_, "With --names-leaf: the service's 32 bytes (hex; default zeros)");
   statement_->add_option("-o,--output", out_, "Statement file to write")->required();
 
@@ -362,20 +365,29 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   bondCreate_.cmd->add_option("--release-delay-seconds", releaseDelaySeconds_,
                               "After the final commitment, before release (default: the network's least)");
   bondCreate_.cmd->add_option("--rent-periods", rentPeriods_, "Rent periods each distribution it makes gets");
+  bondCreate_.cmd->add_option("--check-window-seconds", checkWindowSeconds_,
+                              "How long holders have to check a commitment (default: the network's least)");
   bondCreate_.cmd->add_option("--amount", amount_, "Beside the stake: its rent (default: 4 periods)");
 
   bondRelease_.cmd = bond->add_subcommand("release", "Release a bond's stake to its owner");
   addSendOptions(bondRelease_, "The bond's owner");
   bondRelease_.cmd->add_option("--bond", bond_, "The bond account")->required();
 
-  bondSlash_.cmd = bond->add_subcommand("slash", "Slash a bond for a fault, as its prover");
-  addSendOptions(bondSlash_, "The prover, who gets its share");
+  bondSlash_.cmd =
+      bond->add_subcommand("slash", "Slash a bond for a fault, as its prover; or settle an unanswered challenge");
+  addSendOptions(bondSlash_, "The prover, who gets its share (an unanswered challenge's: its opener)");
   bondSlash_.cmd->add_option("--bond", bond_, "The bond account")->required();
   bondSlash_.cmd->add_option("--equivocation", equivocation_, "Two statement files: one key, domain and number")
       ->expected(2);
   bondSlash_.cmd->add_flag("--missed", missed_, "A commitment missed past its grace");
-  bondSlash_.cmd->add_option("--unanswered", unanswered_, "A challenge left unanswered past its deadline");
-  bondSlash_.cmd->add_option("--tree", treeFile_, "The last good commitment's tree, when it is split into shards");
+  bondSlash_.cmd->add_option("--unanswered", unanswered_,
+                             "A challenge left unanswered past its deadline (the deposit goes back)");
+
+  bondSettle_.cmd =
+      bond->add_subcommand("settle", "Pay a slashed bond's rest out, once every commitment stood its check window");
+  addSendOptions(bondSettle_, "Anyone");
+  bondSettle_.cmd->add_option("--bond", bond_, "The bond account")->required();
+  bondSettle_.cmd->add_option("--tree", treeFile_, "The last good commitment's tree, when it is split into shards");
 
   auto* challenge = program_->add_subcommand("challenge", "A challenge to a bond's series");
   challenge->require_subcommand(1);
@@ -385,6 +397,8 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   challengeOpen_.cmd->add_option("--statement", statementFile_, "The statement file")->required();
   challengeOpen_.cmd->add_option("--holds", holdsKey_, "Claim the leaf (key in hex) holds --amount, as it names");
   challengeOpen_.cmd->add_option("--amount", holdsAmount_, "With --holds: the amount the statement names");
+  challengeOpen_.cmd->add_option("--debited", holdsDebited_, "With --holds: the debited the statement names");
+  challengeOpen_.cmd->add_option("--last-auth", holdsLastAuth_, "With --holds: the authorization id it names (hex)");
   challengeOpen_.cmd->add_option("--other", holdsOther_, "With --holds: the service's 32 bytes it names (hex)");
   challengeOpen_.cmd->add_option("--deposit", deposit_, "Paid in (default: the least, with its rent)");
   challengeOpen_.cmd->add_option("--id", newId_, "The challenge's account id (default: a random one)");
@@ -395,12 +409,9 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   challengeAnswer_.cmd->add_option("--tree", treeFile_, "The challenged commitment's tree");
   challengeAnswer_.cmd->add_option("--later", laterFile_, "Or: a later statement naming the leaf (with --amount)");
   challengeAnswer_.cmd->add_option("--amount", holdsAmount_, "With --later: the amount it names");
+  challengeAnswer_.cmd->add_option("--debited", holdsDebited_, "With --later: the debited it names");
+  challengeAnswer_.cmd->add_option("--last-auth", holdsLastAuth_, "With --later: the authorization id it names (hex)");
   challengeAnswer_.cmd->add_option("--other", holdsOther_, "With --later: the 32 bytes it names (hex)");
-
-  challengeSettle_.cmd =
-      challenge->add_subcommand("settle", "Settle an unanswered challenge once its deadline is final");
-  addSendOptions(challengeSettle_, "Anyone: the deposit goes back to the challenger");
-  challengeSettle_.cmd->add_option("--challenge", challenge_, "The challenge account")->required();
 
   auto* distribution = program_->add_subcommand("distribution", "A pot paid out over a tree");
   distribution->require_subcommand(1);
@@ -420,6 +431,8 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   claim_.cmd->add_option("--claim-key", claimKey_, "Or: claim with this key file, paid to --to");
   claim_.cmd->add_option("--claim-pub", claimPub_, "With --claim-key: its public key (default: the .pub beside it)");
   claim_.cmd->add_option("--to", to_, "With --claim-key: the account paid");
+  claim_.cmd->add_option("--hold-payee", holdPayee_, "A hold, claimed by its payer: the payee's Account ID (hex)");
+  claim_.cmd->add_option("--hold-expiry", holdExpiry_, "With --hold-payee: the hold's expiry slot");
 }
 
 void ProgramCommands::addSendOptions(Send& send, const std::string& fromHelp) {
@@ -440,8 +453,8 @@ bool ProgramCommands::needsNode() const {
 }
 
 const ProgramCommands::Send* ProgramCommands::parsedSend() const {
-  for (const Send* send : {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &challengeOpen_,
-                           &challengeAnswer_, &challengeSettle_, &distributionCreate_, &claim_}) {
+  for (const Send* send : {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &bondSettle_,
+                           &challengeOpen_, &challengeAnswer_, &distributionCreate_, &claim_}) {
     if (send->cmd->parsed()) {
       return send;
     }
@@ -461,10 +474,12 @@ int ProgramCommands::run(pp::ledger::Client* client) {
     if (!namesLeaf_.empty()) {
       auto leafKey = hexArg(namesLeaf_, 0, "--names-leaf");
       auto other = hexArg(leafOther_.empty() ? std::string(64, '0') : leafOther_, 32, "--other");
-      if (!leafKey || !other) {
-        return fail(!leafKey ? leafKey.error().message : other.error().message);
+      auto lastAuth = hexArg(leafLastAuth_.empty() ? std::string(64, '0') : leafLastAuth_, 32, "--last-auth");
+      if (!leafKey || !other || !lastAuth) {
+        return fail(!leafKey ? leafKey.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
-      s.contentHash = prog::Leaf::leafStatementHash(leafKey.value(), leafAmount_, other.value());
+      s.contentHash =
+          prog::Leaf::leafStatementHash(leafKey.value(), leafAmount_, leafDebited_, lastAuth.value(), other.value());
     } else {
       auto hash = hexArg(contentHash_, 32, "--content-hash");
       if (!hash) {
@@ -666,6 +681,8 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     t.releaseDelaySlots = slotsOf(
         releaseDelaySeconds_ != 0 ? releaseDelaySeconds_ : params.value().releaseDelayMinSeconds, config.slotDuration);
     t.rentPeriods = rentPeriods_;
+    t.checkWindowSlots = slotsOf(checkWindowSeconds_ != 0 ? checkWindowSeconds_ : params.value().checkWindowMinSeconds,
+                                 config.slotDuration);
     op::ProgramAccountSpec spec;
     spec.id = newId;
     spec.program = prog::BuiltIn::BOND;
@@ -686,14 +703,6 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
   } else if (&send == &bondRelease_) {
     call(bond_, prog::BuiltIn::BOND, prog::bond::M_RELEASE, "", 0, {});
   } else if (&send == &bondSlash_) {
-    auto account = readProgramAccount(client, bond_);
-    if (!account) {
-      return fail(account.error().message);
-    }
-    auto t = termsOf<prog::bond::Terms>(account.value(), prog::BuiltIn::BOND, "bond");
-    if (!t) {
-      return fail(t.error().message);
-    }
     prog::bond::Slash s;
     if (!equivocation_.empty()) {
       auto first = readStatement(equivocation_[0]);
@@ -712,6 +721,17 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     } else {
       return fail("give the fault: --equivocation A B, --missed or --unanswered CHALLENGE");
     }
+    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SLASH, s.encode(), 0, {});
+  } else if (&send == &bondSettle_) {
+    auto account = readProgramAccount(client, bond_);
+    if (!account) {
+      return fail(account.error().message);
+    }
+    auto t = termsOf<prog::bond::Terms>(account.value(), prog::BuiltIn::BOND, "bond");
+    if (!t) {
+      return fail(t.error().message);
+    }
+    prog::bond::Settlement s;
     // The distributions it makes: one, or one per non-empty shard node of the tree given.
     std::vector<uint64_t> ids;
     if (t.value().payTo == 0) {
@@ -739,7 +759,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
         ids.push_back(randomUserId());
       }
     }
-    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SLASH, s.encode(), 0, ids);
+    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SETTLE, s.encode(), 0, ids);
     for (uint64_t id : ids) {
       std::cout << "Distribution account, if one is made: " << id << "\n";
     }
@@ -753,12 +773,15 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     if (!holdsKey_.empty()) {
       auto key = hexArg(holdsKey_, 0, "--holds");
       auto other = hexArg(holdsOther_.empty() ? std::string(64, '0') : holdsOther_, 32, "--other");
-      if (!key || !other) {
-        return fail(!key ? key.error().message : other.error().message);
+      auto lastAuth = hexArg(holdsLastAuth_.empty() ? std::string(64, '0') : holdsLastAuth_, 32, "--last-auth");
+      if (!key || !other || !lastAuth) {
+        return fail(!key ? key.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
       o.kind = prog::challenge::Kind::Holds;
       o.key = key.value();
       o.amount = holdsAmount_;
+      o.debited = holdsDebited_;
+      o.lastAuth = lastAuth.value();
       o.other = other.value();
     }
     uint64_t deposit = deposit_;
@@ -799,12 +822,16 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     if (!laterFile_.empty()) {
       auto later = readStatement(laterFile_);
       auto other = hexArg(holdsOther_.empty() ? std::string(64, '0') : holdsOther_, 32, "--other");
-      if (!later || !other) {
-        return fail(!later ? later.error().message : other.error().message);
+      auto lastAuth = hexArg(holdsLastAuth_.empty() ? std::string(64, '0') : holdsLastAuth_, 32, "--last-auth");
+      if (!later || !other || !lastAuth) {
+        return fail(!later ? later.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
       a.form = prog::challenge::Answer::Form::Later;
       a.later = later.value();
+      a.laterKey = o.key;
       a.laterAmount = holdsAmount_;
+      a.laterDebited = holdsDebited_;
+      a.laterLastAuth = lastAuth.value();
       a.laterOther = other.value();
     } else {
       if (treeFile_.empty()) {
@@ -828,8 +855,6 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       a.path = tree.value().path(*index);
     }
     call(challenge_, prog::BuiltIn::CHALLENGE, prog::challenge::M_ANSWER, a.encode(), 0, {});
-  } else if (&send == &challengeSettle_) {
-    call(challenge_, prog::BuiltIn::CHALLENGE, prog::challenge::M_SETTLE, "", 0, {});
   } else if (&send == &distributionCreate_) {
     auto tree = readTree(treeFile_);
     if (!tree) {
@@ -896,7 +921,19 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     } else {
       return fail("give --key-index N (one of the signer's keys) or --claim-key FILE");
     }
-    const auto index = indexOf(tree.value(), prog::Leaf::claimKey(c.salt, utl::accountIdOf(publicKey)));
+    if (!holdPayee_.empty()) {
+      auto payee = hexArg(holdPayee_, 32, "--hold-payee");
+      if (!payee) {
+        return fail(payee.error().message);
+      }
+      c.kind = prog::Leaf::KIND_HOLD;
+      c.payeeId = payee.value();
+      c.expirySlot = holdExpiry_;
+    }
+    const std::string claimant = utl::accountIdOf(publicKey);
+    const auto index = indexOf(tree.value(), c.kind == prog::Leaf::KIND_HOLD
+                                                 ? prog::Leaf::holdKey(c.salt, claimant, c.payeeId, c.expirySlot)
+                                                 : prog::Leaf::claimKey(c.salt, claimant));
     if (!index) {
       return fail("the tree has no leaf for that key and salt");
     }

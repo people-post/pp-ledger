@@ -467,7 +467,7 @@ Money locked against faults, in `held`.
   service's own leaf has no owner to pay), but never moves the last good commitment back: so what a
   slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
   window first, the remainder as their `held` pots. A tree deeper than a shard is split into one distribution per
-  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. With no good commitment
+  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes `settle` carries. With no good commitment
   (none made, or a total of 0), or a rest too small to pay the distributions' rents, the rest is recycled; so are
   what rounding leaves and, as the distributions' `onEnd` is the recycle account, what holders leave unclaimed. A
   bond's own `onEnd` must be the recycle account too, so a bond left to lapse at renewal can't hand its stake back

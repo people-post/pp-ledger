@@ -391,6 +391,15 @@ TEST(ProgramConfigTest, ProgramSettingsAreChecked) {
   EXPECT_TRUE(refused([&](ProgramsConfig& c) {
     set(c, BuiltIn::BOND, bond::Params{bond::Params::MAX_RELEASE_DELAY_SECONDS + 1, 1}.encode());
   }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) {
+    set(c, BuiltIn::BOND, bond::Params{3600, 1, bond::Params::MAX_CHECK_WINDOW_SECONDS + 1, 1'000}.encode());
+  }));
+  EXPECT_TRUE(refused([&](ProgramsConfig& c) { set(c, BuiltIn::BOND, bond::Params{3600, 1, 0, 10'001}.encode()); }));
+  // A network made before PG038 carries version 1 in every config it updates: it still reads.
+  const std::string v1 = std::string(1, '\x01') + bond::Params{}.encode().substr(1, 8 + 4);
+  EXPECT_FALSE(refused([&](ProgramsConfig& c) { set(c, BuiltIn::BOND, v1); }));
+  ASSERT_TRUE(bond::Params::decode(v1).isOk());
+  EXPECT_EQ(bond::Params::decode(v1).value().proverShareMax, bond::Params{}.proverShareMax) << "the default";
   EXPECT_TRUE(refused([&](ProgramsConfig& c) { set(c, BuiltIn::CHALLENGE, challenge::Params{0, 3600}.encode()); }));
   EXPECT_TRUE(refused([&](ProgramsConfig& c) {
     set(c, BuiltIn::CHALLENGE, challenge::Params{100, challenge::Params::MIN_ANSWER_WINDOW_SECONDS - 1}.encode());
@@ -1079,6 +1088,17 @@ TEST(ProgramsTest, RentIsPaidAboveHeldAndAnEndedAccountsBalancesGoToOnEnd) {
 
 // --- the series ---
 
+/** The fixtures' least check window: 10 minutes of 5 s slots (`shortWindows`). */
+constexpr uint64_t kCheckWindowSlots = 120;
+
+/** A call in `slot`, valid then only: its window placed there however far the chain has come. */
+Ledger::Record callIn(Net& net, uint64_t slot, Ledger::TxProgramCall tx) {
+  tx.validationTsMin = net.h.producer.getSlotStartTime(slot);
+  tx.validationTsMax = net.h.producer.getSlotEndTime(slot);
+  net.nextAt = slot;
+  return net.signedBy(tx.fromWalletId, Ledger::T_PROGRAM_CALL, tx);
+}
+
 /** A bond of 100 000 by `owner` for series `seriesId`, answering for `owner`'s own key. */
 Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, uint64_t seriesId) {
   program::bond::Terms terms;
@@ -1088,6 +1108,7 @@ Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, 
   terms.proverShare = 1'000;
   terms.releaseDelaySlots = 120'960; // the network's least: 7 days of 5 s slots
   terms.rentPeriods = 1;
+  terms.checkWindowSlots = kCheckWindowSlots;
   Ledger::TxProgramCreate tx = net.creation(owner, bondId, 100'000, 100'000);
   tx.program = program::BuiltIn::BOND;
   tx.meta = terms.encode();
@@ -1096,13 +1117,17 @@ Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, 
   return tx;
 }
 
-/** A series' grace from 10 s, two slots. */
-void graceOfTwoSlots(Chain::BlockChainConfig& config) {
+/** A series' grace from 10 s, two slots; a bond's check window from 10 minutes. */
+void shortWindows(Chain::BlockChainConfig& config) {
   program::series::Params p;
   p.graceMinSeconds = 10;
+  program::bond::Params b;
+  b.checkWindowMinSeconds = kCheckWindowSlots * 5;
   for (auto& entry : config.programs.params) {
     if (entry.program == program::BuiltIn::SERIES) {
       entry.bytes = p.encode();
+    } else if (entry.program == program::BuiltIn::BOND) {
+      entry.bytes = b.encode();
     }
   }
 }
@@ -1112,7 +1137,7 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   namespace series = program::series;
   Net net([](Chain::BlockChainConfig& config) {
     config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, kProbe};
-    graceOfTwoSlots(config);              // so the test's periods stay short
+    shortWindows(config);                 // so the test's periods stay short
     config.maxCustomMetaSize = 64 * 1024; // a bond's terms carry its ML-DSA keys
   });
   net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
@@ -1189,7 +1214,7 @@ TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAcc
   namespace distribution = program::distribution;
   Net net([](Chain::BlockChainConfig& config) {
     config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::DISTRIBUTION};
-    graceOfTwoSlots(config);
+    shortWindows(config);
     config.maxCustomMetaSize = 64 * 1024; // keys in the bond's terms, statements in a slash
   });
   net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
@@ -1245,11 +1270,19 @@ TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAcc
   slash.first = statement('a');
   slash.second = statement('b');
   Ledger::TxProgramCall slashing = net.calling(kBob, bondId, bond::M_SLASH, slash.encode());
-  slashing.newAccountIds = {potId};
   slashing.fee = 500;
   const int64_t bob = net.balance(kBob);
   ASSERT_EQ(net.run(net.signedBy(kBob, Ledger::T_PROGRAM_CALL, slashing)), "");
-  EXPECT_EQ(net.balance(kBob), bob - 500 + 10'000) << "the prover's 10 %";
+  EXPECT_EQ(net.balance(kBob), bob - 500 + 10'000) << "the prover's 10 %, at once";
+
+  // The rest once period 0's commitment stood the check window (PG038): anyone settles.
+  const uint64_t windowEnd = *terms.endOf(0) + kCheckWindowSlots;
+  Ledger::TxProgramCall settling = net.calling(kBob, bondId, bond::M_SETTLE, bond::Settlement{}.encode());
+  settling.newAccountIds = {potId};
+  settling.fee = 50;
+  const std::string early = net.refusal(callIn(net, windowEnd, settling));
+  EXPECT_TRUE(contains(early, "check window")) << early;
+  ASSERT_EQ(net.run(callIn(net, windowEnd + 1, settling)), "");
   const auto pot = distribution::Terms::decode(net.state(potId).terms);
   ASSERT_TRUE(pot.isOk());
   EXPECT_EQ(pot.value().root, tree.value().root().hash);
@@ -1281,7 +1314,7 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
   namespace bond = program::bond;
   Net net([](Chain::BlockChainConfig& config) {
     config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND};
-    graceOfTwoSlots(config);
+    shortWindows(config);
     config.maxCustomMetaSize = 64 * 1024;
   });
   net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
@@ -1317,7 +1350,7 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
   // Before that block is final, a rewind could still put a commitment in its place.
   auto slashing = [&]() {
     Ledger::TxProgramCall tx =
-        net.calling(kBob, bondId, bond::M_SLASH, bond::Slash{bond::Fault::Missed, {}, {}, 0, {}}.encode());
+        net.calling(kBob, bondId, bond::M_SLASH, bond::Slash{bond::Fault::Missed, {}, {}, 0}.encode());
     tx.validationTsMax = 80'000; // past the finality wait, within the network's most
     return net.signedBy(kBob, Ledger::T_PROGRAM_CALL, tx);
   };
@@ -1329,7 +1362,11 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
   const int64_t bob = net.balance(kBob);
   ASSERT_EQ(net.run(slashing()), "");
   EXPECT_EQ(net.balance(kBob), bob - 20 + 10'000);
-  EXPECT_EQ(net.balance(AccountIds::ID_RECYCLE) > 0, true) << "nothing committed: the rest to the bond's onEnd";
+  const int64_t recycled = net.balance(AccountIds::ID_RECYCLE);
+  ASSERT_EQ(
+      net.run(callIn(net, net.nextSlot(), net.calling(kBob, bondId, bond::M_SETTLE, bond::Settlement{}.encode()))), "")
+      << "nothing committed: no window to wait for";
+  EXPECT_EQ(net.balance(AccountIds::ID_RECYCLE), recycled + 90'000) << "no tree: the rest recycled";
 }
 
 } // namespace

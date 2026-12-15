@@ -705,13 +705,15 @@ version, another algorithm or a critical ext entry the reader doesn't know: "upd
 
 **Leaf.** `key` (1–128 bytes), `contentHash` (32 bytes), `amount` (`u64` ≤ 2⁶³ − 1; 0 for a leaf that carries none).
 `leafHash = H("pp-ledger/tree-leaf/v1" ‖ LenBytes key ‖ Bytes32 contentHash ‖ u64 amount)`. The first key byte is the
-kind: `0x01` a statement and `0x02` a claimable leaf (each exactly 33 bytes), `0x80`–`0xFF` a service's own; `0x00`
-and `0x03`–`0x7F` are refused.
+kind: `0x01` a statement, `0x02` a claimable leaf and `0x03` a hold (each exactly 33 bytes), `0x80`–`0xFF` a
+service's own; `0x00` and `0x04`–`0x7F` are refused.
 
 - `0x01`: `0x01 ‖ H("pp-ledger/statement-leaf/v1" ‖ LenUtf8 domain ‖ u64 sequence)`
 - `0x02`: `0x02 ‖ H("pp-ledger/claim-leaf/v1" ‖ Bytes32 salt ‖ Bytes32 accountId)`
+- `0x03`: `0x03 ‖ H("pp-ledger/hold-leaf/v1" ‖ Bytes32 salt ‖ Bytes32 payerId ‖ Bytes32 payeeId ‖ u64 expirySlot)`
 - A statement that names a leaf has `contentHash = H("pp-ledger/leaf-statement/v1" ‖ LenBytes key ‖ u64 amount ‖
-  Bytes32 other)`.
+  u64 debited ‖ Bytes32 lastAuth ‖ Bytes32 other)`, `lastAuth` the id of the owner's authorization it applies (zeros
+  for none, and for a service's own leaf).
 
 **Tree.** One binary sum tree; a tree whose leaves all carry 0 is the plain tree. Leaves sorted by key, ascending,
 bytewise, each key once. A node is `(hash, sum)`: a leaf's is `(leafHash, amount)`; two nodes join as
@@ -728,9 +730,63 @@ Known answers (`src/program/test/test_formats.cpp`, computed apart from the code
 |---|---|
 | statement key, domain `example:balance`, sequence 7 | `0145b5db6b0d97f786ab6be8a7781c2189102946f2317a018aa297885ece77cd24` |
 | claim key, salt 32 × `s`, account id 32 × `a` | `02c2b1fb4e58f5956d98368d26949dde10cb82652738722f92fa4b104804ddf680` |
-| that claim key named, amount 40, other 32 × `o` | `1d37e6f1f4345d7155da5496cb9ae8c78c96cd59a5bec3811a86df60b3b05845` |
+| that claim key named, amount 40, debited 0, `lastAuth` zeros, other 32 × `o` | `725b8e0c81ba17043e79ad9b9bfd63dd480978250cf5fa1743256bbd129c7d06` |
 | the empty node | `cdc584763ad39ba2a4ccb81f5881cc4be79b35a7477d942dc6a1373855a2cf77` |
 | a tree of keys `80 61`, `80 62`, `80 63`, content 32 × `a`/`b`/`c`, amounts 0, 10, 20 | root `77daa51552afbf35fb6d35b147c7ec1a123c0e129ee6b7264eb38d3775a5f0f4`, sum 30 |
+
+### Owned leaves
+
+Claimable (`0x02`) and hold (`0x03`) leaves are owned (design § 8; PG033, PG034, PG036, PG039–PG041): lowered only by
+their owner's authorization, each listing the credits of its period. Code: `program::Authorization`, `program::owned`
+(`ledger/program/Owner.h`).
+
+**Content.** An owned leaf's `contentHash` is `H("pp-ledger/owned-leaf/v1" ‖ u64 debited ‖ Bytes32 lastAuth ‖ u64
+creditedBefore ‖ Bytes32 creditsRoot ‖ Bytes32 content)`: `debited` its lowering so far, `lastAuth` the id of the last
+authorization applied (zeros before the first), `creditedBefore` its `amount + debited` before the period's credits,
+`creditsRoot` the root of its credit list, `content` the service's.
+
+**Credit list.** A tree in the format above whose leaves are the period's credits: key a credit id, content 32 zero
+bytes, amount the amount credited. Credit ids: `0x01 ‖ authorization id` (a payer's authorization), `0x02 ‖
+H("pp-ledger/deposit-id/v1" ‖ u64 vault ‖ u64 number)` (a vault's deposit), `0x80`–`0xFF` the service's own. Its
+total is derived, never stated: a path gives it, or the root **opened** one level, `u8 form ‖ …`: `0` the empty list;
+`1 ‖ LenBytes key ‖ Bytes32 content ‖ u64 amount` its one entry; `2 ‖ Bytes32 L ‖ u64 Lsum ‖ Bytes32 R ‖ u64 Rsum` the
+root's two children.
+
+**Salts.** A leaf's chain of states: `state_{p+1} = H("pp-ledger/salt-state/v1" ‖ state_p)`; its salt in period *p* is
+`H("pp-ledger/salt/v1" ‖ state_p)`.
+
+**Authorization.** Signed bytes: `"pp-ledger:leaf-debit" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenUtf8 domain ‖ LenBytes key ‖ u64
+prevDebited ‖ u64 decrease ‖ Bytes32 purpose ‖ ext area`. Carried: `u8 version (1) ‖` the fields from `series` ‖ `LenBytes
+signature` (`u8 alg ‖ bytes`, 1 = ML-DSA-65). The key is a claimable leaf's or a hold's; `decrease` > 0;
+`prevDebited + decrease` ≤ 2⁶³ − 1. Its **id** is `H("pp-ledger/leaf-debit-id/v1" ‖ signed bytes)`.
+
+**Credit purposes.** To a claimable leaf of the payee's key: `H("pp-ledger/credit/v1" ‖ u8 2 ‖ Bytes32 payeeId ‖ u64
+credited ‖ Bytes32 nonce)`; to a hold: `H("pp-ledger/credit/v1" ‖ u8 3 ‖ Bytes32 payerId ‖ Bytes32 payeeId ‖ u64
+expirySlot ‖ u64 credited ‖ Bytes32 nonce)`.
+
+**Owner ids.** `u8 kind ‖ Bytes32 accountId ‖ (hold) Bytes32 payerId ‖ u64 expirySlot`: with a salt, a claimable leaf's
+key from its owner's Account ID, or a hold's from its payee (`accountId`), payer and expiry.
+
+**Consent.** A payee's key signs `"pp-ledger:credit-check" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenBytes creditId`; a delegation
+is `"pp-ledger:credit-consent" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenBytes delegatePublicKey ‖ u64 expirySlot`. Carried as
+`u8 form ‖ LenBytes publicKey ‖ LenBytes signature ‖ (form 2) LenBytes delegatePublicKey ‖ u64 expirySlot ‖ LenBytes
+delegateSignature`, signatures `u8 alg ‖ bytes` (1 = ML-DSA-65). Form 1: `publicKey` signed the consent. Form 2:
+`publicKey` signed the delegation and the delegate the consent, at a slot up to `expirySlot`. Either way `publicKey`'s
+Account ID is the payee's (a claimable leaf's owner, or either party of a hold). `series` is the series account.
+
+Known answers (`src/program/test/test_owner.cpp`, computed apart from the code):
+
+| Input | Output (hex) |
+|---|---|
+| leaf statement: the claim key above, amount 40, debited 5, `lastAuth` 32 × `l`, other 32 × `o` | `df81ea46418061e430800e3c3ee0b79897ade6f7f495bd8a16f7187b1e0f71ea` |
+| hold key, salt 32 × `s`, payer 32 × `p`, payee 32 × `q`, expiry 1000 | `0376e909061ff399601213897c03725db09c8b0f76189c38109251bd0d26c9858b` |
+| owned content: debited 5, `lastAuth` 32 × `l`, creditedBefore 30, root 32 × `r`, content 32 × `c` | `a555271121d141deff9bb0df7a9df31a888937050bddd1ab3d4f3559f42fa5e9` |
+| next state of 32 × `x` | `71dcecae3cbabeae670b7b5d03158ec3174e4f53a63992f1fb6f855d63368de2` |
+| salt of state 32 × `x` | `39e5cc25fbda626cd0bb6c85c3f5a4abb1a8f795b5e4eb1dca35d12f6bcf1415` |
+| credit purpose to claim, payee 32 × `q`, credited 70, nonce 32 × `n` | `8be3061605fcf4963fdf55c528c6842fbba0c2f05e480f8f482c0d309f0f433a` |
+| credit purpose to hold, payer `p`, payee `q`, expiry 1000, credited 70, nonce `n` | `b1e35099b5f30c2f9edcbdf79a323cd01066b1b747df2b2236a76744a35b6865` |
+| deposit credit id, vault 9, number 3 | `02b669961c1f2d3de716a6e6a8692ae14bcd9627fb85ed06e104f59d3de027b1f6` |
+| authorization id: series 4, domain `example:balance`, the claim key, prevDebited 5, decrease 20, purpose 32 × `u`, no ext | `a8ad8fa2eeb61c55dc9047e04788491341ad7f1842abaa7bddab576d543b1f07` |
 
 ### The series
 
@@ -772,50 +828,88 @@ ended, else none yet. Standing (read, never stored): `closed` after a final comm
 Program `2¹⁶ + 2` (design § 9.3). Code: `program::bond`.
 
 **Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u8 keyCount (1–8) ‖ keyCount × LenBytes key ‖ u8 faults ‖
-u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods`. Each key is a raw ML-DSA-65 public key (1 952
-bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one); `proverShare` in parts in
-10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless: the creator is `owner`;
-the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
-`rentPeriods` from `minRentPeriods` to 100; `capacity` ≥ 26. The series and the bond name each other: a
-series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it.
+u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots`. Each key is a raw
+ML-DSA-65 public key (1 952 bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one);
+`proverShare` in parts in 10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless:
+the creator is `owner`; the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id;
+`proverShare` ≤ `proverShareMax`; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
+`checkWindowSlots` from `⌈checkWindowMinSeconds / slotDuration⌉` to 2⁴⁰; `rentPeriods` from `minRentPeriods` to
+100; `capacity` ≥ 113. The series and the bond name each other: a series' terms name the bond, the bond's the
+series, and each refuses the other otherwise when it reads it. A series commits only while its bond is open.
 
-**Storage:** `"state"`: `u8 status (0 open, 1 slashed, 2 released) ‖ u32 openChallenges`.
+**Storage:** `"state"`, 92 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
+u32 openTimely ‖ u8 hasBad ‖ u64 badPeriod ‖ u8 hasBefore ‖ beforeBad (73 bytes, as the series' ring; zeros when
+hasBefore is 0)`. `openTimely` counts the open challenges that are timely; `badPeriod` is the earliest period a timely
+challenge was left unanswered on, and `beforeBad` the commitment that challenge copied before it, if any
+([PG038](../../projects/programs/DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
 
-**`slash`** (method 1, anyone): `u8 version (1) ‖ u8 fault ‖ proof ‖ u32 count ‖ count × (Bytes32 hash ‖ u64 sum)`,
-the last part the shard nodes. Refused unless the bond is open and its terms slash for the fault. The proofs:
+**`slash`** (method 1, anyone): `u8 version (1) ‖ u8 fault ‖ proof`. Refused unless the bond's terms slash for the
+fault, and the bond is open (or, for fault 3 only, slashed or settled). The proofs:
 
-| Fault | Proof | Accepted when | Last good commitment |
+| Fault | Proof | Accepted when | The share goes to |
 |---|---|---|---|
-| 1 equivocation | `LenBytes statement ‖ LenBytes statement` | one of the bond's keys signed both, in the series' domain, one sequence, two content hashes | the series' newest |
-| 2 missed | none | the series hasn't ended and the finalized slot is past its next period's grace | the series' newest |
-| 3 unanswered | `u64 challenge` | a challenge of this bond, not answered, its deadline before the finalized slot; settled in the same call if still open | the one the challenge copied before its own |
+| 1 equivocation | `LenBytes statement ‖ LenBytes statement` | one of the bond's keys signed both, in the series' domain, one sequence, two content hashes | the caller |
+| 2 missed | none | the series hasn't ended and the finalized slot is past its next period's grace | the caller |
+| 3 unanswered | `u64 challenge` | a challenge of this bond, still open, its deadline before the finalized slot | the challenge's challenger |
 
-Then: `held` is freed; the prover's share (`⌊held × proverShare / 10 000⌋`) goes to the caller; the rest goes to
+For fault 3 the bond settles the challenge in the same call (its whole balance back to its challenger), counts it
+closed and, if it is timely and its period is below `badPeriod` (or there is none), sets `badPeriod` to its period
+and `beforeBad` to the commitment it copied before it. Then, if the bond was open: it is slashed, and the prover's
+share (`⌊held × proverShare / 10 000⌋`) leaves `held` for the account above; the rest stays held for `settle`. A bond
+already slashed or settled pays no share: such a call only settles its challenge.
+
+**`settle`** (method 5, anyone): `u8 version (1) ‖ u32 count ‖ count × (Bytes32 hash ‖ u64 sum)`, the shard nodes.
+Refused unless the bond is slashed, `openTimely` is 0, and the call's slot is past the series' newest kept
+commitment's slot plus `checkWindowSlots`. The last good commitment is `beforeBad` when `badPeriod` is set (none if it
+has none), or else the series' newest kept commitment. `held` is freed, the bond is settled, and the rest goes to
 `payTo`, or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
 the rest goes to the recycle account. A tree no deeper than a shard (`log2 shardLeaves`, the distribution's parameter) makes one
-distribution, and the slash carries no nodes; a deeper one needs every node at the shard level, left to right, that
+distribution, and the call carries no nodes; a deeper one needs every node at the shard level, left to right, that
 join up to the commitment's root and total, and each node with a sum above 0 makes one. Each distribution: terms as
 below, `onEnd` the recycle account, its bitmap's `capacity`, `held` its pot, and `rentPeriods × rentOf` above it. Pots are
 `⌊(rest − all rents) × sum / total⌋`; if the rents take all of the rest, it goes to the recycle account, as does what rounding
-leaves. Nothing a slash moves reaches the bond's `onEnd`. The call names an id for each new account.
+leaves. Nothing a slash or a settlement moves reaches the bond's `onEnd`. The call names an id for each new account.
 
 **`release`** (method 2, the owner): refused unless the bond is open, no challenge is open, the series has made a final
 commitment, and the call's slot is at least `releaseDelaySlots` after that commitment's slot. Pays the bond's whole
 native balance to the owner.
 
 **`challenge`** (method 3, anyone; the call's `amount` is the deposit): `u8 version (1) ‖ u8 kind ‖ LenBytes statement
-‖ (holds only) LenBytes key ‖ u64 amount ‖ Bytes32 other`. Kind 1 `included`, kind 2 `holds` (the statement's content
-hash must be the leaf-statement hash of `key`, `amount`, `other`). Refused unless the bond is open, one of its keys
-signed the statement, in the series' domain, and the series finds the statement a period. Makes a challenge account
+‖ (holds only) LenBytes key ‖ u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ Bytes32 other ‖ u8 hasTarget ‖ (if 1)
+u64 targetPeriod ‖ Bytes32 state ‖ LenBytes ids`. Kind 1 `included`, kind 2 `holds` (the statement's content hash
+must be the leaf-statement hash of `key`, `amount`, `debited`, `lastAuth`, `other`). A target is for an owned leaf
+only: `state` is the leaf's chain state in the statement's period and `ids` its owner's ids
+([§ Owned leaves](#owned-leaves)), which with `state`'s salt must rebuild `key`. Refused unless the bond is open or
+slashed, its terms slash for an unanswered challenge, one of its keys signed the statement, in the series' domain,
+and the series finds the statement a period; a target must be a later period the series keeps. The challenge copies
+the target's commitment (or the statement's period's) and the one before it, and is timely when the call's slot is
+at most that commitment's slot plus `checkWindowSlots`.
+
+Kind 3 `credited` ([PG039](../../projects/programs/DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)):
+`u8 version (1) ‖ u8 3 ‖ LenBytes payer ‖ u8 applied ‖ …applied… ‖ LenBytes purpose ‖ LenBytes consent`. `payer` is
+an owner's proof (below): the payer's authorization, its public key, salt and ids. `applied` 1, a debit statement:
+`LenBytes statement ‖ u64 amount ‖ u64 debited ‖ Bytes32 other`, its content hash the leaf-statement hash of the
+authorization's key with these and the authorization's id as `lastAuth`, checked as any challenge's statement; or 2,
+the payer's leaf: `u64 period ‖ u64 amount ‖ u64 debited ‖ u64 creditedBefore ‖ LenBytes credits ‖ Bytes32 content ‖
+path`, the authorization's key with the owned content hash of these (the authorization's id as `lastAuth`), its path
+reaching that period's commitment, which the series keeps. `purpose` is the purpose opened, `LenBytes ids ‖ u64
+credited ‖ Bytes32 nonce`, and must be the authorization's purpose ([§ Owned leaves](#owned-leaves)); `consent` the
+payee's consent for the credit id `0x01 ‖` the authorization's id. Refused unless the payer's proof passes the owner's
+check (below) in the debit's period, and the consent checks at the call's slot. The challenge copies the debit's
+period's commitment. Makes a challenge account
 (terms below, `onEnd` the challenger, `capacity` 22) funded with the whole `amount`, which must be at least
 the challenge's `minDeposit` plus `(⌈answerWindowSeconds / renewal⌉ + 1) × rentOf` (every renewal the window can meet);
 `held` is `amount` less that rent. The deadline is the call's slot plus `⌈answerWindowSeconds / slotDuration⌉`.
-`openChallenges` counts it.
+`openChallenges` counts it, and `openTimely` if it is timely.
 
-**`answered`** (method 4): only from a challenge of this bond, once it is answered; `openChallenges` goes down by one.
+**`answered`** (method 4): only from a challenge of this bond, once it is answered; `openChallenges` goes down by one,
+and `openTimely` too if it is timely.
 
-**Parameters** (`bond::Params`): `u8 1 ‖ u64 releaseDelayMinSeconds ‖ u32 minRentPeriods`. `releaseDelayMinSeconds` ≤
-one year (default 604 800); `minRentPeriods` 1–100 (default 1).
+**Parameters** (`bond::Params`): `u8 2 ‖ u64 releaseDelayMinSeconds ‖ u32 minRentPeriods ‖ u64 checkWindowMinSeconds ‖
+u32 proverShareMax`. `releaseDelayMinSeconds` ≤ one year (default 604 800); `minRentPeriods` 1–100 (default 1);
+`checkWindowMinSeconds` ≤ 90 days (default 86 400); `proverShareMax` ≤ 10 000 (default 1 000). Version 1, the first
+two members alone, still reads, the other two at their defaults: a network made before them carries it in every
+config it updates.
 
 ### The challenge
 
@@ -823,23 +917,49 @@ Program `2¹⁶ + 3` (design § 9.4). Code: `program::challenge`. Made only by i
 is the signer, or not the bond its terms name).
 
 **Terms:** `u8 version (1) ‖ u64 bond ‖ u64 challenger ‖ LenBytes opening ‖ commitment (73 bytes, as the series' ring) ‖
-u8 hasBefore ‖ (if 1) the commitment before (73 bytes) ‖ u64 deadlineSlot`, the opening as the bond's `challenge`
-arguments. **Storage:** `"state"`: `u8 status (0 open, 1 answered, 2 settled)`.
+u8 hasBefore ‖ (if 1) the commitment before (73 bytes) ‖ u64 statementPeriod ‖ u64 deadlineSlot ‖ u8 timely (0 or
+1)`, the opening as the bond's `challenge` arguments. **Storage:** `"state"`: `u8 status (0 open, 1 answered, 2 settled)`.
 
 **`answer`** (method 1, anyone, up to the deadline slot): `u8 version (1) ‖ u8 form ‖ …`:
 
 - form 1, a path: `Bytes32 contentHash ‖ u64 amount ‖ path` (the shared path format). For `included` the leaf is the
-  statement's (`statementKey`, its content hash, amount 0) and the first two fields are not read; for `holds` it is
-  `key` with this content hash and an amount at least the challenged one. The path has the commitment's depth and
-  reaches its root and total.
-- form 2, `holds` only, a later statement: `LenBytes statement ‖ u64 amount ‖ Bytes32 other`: in the same domain, its
-  sequence above the challenged one and at most the commitment's `lastSequence`, signed by one of the bond's keys, its
-  content hash the leaf-statement hash of the same `key` with this `amount` and `other`.
+  statement's (`statementKey`, its content hash, amount 0) and the first two fields are not read; for `holds` of a
+  service's own leaf it is `key` with this content hash and an amount at least the challenged one. The path has the
+  commitment's depth and reaches its root and total.
+- form 2, `holds` only, a later statement: `LenBytes statement ‖ LenBytes key ‖ u64 amount ‖ u64 debited ‖ Bytes32
+  lastAuth ‖ Bytes32 other ‖ owner`: in the same domain, its sequence above the challenged one and at most the
+  commitment's `lastSequence`, signed by one of the bond's keys, its content hash the leaf-statement hash of these.
+  For a service's own leaf, `key` is the challenged one; for an owned leaf, below.
+- form 3, `holds` of an owned leaf: `u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ u64 creditedBefore ‖ LenBytes
+  credits ‖ Bytes32 content ‖ path ‖ owner`, `credits` the leaf's credit list opened
+  ([§ Owned leaves](#owned-leaves)). The leaf is the commitment's key with the owned content hash of these, and the
+  path reaches the commitment's root and total.
+- form 4, `credited`: `Bytes32 salt ‖ u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ u64 creditedBefore ‖ Bytes32
+  content ‖ path ‖ u64 creditAmount ‖ creditPath`. The credit entry (`0x01 ‖` the authorization's id, `creditAmount`,
+  at least the purpose's `credited`) and `creditPath` give the list's root and total; the payee's leaf is the
+  purpose's ids' key with `salt`, its owned content hash of these and that root, and its path reaches the
+  commitment's root and total; it passes the sum rule with that total.
+
+`owner` is `u8 has ‖ (if 1) LenBytes proof`. An **owner's proof** is `LenBytes authorization ‖ LenBytes publicKey ‖
+Bytes32 salt ‖ LenBytes ids`; it passes the **owner's check** in a period when the authorization is for the bond's
+series and domain, `salt` and `ids` rebuild the key it names, `publicKey` owns that leaf in that period (a claimable
+leaf's Account ID; a hold's payee, or its payer in a period that starts after `expirySlot`), and it verifies the
+signature.
+
+**The owner's test** ([PG033](../../projects/programs/DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)). An
+owned leaf's keys run from the statement's period to the commitment's: with a target, the chain from `state` and
+`ids`; without, `key` alone. The commitment's key is the last. A form 3 answer passes the **sum rule** (`amount +
+debited` is `creditedBefore` plus the list's total) and, with a target, the **floor** (`creditedBefore` at least the
+statement's `amount + debited`). A form 2 answer names the commitment's key, or an earlier one of the chain with
+`amount` 0 (an account its owner emptied needn't keep a leaf). Either way: `debited` is at least the statement's, and
+`amount + debited` at least the statement's; and if `debited` is above the statement's, `owner` is there, with
+`prevDebited + decrease` its `debited` and its id `lastAuth`, naming one of the leaf's keys, and passing the owner's
+check in that key's period.
 
 The challenge's whole balance goes to the caller, and it calls the bond's `answered`.
 
-**`settle`** (method 2, anyone): once the finalized slot is past the deadline and it is still open, its whole balance
-goes back to the challenger. A slash for it settles it too.
+**`settle`** (method 2, only from its bond, by a `slash` for it): once the finalized slot is past the deadline and it
+is still open, its whole balance goes back to the challenger.
 
 **Parameters** (`challenge::Params`, read by the bond that opens one): `u8 1 ‖ u64 minDeposit ‖ u64
 answerWindowSeconds`. `minDeposit` 1 to 2⁶³ − 1 (default 100); `answerWindowSeconds` 3 600–2 592 000 (default
@@ -853,9 +973,11 @@ Program `2¹⁶ + 4` (design § 9.5). Code: `program::distribution`. Anyone may 
 unless `depth` ≤ `log2 shardLeaves`, `held` = `pot`, and `capacity` ≥ `23 + ⌈2^depth / 8⌉`.
 **Storage:** `"claimed"`: leaf `i` is bit `i mod 8` (least first) of byte `⌊i / 8⌋`.
 
-**`claim`** (method 1): `u8 version (1) ‖ u8 form ‖ Bytes32 salt ‖ Bytes32 contentHash ‖ u64 amount ‖ path ‖ …`, the
-path of the distribution's depth. The leaf is `claimKey(salt, accountIdOf(key))` with that content hash and amount,
-and must reach the root and total. Form 1, from an account: `u32 keyIndex`; the signer calls directly, key
+**`claim`** (method 1): `u8 version (1) ‖ u8 form ‖ Bytes32 salt ‖ u8 kind ‖ (kind 3) Bytes32 payeeId ‖ u64
+expirySlot ‖ Bytes32 contentHash ‖ u64 amount ‖ path ‖ …`, the path of the distribution's depth. Kind 2, a claimable
+leaf: the leaf is `claimKey(salt, accountIdOf(key))`; kind 3, a hold claimed by its payer (PG034): `holdKey(salt,
+accountIdOf(key), payeeId, expirySlot)`; any other kind doesn't read. The leaf, with that content hash and amount,
+must reach the root and total. Form 1, from an account: `u32 keyIndex`; the signer calls directly, key
 `keyIndex` of its account signed the transaction, and the signer is paid. Form 2, with the key: `LenBytes publicKey ‖
 u64 destination ‖ LenBytes signature`, the signature `u8 1 ‖ ML-DSA-65` over `"pp-ledger:claim" ‖ 00 ‖ u8 1 ‖
 LenUtf8 networkId ‖ u64 distribution ‖ u64 leafIndex ‖ u64 destination`; the destination is paid. Each leaf once (its
