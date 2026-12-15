@@ -58,6 +58,8 @@ private:
   uint64_t amount_{0};
   uint64_t tokenId_{0};
   Create mint_;
+  Create programsOn_;
+  std::vector<std::string> programsOn_names_;
   Create newAccount_;
   uint64_t accountId_{0};
   std::vector<std::string> accountKeys_;

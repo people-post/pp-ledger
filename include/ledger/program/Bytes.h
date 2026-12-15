@@ -73,6 +73,11 @@ constexpr uint64_t kMaxAmount = (uint64_t{1} << 63) - 1;
 /** `a · b / c` in 128 bits, rounded down, or up with `up`; `c` > 0. None when it passes 64 bits. */
 std::optional<uint64_t> mulDiv(uint64_t a, uint64_t b, uint64_t c, bool up);
 
+/** Bytes as lowercase hex, for a person: a hash, a root. */
+std::string hexOf(std::string_view bytes);
+/** A public key as a person compares it: the first 8 bytes of its account id, `xxxx-xxxx-xxxx-xxxx`. */
+std::string fingerprintOf(std::string_view publicKey);
+
 } // namespace pp::ledger::program
 
 #endif

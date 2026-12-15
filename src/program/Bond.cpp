@@ -670,7 +670,7 @@ Roe<void> Params::check() const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Params::describe() const {
+Lines Params::describe() const {
   return {{"A bond's release delay, least (s)", std::to_string(releaseDelayMinSeconds)},
           {"Rent periods a bond gives a distribution, least", std::to_string(minRentPeriods)}};
 }
@@ -687,9 +687,111 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params) const {
   auto read = readParams<Params>(params);
-  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
+  return read ? read.value().describe() : Lines{};
+}
+
+std::string Program::name() const {
+  return "bond";
+}
+
+namespace {
+
+std::string faultName(Fault fault) {
+  switch (fault) {
+    case Fault::Equivocation:
+      return "equivocation";
+    case Fault::Missed:
+      return "missed";
+    case Fault::Unanswered:
+      return "unanswered";
+  }
+  return "unknown";
+}
+
+} // namespace
+
+Lines Program::describeTerms(std::string_view terms) const {
+  auto read = Terms::decode(terms);
+  if (!read) {
+    return {};
+  }
+  const Terms& t = read.value();
+  std::string keys;
+  for (const auto& key : t.keys) {
+    keys += (keys.empty() ? "" : ", ") + fingerprintOf(key);
+  }
+  std::string faults;
+  for (Fault f : {Fault::Equivocation, Fault::Missed, Fault::Unanswered}) {
+    if (t.slashableFor(f)) {
+      faults += (faults.empty() ? "" : ", ") + faultName(f);
+    }
+  }
+  return {{"Owner", std::to_string(t.owner)},
+          {"Series", std::to_string(t.series)},
+          {"Statement keys", keys},
+          {"Slashed for", faults.empty() ? "nothing" : faults},
+          {"Prover's share (parts in 10 000)", std::to_string(t.proverShare)},
+          {"The rest goes to", t.payTo == 0 ? "distributions over the last good commitment" : std::to_string(t.payTo)},
+          {"Release delay (slots)", std::to_string(t.releaseDelaySlots)},
+          {"Rent periods for each distribution", std::to_string(t.rentPeriods)}};
+}
+
+Lines Program::describeCall(uint16_t method, std::string_view args) const {
+  switch (method) {
+    case M_SLASH: {
+      auto read = Slash::decode(args);
+      if (!read) {
+        return {};
+      }
+      const Slash& s = read.value();
+      Lines lines = {{"Method", "slash"}, {"Fault", faultName(s.fault)}};
+      if (s.fault == Fault::Equivocation) {
+        lines.emplace_back("Statements", s.first.domain + " #" + std::to_string(s.first.sequence) + ", twice");
+      } else if (s.fault == Fault::Unanswered) {
+        lines.emplace_back("Challenge", std::to_string(s.challenge));
+      }
+      if (!s.shards.empty()) {
+        lines.emplace_back("Shard nodes", std::to_string(s.shards.size()));
+      }
+      return lines;
+    }
+    case M_RELEASE:
+      return {{"Method", "release"}};
+    case M_CHALLENGE: {
+      auto read = challenge::Opening::decode(args);
+      if (!read) {
+        return {};
+      }
+      const challenge::Opening& o = read.value();
+      Lines lines = {
+          {"Method", "challenge"},
+          {"Claim", o.kind == challenge::Kind::Included ? "the statement is in its commitment" : "the leaf holds"},
+          {"Statement", o.statement.domain + " #" + std::to_string(o.statement.sequence)}};
+      if (o.kind == challenge::Kind::Holds) {
+        lines.emplace_back("Leaf", hexOf(o.key));
+        lines.emplace_back("At least", std::to_string(o.amount));
+      }
+      return lines;
+    }
+    case M_ANSWERED:
+      return {{"Method", "answered (from its challenge)"}};
+    default:
+      return {};
+  }
+}
+
+Lines Program::describeState(const ProgramAccount& account) const {
+  auto read = State::read(account);
+  if (!read) {
+    return {};
+  }
+  const State& st = read.value();
+  const char* status = st.status == Status::Open ? "open" : st.status == Status::Slashed ? "slashed" : "released";
+  return {{"Status", status},
+          {"Challenges open", std::to_string(st.openChallenges)},
+          {"Stake held", std::to_string(account.held)}};
 }
 
 } // namespace pp::ledger::program::bond

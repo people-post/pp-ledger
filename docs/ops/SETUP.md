@@ -145,6 +145,17 @@ any copies merge, and a complete one is submitted.
 ./app/pp-client --host "$R" -b op submit signed.json # needs the quorum
 ```
 
+Program accounts (series, bonds, challenges, distributions) are made and called with `pp-client program …`, signed
+with `-k` or written as an operation file with `-o`
+([OPERATION_FILE.md § Programs](../contracts/OPERATION_FILE.md#programs)):
+
+```bash
+./app/pp-client program tree leaves.csv -o tree.json                # a period's tree, from its leaves
+./app/pp-client --host "$R" -b program series commit --series S --tree tree.json --last-sequence 42 \
+  --from A -f 1 -k a.key
+./app/pp-client --host "$R" -b program show S                       # terms and state, as the node has them
+```
+
 ---
 
 ## HTTP API Server (pp-http)

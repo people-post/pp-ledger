@@ -33,7 +33,19 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view) const {
+Lines Program::describeParams(std::string_view) const {
+  return {};
+}
+
+Lines Program::describeTerms(std::string_view) const {
+  return {};
+}
+
+Lines Program::describeCall(uint16_t, std::string_view) const {
+  return {};
+}
+
+Lines Program::describeState(const ProgramAccount&) const {
   return {};
 }
 

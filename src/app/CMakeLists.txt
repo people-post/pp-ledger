@@ -19,6 +19,8 @@ add_executable(pp-client
     client.cpp
     ClientOp.cpp
     ClientOp.h
+    ClientProgram.cpp
+    ClientProgram.h
 )
 
 target_link_libraries(pp-client PRIVATE

@@ -31,11 +31,12 @@ UTF-8 JSON, one object. Byte strings are base64 (RFC 4648, with padding), except
 | `version` | integer | `1`; a reader refuses any other |
 | `networkId` | string | The chain's network id: part of the signing message |
 | `genesisHash` | hex string | Block 0's hash (32 bytes), or `""` when the creator did not know it |
-| `kind` | string | `transfer`, `batch`, `mint`, `new-account`, `account-update`, `account-recovery`, `domain-assign`, `miner-producer-key`, `config-update`, `beacon-certificate`, `recovery`, `genesis`, or `record` (any other type) |
+| `kind` | string | `transfer`, `batch`, `mint`, `new-account`, `account-update`, `account-recovery`, `domain-assign`, `miner-producer-key`, `config-update`, `program-create`, `program-call`, `beacon-certificate`, `recovery`, `genesis`, or `record` (any other type) |
 | `record` | object | `type` (the record type, integer) and `data` (base64 of the packed payload): what is signed |
 | `signers` | object | `account` (integer; absent for a key set), `minSignatures` (integer ≥ 1), `publicKeys` (base64 ML-DSA-65 public keys) |
 | `signatures` | array | Base64 ML-DSA-65 signatures of `record` collected, in any order |
 | `moreRecords` | array | A `genesis`'s (§ Genesis): block 0's further records; a `batch`'s (§ Batch): its other transfers. Each `{type, data, signatures}` |
+| `program` | integer | A `program-call`'s only, optional: the program the creator says the account runs (§ Programs). Not signed |
 | `notes` | string | The creator's free text |
 | `createdAt` | integer | Unix seconds when the operation was made |
 
@@ -78,6 +79,8 @@ a signature in the file is exactly a signature the node checks.
 | `miner-producer-key` | `T_MINER_PRODUCER_KEY` | Its `walletId`: the account's keys certify (or clear) its producer key ([WIRE_SCHEMA § Miner producer keys](WIRE_SCHEMA.md#miner-producer-keys)) |
 | `account-recovery` | `T_ACCOUNT_RECOVERY` | Its `walletId`, but its keys are the account's **recovery set** and its threshold ([WIRE_SCHEMA § Account recovery](WIRE_SCHEMA.md#account-recovery)) |
 | `config-update` | `T_CONFIG` | The genesis account, 0 |
+| `program-create` | `T_PROGRAM_CREATE` | Its `fromWalletId` |
+| `program-call` | `T_PROGRAM_CALL` | Its `fromWalletId` |
 | `beacon-certificate` | `T_BEACON_CERT` | The genesis account, 0 |
 | `recovery` | `T_RECOVERY` | The recovery key set ([BEACON_AUTHORITY.md](BEACON_AUTHORITY.md)): no `account` |
 | `genesis` | `T_GENESIS` | The genesis account, 0 |
@@ -119,6 +122,54 @@ Block 0 signed offline: the genesis keys never reach the beacon host.
   record's signatures as it would those of a key-signed genesis.
 - A re-genesis (`--import-state`) is still signed with `--genesis-key` on the beacon host.
 
+## Programs
+
+Program accounts ([WIRE_SCHEMA § Programs](WIRE_SCHEMA.md#programs-records-24-and-25)) are made and called by the
+records any account signs, so their operations are ordinary ones: `program-create` and `program-call`, signed by the
+account that pays.
+
+- **What a signer sees.** A program says how a person reads it
+  ([PG031](../../projects/programs/DECISIONS.md#pg031--a-program-describes-itself-the-tools-know-no-program)):
+  `op show` prints a creation's terms through the program the record names, and a call through the program in the
+  file's `program` field, labelled as the creator's word. A call's file with no `program` (or one no tool knows) shows
+  its method number and the size of its arguments.
+- **Submit.** `op submit` reads the account's program from the node and refuses a call whose `program` names another,
+  before anything is sent.
+- **Switching on.** `op programs-on` makes the `config-update` the admin keys sign; it takes effect at the next epoch
+  start, as every config change. No network people use switches a program on before the programs project's phases pg5
+  and pg6 are built (the L1 smoke's throwaway chain does, to test them): the programs built so far predate its settlement rules
+  ([PHASES](../../projects/programs/PHASES.md), pg8).
+
+`pp-client program …` makes them. Each creation or call signs with `-k KEY` and sends, or writes an operation file
+with `-o FILE` for the account's signers; both take `--from ACCOUNT` (it signs and pays), `-f FEE`, `--valid-for`
+(default 3600) and `--notes`. Every command reads the chain (`-b --host …`) but `statement` and `tree`.
+
+| Command | Does |
+|---------|------|
+| `program show ACCOUNT` | Its program, terms and state, as the node has them |
+| `program statement -k KEY --domain D --sequence N (--content-hash H \| --names-leaf KEY --amount N [--other H]) -o FILE` | A signed statement, written as its bytes in hex |
+| `program tree LEAVES -o FILE` | A tree file from a leaves file |
+| `program series create --domain D --period-seconds P --deadline-seconds S --kept K --amount N [--start-slot S] [--grace-seconds G --bond B --late-fee F --cover-ratio R] [--id ID]` | A series (its period 0 starts two slots from now by default) |
+| `program series commit --series S --tree FILE --last-sequence N [--final] [--pay N]` | A period's commitment: the tree's root, total and depth; `--pay` a late one's fee |
+| `program bond create --series S --statement-key K… --stake N [--faults …] [--prover-share P] [--pay-to A] [--release-delay-seconds S] [--rent-periods R] [--amount N] [--id ID]` | A bond answering for a series that names it; its stake held |
+| `program bond release --bond B` | Its stake back to its owner, after the final commitment and the delay |
+| `program bond slash --bond B (--equivocation FILE FILE \| --missed \| --unanswered C) [--tree FILE]` | A slash as its prover; with the last good commitment's tree, one distribution per shard |
+| `program challenge open --bond B --statement FILE [--holds KEY --amount N [--other H]] [--deposit N] [--id ID]` | A challenge: the statement is not committed (or its leaf does not hold what it names) |
+| `program challenge answer --challenge C (--tree FILE \| --later FILE --amount N [--other H])` | The answer: the leaf's path in the commitment, or a later statement |
+| `program challenge settle --challenge C` | An unanswered challenge's deposit back to its challenger, once its deadline is final |
+| `program distribution create --tree FILE --pot N [--amount N] [--id ID]` | A pot paid out over a tree's amounts |
+| `program claim --distribution D --tree FILE --salt H (--key-index I \| --claim-key KEY [--claim-pub PUB] --to A)` | A leaf's share: from the account holding the key (its key at index I signs), or with the key itself, paid to A |
+
+Two files carry what the proofs are built from:
+
+- A **statement file** is a statement's bytes ([WIRE_SCHEMA § Shared formats](WIRE_SCHEMA.md#shared-formats-statements-leaves-the-tree))
+  in hex.
+- A **tree file** (`format` `pp-ledger-tree`, `version` 1) lists the tree's leaves (`key`, `contentHash` in hex,
+  `amount`) with its `root`, `total` and `depth`. A reader builds the tree again from the leaves and refuses the file
+  when they don't make its root; every path is built from it. A **leaves file**, one leaf a line (`#` comments), makes
+  one: `statement,FILE` (a statement's leaf), `claim,SALT,ID,AMOUNT[,CONTENT]` (a claim leaf; ID an account id in hex
+  or a public key, hex or a `.pub` file) or `leaf,KEY,CONTENT,AMOUNT`.
+
 ## Commands
 
 `pp-client op …` ([SETUP.md § Client](../ops/SETUP.md#client)):
@@ -139,7 +190,8 @@ Block 0 signed offline: the genesis keys never reach the beacon host.
 | `op show FILE` | What it does, its deadline, who signed (key fingerprints), whether complete | No |
 | `op sign FILE -k KEY [-o OUT]` | Add a signature (replaces FILE unless `-o`) | No |
 | `op merge FILE… -o OUT` | Merge signed copies | No |
-| `op submit FILE` | Submit a complete operation (`-b --host <relay or beacon>`); a batch transfer by transfer, reporting any refused; not a genesis (§ Genesis) | Yes |
+| `op programs-on --program NAME\|ID… -o FILE` | A config update switching programs on (`series`, `bond`, `challenge`, `distribution` or an id), the rest of the config as the node has it, signed by the admin keys | Always |
+| `op submit FILE` | Submit a complete operation (`-b --host <relay or beacon>`); a batch transfer by transfer, reporting any refused; not a genesis (§ Genesis); a `program-call` only when the account runs the program the file names | Yes |
 
 Creators take `--valid-for SECONDS` (default 86400; the window opens a minute before now),
 `--notes`, and, offline, `--network-id`, `--genesis-hash`, `--signer-key` (repeat) and

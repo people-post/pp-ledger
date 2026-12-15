@@ -4,7 +4,9 @@
 // admin apps and pp-client read, build, sign, merge and submit them. No network code: an offline
 // signer links this library alone.
 
+#include "ledger/chain/Types.h"
 #include "ledger/ledger/Account.h"
+#include "ledger/ledger/AccountIds.h"
 #include "ledger/ledger/Ledger.h"
 #include "common/ResultOrError.hpp"
 
@@ -32,6 +34,10 @@ enum class Kind {
   DomainAssign,
   /** An account certifying (or clearing) its miner producer key (T_MINER_PRODUCER_KEY). */
   MinerProducerKey,
+  /** An account making a program account (T_PROGRAM_CREATE). */
+  ProgramCreate,
+  /** An account calling a program account's method (T_PROGRAM_CALL). */
+  ProgramCall,
   ConfigUpdate,
   BeaconCertificate,
   Recovery,
@@ -81,6 +87,11 @@ struct Operation {
   /** The creator's free text: shown as theirs, never as what the operation does. */
   std::string notes;
   int64_t createdAt{0};
+  /**
+   * A program call's: the program its creator says the called account runs, or 0. Unsigned: tools show
+   * the call's arguments as that program's, and `submit` checks it against the node first.
+   */
+  uint64_t program{0};
 };
 
 /** The operation's kind: its record's, but a transfer with more transfers after it is a batch. */
@@ -233,6 +244,35 @@ pp::Roe<Operation> withdrawRecovery(const Common& common, uint64_t account, uint
 /** Replace the recovery set with `keys` (none: remove it), `minSignatures` and `delaySeconds`. */
 pp::Roe<Operation> changeRecovery(const Common& common, uint64_t account, const std::vector<std::string>& keys,
                                   uint32_t minSignatures, uint64_t delaySeconds, uint64_t fee);
+/**
+ * The chain's next config and genesis account (T_CONFIG, applied from the next epoch), signed by the
+ * admin keys (`common.signers`, the genesis account). No fee.
+ */
+pp::Roe<Operation> configUpdate(const Common& common, const GenesisAccountMeta& next);
+/** A program account to make (T_PROGRAM_CREATE, projects/programs § 4). */
+struct ProgramAccountSpec {
+  /** Its id: a user-range id not yet taken. */
+  uint64_t id{0};
+  uint64_t program{0};
+  /** In the program's format; `program::Program::describeTerms` shows them. */
+  std::string terms;
+  /** Where its balances go if it ends. */
+  uint64_t onEnd{AccountIds::ID_RECYCLE};
+  uint64_t capacity{0};
+  /** Native funding from the signers' account, and how much of it starts held. */
+  uint64_t amount{0};
+  uint64_t held{0};
+};
+/** The signers' account makes program account `spec` and pays `fee`. */
+pp::Roe<Operation> programCreate(const Common& common, const ProgramAccountSpec& spec, uint64_t fee);
+/**
+ * The signers' account calls `method` of program account `account` with `args`, paying `amount` native
+ * tokens into it; `newIds` are the ids for the accounts the call may make. `program` is the program the
+ * caller takes `account` to run: kept in the file (unsigned) so tools show the call, checked on submit.
+ */
+pp::Roe<Operation> programCall(const Common& common, uint64_t account, uint64_t program, uint16_t method,
+                               const std::string& args, uint64_t amount, const std::vector<uint64_t>& newIds,
+                               uint64_t fee);
 /** A record built elsewhere (pp-client mk-beacon-cert, mk-recovery, mk-tx), its signatures dropped. */
 pp::Roe<Operation> wrap(const Common& common, const Ledger::Record& record);
 /**

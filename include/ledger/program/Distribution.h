@@ -35,7 +35,7 @@ struct Params {
   /** Within the bounds above. */
   Roe<void> check() const;
   /** A name and a value a line, as a person reads them. */
-  std::vector<std::pair<std::string, std::string>> describe() const;
+  Lines describe() const;
 };
 
 /** Set at creation, never changed. */
@@ -97,7 +97,11 @@ public:
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
   std::string defaultParams() const override;
   Roe<void> checkParams(std::string_view params) const override;
-  std::vector<std::pair<std::string, std::string>> describeParams(std::string_view params) const override;
+  Lines describeParams(std::string_view params) const override;
+  std::string name() const override;
+  Lines describeTerms(std::string_view terms) const override;
+  Lines describeCall(uint16_t method, std::string_view args) const override;
+  Lines describeState(const ProgramAccount& account) const override;
 
 private:
   Roe<void> claim(Host& host, std::string_view args) const;

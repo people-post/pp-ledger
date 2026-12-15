@@ -455,7 +455,7 @@ Roe<void> Params::check() const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Params::describe() const {
+Lines Params::describe() const {
   return {{"Commitments a series keeps, most", std::to_string(maxKept)},
           {"A series' grace, least (s)", std::to_string(graceMinSeconds)},
           {"A series' grace, most (s)", std::to_string(graceMaxSeconds)},
@@ -474,9 +474,73 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params) const {
   auto read = readParams<Params>(params);
-  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
+  return read ? read.value().describe() : Lines{};
+}
+
+std::string Program::name() const {
+  return "series";
+}
+
+Lines Program::describeTerms(std::string_view terms) const {
+  auto read = Terms::decode(terms);
+  if (!read) {
+    return {};
+  }
+  const Terms& t = read.value();
+  Lines lines = {{"Owner", std::to_string(t.owner)},
+                 {"Domain", t.domain},
+                 {"Period 0 starts at slot", std::to_string(t.startSlot)},
+                 {"Period (slots)", std::to_string(t.periodSlots)},
+                 {"Deadline after a period (slots)", std::to_string(t.deadlineSlots)},
+                 {"Grace after the deadline (slots)", std::to_string(t.graceSlots)},
+                 {"Commitments kept", std::to_string(t.kept)}};
+  if (t.bond == 0) {
+    lines.emplace_back("Bond", "none");
+  } else {
+    lines.emplace_back("Bond", std::to_string(t.bond));
+    lines.emplace_back("Late fee (parts in 10 000 of the bond a day)", std::to_string(t.lateFee));
+    lines.emplace_back("Cover", t.coverRatio == 0 ? "none" : std::to_string(t.coverRatio) + " × the bond");
+  }
+  return lines;
+}
+
+Lines Program::describeCall(uint16_t method, std::string_view args) const {
+  if (method != M_COMMIT) {
+    return {};
+  }
+  auto read = Commit::decode(args);
+  if (!read) {
+    return {};
+  }
+  const Commit& c = read.value();
+  return {{"Method", c.final ? "commit (its last)" : "commit"},
+          {"Root", hexOf(c.root)},
+          {"Total", std::to_string(c.total)},
+          {"Depth", std::to_string(c.depth)},
+          {"Last statement", std::to_string(c.lastSequence)}};
+}
+
+Lines Program::describeState(const ProgramAccount& account) const {
+  auto terms = Terms::decode(account.terms);
+  if (!terms) {
+    return {};
+  }
+  auto read = State::read(terms.value(), account);
+  if (!read) {
+    return {};
+  }
+  const State& st = read.value();
+  Lines lines = {{"Periods committed", std::to_string(st.next)}, {"Ended", st.ended ? "yes" : "no"}};
+  if (!st.kept.empty()) {
+    const Kept& k = st.kept.back();
+    lines.emplace_back("Newest commitment", "period " + std::to_string(k.period) + ", total " +
+                                                std::to_string(k.total) + ", statements to " +
+                                                std::to_string(k.lastSequence) + ", slot " + std::to_string(k.slot));
+    lines.emplace_back("Its root", hexOf(k.root));
+  }
+  return lines;
 }
 
 } // namespace pp::ledger::program::series

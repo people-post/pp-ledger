@@ -556,4 +556,76 @@ TEST(OperationTest, AFingerprintIsTheCardFingerprint) {
   EXPECT_EQ(fingerprint(key(0x02)), "12c5-1e48-3c05-ca0b");
 }
 
+// Program records (projects/programs): made, shown through the program's own description, read back.
+TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
+  Keys keys(2);
+  const uint64_t alice = AccountIds::ID_FIRST_USER + 5;
+  program::series::Terms terms;
+  terms.owner = alice;
+  terms.periodSlots = 10;
+  terms.kept = 3;
+  terms.domain = "example:balance";
+  ProgramAccountSpec spec;
+  spec.id = alice + 1;
+  spec.program = program::BuiltIn::SERIES;
+  spec.terms = terms.encode();
+  spec.capacity = terms.capacityNeeded(16);
+  spec.amount = 500;
+  auto made = programCreate(common(keys, 2, alice), spec, 3);
+  ASSERT_TRUE(made) << made.error().message;
+  EXPECT_EQ(made.value().kind, Kind::ProgramCreate);
+  auto shown = summarize(made.value());
+  ASSERT_TRUE(shown) << shown.error().message;
+  EXPECT_EQ(shown.value().title, "Make a series account");
+  bool domain = false;
+  for (const auto& [label, value] : shown.value().lines) {
+    domain = domain || (label == "Terms: Domain" && value == "example:balance");
+  }
+  EXPECT_TRUE(domain) << "the series shows its own terms";
+  spec.held = spec.amount + 1;
+  EXPECT_FALSE(programCreate(common(keys, 2, alice), spec, 3)) << "holds more than it is funded with";
+
+  program::series::Commit commit;
+  commit.root = std::string(32, 'r');
+  commit.total = 1'000;
+  commit.lastSequence = 9;
+  auto call = programCall(common(keys, 2, alice), spec.id, program::BuiltIn::SERIES, program::series::M_COMMIT,
+                          commit.encode(), 0, {}, 2);
+  ASSERT_TRUE(call) << call.error().message;
+  auto reread = fromJson(toJson(call.value()));
+  ASSERT_TRUE(reread) << reread.error().message;
+  EXPECT_EQ(reread.value().program, program::BuiltIn::SERIES) << "the program it names travels in the file";
+  auto callShown = summarize(reread.value());
+  ASSERT_TRUE(callShown);
+  bool method = false;
+  for (const auto& [label, value] : callShown.value().lines) {
+    method = method || (label == "Method" && value == "commit");
+  }
+  EXPECT_TRUE(method) << "shown as the program the file names";
+  Operation unnamed = call.value();
+  unnamed.program = 0;
+  callShown = summarize(unnamed);
+  ASSERT_TRUE(callShown);
+  method = false;
+  for (const auto& [label, value] : callShown.value().lines) {
+    method = method || (label == "Method" && value == std::to_string(program::series::M_COMMIT));
+  }
+  EXPECT_TRUE(method) << "with no program named, the method's number";
+
+  Operation transferNamingAProgram = transfer(common(keys, 2, alice), alice + 9, 1, 1).value();
+  transferNamingAProgram.program = program::BuiltIn::SERIES;
+  EXPECT_FALSE(fromJson(toJson(transferNamingAProgram))) << "only a call names a program";
+}
+
+TEST(OperationTest, AConfigUpdateIsTheGenesisAccounts) {
+  Keys keys(3);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.programs.enabled = {program::BuiltIn::SERIES};
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update) << update.error().message;
+  EXPECT_EQ(update.value().kind, Kind::ConfigUpdate);
+  EXPECT_FALSE(configUpdate(common(keys, 2, AccountIds::ID_RESERVE), next)) << "signed by the admin keys";
+}
+
 } // namespace

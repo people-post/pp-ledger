@@ -2,6 +2,7 @@
 
 #include "ledger/chain/Types.h"
 #include "ledger/ledger/AccountIds.h"
+#include "ledger/program/Bytes.h"
 #include "ledger/program/Program.h"
 #include "common/io/Json.h"
 #include "ledger/common/BinaryPack.hpp"
@@ -33,6 +34,8 @@ const std::vector<std::pair<Kind, std::string>>& kindNames() {
                                                                   {Kind::AccountRecovery, "account-recovery"},
                                                                   {Kind::DomainAssign, "domain-assign"},
                                                                   {Kind::MinerProducerKey, "miner-producer-key"},
+                                                                  {Kind::ProgramCreate, "program-create"},
+                                                                  {Kind::ProgramCall, "program-call"},
                                                                   {Kind::ConfigUpdate, "config-update"},
                                                                   {Kind::BeaconCertificate, "beacon-certificate"},
                                                                   {Kind::Recovery, "recovery"},
@@ -262,6 +265,10 @@ Kind kindOf(const Ledger::Record& record) {
       return Kind::DomainAssign;
     case Ledger::T_MINER_PRODUCER_KEY:
       return Kind::MinerProducerKey;
+    case Ledger::T_PROGRAM_CREATE:
+      return Kind::ProgramCreate;
+    case Ledger::T_PROGRAM_CALL:
+      return Kind::ProgramCall;
     case Ledger::T_CONFIG:
       return Kind::ConfigUpdate;
     case Ledger::T_BEACON_CERT:
@@ -306,6 +313,14 @@ std::optional<uint64_t> signerAccountOf(const Ledger::Record& record) {
       // The recovered account; its recovery set signs (the signers name that set's keys).
       auto tx = utl::binaryUnpack<Ledger::TxAccountRecovery>(record.data);
       return tx ? std::optional<uint64_t>(tx.value().walletId) : std::nullopt;
+    }
+    case Ledger::T_PROGRAM_CREATE: {
+      auto tx = utl::binaryUnpack<Ledger::TxProgramCreate>(record.data);
+      return tx ? std::optional<uint64_t>(tx.value().fromWalletId) : std::nullopt;
+    }
+    case Ledger::T_PROGRAM_CALL: {
+      auto tx = utl::binaryUnpack<Ledger::TxProgramCall>(record.data);
+      return tx ? std::optional<uint64_t>(tx.value().fromWalletId) : std::nullopt;
     }
     case Ledger::T_CONFIG:
     case Ledger::T_BEACON_CERT:
@@ -385,6 +400,9 @@ std::string toJson(const Operation& op) {
   }
   root.set("notes", op.notes);
   root.set("createdAt", static_cast<int64_t>(op.createdAt));
+  if (op.program != 0) {
+    root.setJsonUInt("program", op.program);
+  }
   return pp::common::io::objectToJsonString(root, 2) + "\n";
 }
 
@@ -531,6 +549,10 @@ pp::Roe<Operation> fromJson(const std::string& json) {
   }
   op.notes = root.getString("notes").value_or("");
   op.createdAt = root.getOrDefault("createdAt", int64_t{0});
+  op.program = root.getNonNegInt("program").value_or(0);
+  if (op.program != 0 && op.kind != Kind::ProgramCall) {
+    return pp::Error("Operation file: only a program call names a program");
+  }
   return op;
 }
 
@@ -567,11 +589,7 @@ pp::Roe<void> save(const Operation& op, const std::string& path, bool overwrite)
 }
 
 std::string fingerprint(const std::string& publicKey) {
-  unsigned char hash[32];
-  crypto_generichash(hash, sizeof hash, reinterpret_cast<const unsigned char*>(publicKey.data()), publicKey.size(),
-                     nullptr, 0);
-  const std::string hex = utl::hexEncode(std::string(reinterpret_cast<const char*>(hash), 8));
-  return hex.substr(0, 4) + "-" + hex.substr(4, 4) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4);
+  return program::fingerprintOf(publicKey);
 }
 
 SignatureCheck check(const Operation& op) {
@@ -786,6 +804,57 @@ pp::Roe<Summary> summarize(const Operation& op) {
                  {"Its keys from then on", keysLine(account.wallet.publicKeys, account.wallet.minSignatures)}};
       if (const auto& r = account.wallet.recovery; r.hasSet()) {
         s.lines.emplace_back("Its recovery set", recoveryLine(r.publicKeys, r.minSignatures, r.delaySeconds));
+      }
+      s.lines.emplace_back("Fee", groupDigits(tx.fee));
+      break;
+    }
+    case Kind::ProgramCreate: {
+      const auto& tx = std::get<Ledger::TxProgramCreate>(typed.value());
+      const program::Program* program = program::Registry::builtIn().find(tx.program);
+      const std::string name = program && !program->name().empty() ? program->name() : "";
+      s.title = name.empty() ? "Make an account that runs program " + std::to_string(tx.program)
+                             : "Make a " + name + " account";
+      s.lines = {{"Account", accountName(tx.toWalletId)},
+                 {"Program", std::to_string(tx.program) + (name.empty() ? " (not one this tool knows)" : ", " + name)},
+                 {"Made and funded by", accountName(tx.fromWalletId)},
+                 {"Amount", groupDigits(tx.amount)},
+                 {"Of it held", groupDigits(tx.held)},
+                 {"If it ends, its balances go to", accountName(tx.onEnd)},
+                 {"Capacity (bytes)", groupDigits(tx.capacity)},
+                 {"Fee", groupDigits(tx.fee)}};
+      const program::Lines terms = program ? program->describeTerms(tx.meta) : program::Lines{};
+      if (terms.empty()) {
+        s.lines.emplace_back(
+            "Terms", std::to_string(tx.meta.size()) + " bytes" + (program ? " that do not read as its terms" : ""));
+      }
+      for (const auto& [label, value] : terms) {
+        s.lines.emplace_back("Terms: " + label, value);
+      }
+      break;
+    }
+    case Kind::ProgramCall: {
+      const auto& tx = std::get<Ledger::TxProgramCall>(typed.value());
+      const program::Program* program = op.program ? program::Registry::builtIn().find(op.program) : nullptr;
+      const program::Lines call = program ? program->describeCall(tx.method, tx.meta) : program::Lines{};
+      s.title = "Call a program account";
+      s.lines = {{"Account", accountName(tx.toWalletId)}, {"Called by", accountName(tx.fromWalletId)}};
+      if (call.empty()) {
+        s.lines.emplace_back("Method", std::to_string(tx.method));
+        s.lines.emplace_back("Arguments", std::to_string(tx.meta.size()) + " bytes");
+      } else {
+        // The creator's word for the program: checked against the node on submit.
+        s.lines.emplace_back("Program (as the creator says)", std::to_string(op.program) + ", " + program->name());
+        for (const auto& [label, value] : call) {
+          s.lines.emplace_back(label, value);
+        }
+      }
+      s.lines.emplace_back("Paid into it", groupDigits(tx.amount));
+      if (!tx.newAccountIds.empty()) {
+        std::string ids;
+        for (uint64_t id : tx.newAccountIds) {
+          ids += (ids.empty() ? "" : ", ") + std::to_string(id);
+        }
+        s.lines.emplace_back("Ids for the accounts it may make", ids);
       }
       s.lines.emplace_back("Fee", groupDigits(tx.fee));
       break;
@@ -1115,6 +1184,75 @@ pp::Roe<Operation> minerProducerKey(const Common& common, const std::string& pro
   op.record.type = Ledger::T_MINER_PRODUCER_KEY;
   op.record.data = utl::binaryPack(tx);
   op.kind = Kind::MinerProducerKey;
+  return op;
+}
+
+pp::Roe<Operation> configUpdate(const Common& common, const GenesisAccountMeta& next) {
+  if (auto ok = checkCommon(common, true); !ok) {
+    return ok.error();
+  }
+  if (*common.signers.account != AccountIds::ID_GENESIS) {
+    return pp::Error("A config update is signed by the genesis account");
+  }
+  Ledger::TxConfig tx;
+  tx.meta = next.ltsToString();
+  tx.fee = 0;
+  stamp(tx, common);
+  Operation op = start(common);
+  op.record.type = Ledger::T_CONFIG;
+  op.record.data = utl::binaryPack(tx);
+  op.kind = Kind::ConfigUpdate;
+  return op;
+}
+
+pp::Roe<Operation> programCreate(const Common& common, const ProgramAccountSpec& spec, uint64_t fee) {
+  if (auto ok = checkCommon(common, true); !ok) {
+    return ok.error();
+  }
+  if (!AccountIds::isBuiltInProgram(spec.program)) {
+    return pp::Error("Program " + std::to_string(spec.program) + " is not a built-in program's id");
+  }
+  if (spec.held > spec.amount) {
+    return pp::Error("An account holds at most what it is funded with");
+  }
+  Ledger::TxProgramCreate tx;
+  tx.fromWalletId = *common.signers.account;
+  tx.toWalletId = spec.id;
+  tx.program = spec.program;
+  tx.onEnd = spec.onEnd;
+  tx.capacity = spec.capacity;
+  tx.amount = spec.amount;
+  tx.held = spec.held;
+  tx.meta = spec.terms;
+  tx.fee = fee;
+  stamp(tx, common);
+  Operation op = start(common);
+  op.record.type = Ledger::T_PROGRAM_CREATE;
+  op.record.data = utl::binaryPack(tx);
+  op.kind = Kind::ProgramCreate;
+  return op;
+}
+
+pp::Roe<Operation> programCall(const Common& common, uint64_t account, uint64_t program, uint16_t method,
+                               const std::string& args, uint64_t amount, const std::vector<uint64_t>& newIds,
+                               uint64_t fee) {
+  if (auto ok = checkCommon(common, true); !ok) {
+    return ok.error();
+  }
+  Ledger::TxProgramCall tx;
+  tx.fromWalletId = *common.signers.account;
+  tx.toWalletId = account;
+  tx.method = method;
+  tx.amount = amount;
+  tx.newAccountIds = newIds;
+  tx.meta = args;
+  tx.fee = fee;
+  stamp(tx, common);
+  Operation op = start(common);
+  op.record.type = Ledger::T_PROGRAM_CALL;
+  op.record.data = utl::binaryPack(tx);
+  op.kind = Kind::ProgramCall;
+  op.program = program;
   return op;
 }
 

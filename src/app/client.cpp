@@ -1,6 +1,7 @@
 #include "ledger/client/Client.h"
 #include "ClientCards.h"
 #include "ClientOp.h"
+#include "ClientProgram.h"
 #include "ledger/operation/KeyBackup.h"
 #include "ledger/operation/Operation.h"
 #include "ledger/client/AccountAttachment.h"
@@ -1296,6 +1297,7 @@ int main(int argc, char* argv[]) {
   beacon_cert_file_cmd->add_option("-o,--out", beaconCertOut, "The .ppcert to write (never overwritten)")->required();
 
   OpCommands op_cmds(app);
+  ProgramCommands program_cmds(app);
 
   CLI11_PARSE(app, argc, argv);
 
@@ -1474,6 +1476,13 @@ int main(int argc, char* argv[]) {
   if (op_cmds.parsed() && !op_cmds.needsNode()) {
     return op_cmds.run(nullptr);
   }
+  if (program_cmds.parsed() && !program_cmds.needsNode()) {
+    return program_cmds.run(nullptr);
+  }
+  if (program_cmds.parsed() && !connectToBeacon) {
+    std::cerr << "Error: this program command reads the chain: give -b --host <relay or beacon multiaddr>.\n";
+    return 1;
+  }
   if (op_cmds.parsed() && !connectToBeacon) {
     std::cerr << "Error: this op command reads the chain: give -b --host <relay or beacon multiaddr>"
               << (op_cmds.isSubmit() ? "" : " (or, to create offline, --network-id and --signer-key)") << ".\n";
@@ -1574,6 +1583,9 @@ int main(int argc, char* argv[]) {
 
   if (op_cmds.parsed()) {
     return op_cmds.run(&client);
+  }
+  if (program_cmds.parsed()) {
+    return program_cmds.run(&client);
   }
 
   if (check_predecessor_cmd->parsed()) {

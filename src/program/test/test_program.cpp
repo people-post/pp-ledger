@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <set>
+
 #include <map>
 #include <memory>
 #include <string>
@@ -100,6 +102,15 @@ TEST(ProgramTest, EachBuiltInOwnsItsParameters) {
     EXPECT_FALSE(program->checkParams(defaults.substr(1)).isOk()) << id << ": bytes that don't read";
     EXPECT_TRUE(program->describeParams(defaults + "x").empty()) << id;
   }
+  std::set<std::string> names;
+  for (uint64_t id : registry.ids()) {
+    const Program* program = registry.find(id);
+    EXPECT_FALSE(program->name().empty()) << id;
+    names.insert(program->name());
+    EXPECT_TRUE(program->describeTerms("x").empty()) << id << ": terms that don't read show nothing";
+    EXPECT_TRUE(program->describeCall(999, "").empty()) << id << ": an unknown method shows nothing";
+  }
+  EXPECT_EQ(names.size(), registry.ids().size()) << "each its own name";
   const Counter none;
   EXPECT_TRUE(none.defaultParams().empty()) << "a program may take none";
   EXPECT_TRUE(none.checkParams("").isOk());

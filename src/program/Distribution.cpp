@@ -261,7 +261,7 @@ Roe<void> Params::check() const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Params::describe() const {
+Lines Params::describe() const {
   return {{"Leaves one distribution covers, most", std::to_string(shardLeaves)}};
 }
 
@@ -277,9 +277,55 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-std::vector<std::pair<std::string, std::string>> Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params) const {
   auto read = readParams<Params>(params);
-  return read ? read.value().describe() : std::vector<std::pair<std::string, std::string>>{};
+  return read ? read.value().describe() : Lines{};
+}
+
+std::string Program::name() const {
+  return "distribution";
+}
+
+Lines Program::describeTerms(std::string_view terms) const {
+  auto read = Terms::decode(terms);
+  if (!read) {
+    return {};
+  }
+  const Terms& t = read.value();
+  return {{"Root", hexOf(t.root)},
+          {"Total", std::to_string(t.total)},
+          {"Depth", std::to_string(t.depth)},
+          {"Pot", std::to_string(t.pot)}};
+}
+
+Lines Program::describeCall(uint16_t method, std::string_view args) const {
+  if (method != M_CLAIM) {
+    return {};
+  }
+  auto read = Claim::decode(args);
+  if (!read) {
+    return {};
+  }
+  const Claim& c = read.value();
+  Lines lines = {{"Method", "claim"}, {"Leaf", std::to_string(c.path.index)}, {"Amount", std::to_string(c.amount)}};
+  if (c.form == ClaimForm::Account) {
+    lines.emplace_back("Paid to", "the signer, by its key " + std::to_string(c.keyIndex));
+  } else {
+    lines.emplace_back("Paid to", std::to_string(c.destination) + ", by the key " + fingerprintOf(c.publicKey));
+  }
+  return lines;
+}
+
+Lines Program::describeState(const ProgramAccount& account) const {
+  uint64_t claimed = 0;
+  if (const auto it = account.storage.find(std::string(kClaimedKey)); it != account.storage.end()) {
+    for (unsigned char byte : it->second) {
+      for (; byte != 0; byte &= static_cast<unsigned char>(byte - 1)) {
+        ++claimed;
+      }
+    }
+  }
+  return {{"Leaves claimed", std::to_string(claimed)}, {"Left in the pot", std::to_string(account.held)}};
 }
 
 } // namespace pp::ledger::program::distribution
