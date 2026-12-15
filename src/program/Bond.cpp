@@ -686,9 +686,20 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
   ct.bond = host.self();
   ct.challenger = host.caller();
   ct.opening = opening;
+  ct.statementPeriod = period->period;
   ct.commitment = *period;
+  if (opening.target) {
+    // Held to the leaf in a later period the series still keeps (PG036).
+    const uint64_t target = opening.target->period;
+    const auto kept = std::find_if(view.state.kept.begin(), view.state.kept.end(),
+                                   [&](const series::Kept& k) { return k.period == target; });
+    if (target <= period->period || kept == view.state.kept.end()) {
+      return refused("Target period " + std::to_string(target) + " is not a later one the series keeps");
+    }
+    ct.commitment = *kept;
+  }
   for (const series::Kept& k : view.state.kept) {
-    if (period->period > 0 && k.period == period->period - 1) {
+    if (ct.commitment.period > 0 && k.period == ct.commitment.period - 1) {
       ct.before = k;
     }
   }
@@ -700,7 +711,7 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
   const challenge::Params& p = params.value();
   const uint64_t window = (p.answerWindowSeconds + net.slotDuration - 1) / std::max<uint64_t>(net.slotDuration, 1);
   ct.deadlineSlot = host.now().slot + window;
-  ct.timely = host.now().slot <= period->slot + t.checkWindowSlots;
+  ct.timely = host.now().slot <= ct.commitment.slot + t.checkWindowSlots;
 
   // The deposit, and the challenge's rent for every renewal its window can meet.
   NewAccount made;

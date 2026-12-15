@@ -826,6 +826,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       }
       a.form = prog::challenge::Answer::Form::Later;
       a.later = later.value();
+      a.laterKey = o.key;
       a.laterAmount = holdsAmount_;
       a.laterDebited = holdsDebited_;
       a.laterLastAuth = lastAuth.value();

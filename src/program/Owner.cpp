@@ -269,6 +269,56 @@ std::string delegationBytes(uint64_t series, std::string_view delegatePublicKey,
   return out.take();
 }
 
+std::string Ids::encode() const {
+  Writer out;
+  out.u8(kind).raw(accountId);
+  if (kind == Leaf::KIND_HOLD) {
+    out.raw(payerId).u64(expirySlot);
+  }
+  return out.take();
+}
+
+ResultOrError<Ids, RoeErrorBase> Ids::decode(std::string_view bytes) {
+  Reader in(bytes);
+  Ids ids;
+  ids.kind = in.u8();
+  if (ids.kind != Leaf::KIND_CLAIM && ids.kind != Leaf::KIND_HOLD) {
+    return RoeErrorBase("Owner ids are a claimable leaf's or a hold's");
+  }
+  ids.accountId = in.raw(kHashBytes);
+  if (ids.kind == Leaf::KIND_HOLD) {
+    ids.payerId = in.raw(kHashBytes);
+    ids.expirySlot = in.u64();
+  }
+  if (!in.done()) {
+    return RoeErrorBase("Owner ids do not read");
+  }
+  return ids;
+}
+
+std::string Ids::keyFor(std::string_view salt) const {
+  return kind == Leaf::KIND_HOLD ? Leaf::holdKey(salt, payerId, accountId, expirySlot)
+                                 : Leaf::claimKey(salt, accountId);
+}
+
+bool Ids::ownedBy(std::string_view publicKey, uint64_t periodStart) const {
+  const std::string id = utl::accountIdOf(std::string(publicKey));
+  if (id == accountId) {
+    return true;
+  }
+  return kind == Leaf::KIND_HOLD && id == payerId && periodStart > expirySlot;
+}
+
+std::vector<std::string> chainKeys(const Ids& ids, std::string_view state, uint64_t count) {
+  std::vector<std::string> keys;
+  std::string at(state);
+  for (uint64_t i = 0; i < count; ++i) {
+    keys.push_back(ids.keyFor(saltOf(at)));
+    at = nextState(at);
+  }
+  return keys;
+}
+
 } // namespace owned
 
 } // namespace pp::ledger::program
