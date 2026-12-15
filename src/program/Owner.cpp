@@ -319,6 +319,113 @@ std::vector<std::string> chainKeys(const Ids& ids, std::string_view state, uint6
   return keys;
 }
 
+std::string PurposeOpening::encode() const {
+  Writer out;
+  out.lenBytes(payee.encode()).u64(credited).raw(nonce);
+  return out.take();
+}
+
+ResultOrError<PurposeOpening, RoeErrorBase> PurposeOpening::decode(std::string_view bytes) {
+  Reader in(bytes);
+  PurposeOpening p;
+  auto ids = Ids::decode(in.lenBytes(1 + 2 * kHashBytes + 8));
+  if (!ids) {
+    return ids.error();
+  }
+  p.payee = std::move(ids).value();
+  p.credited = in.u64();
+  p.nonce = in.raw(kHashBytes);
+  if (!in.done()) {
+    return RoeErrorBase("A credit purpose's opening does not read");
+  }
+  return p;
+}
+
+std::string PurposeOpening::purpose() const {
+  return payee.kind == Leaf::KIND_HOLD
+             ? creditPurposeToHold(payee.payerId, payee.accountId, payee.expirySlot, credited, nonce)
+             : creditPurposeToClaim(payee.accountId, credited, nonce);
+}
+
+namespace {
+
+constexpr uint8_t kConsentOwn = 1;
+constexpr uint8_t kConsentDelegated = 2;
+constexpr uint64_t kMaxSignatureBytes = 1 + 4096;
+
+bool verifyTyped(const std::string& publicKey, const std::string& bytes, const std::string& signature) {
+  return publicKey.size() == utl::kMlDsaPublicKeyBytes && !signature.empty() &&
+         static_cast<uint8_t>(signature[0]) == Authorization::ALG_ML_DSA_65 &&
+         utl::mlDsaVerify(publicKey, bytes, signature.substr(1));
+}
+
+} // namespace
+
+ResultOrError<std::string, RoeErrorBase> signTyped(const std::string& secretKey, const std::string& bytes) {
+  auto signedWith = utl::mlDsaSign(secretKey, bytes);
+  if (!signedWith) {
+    return RoeErrorBase("Signing failed: " + signedWith.error().message);
+  }
+  return std::string(1, static_cast<char>(Authorization::ALG_ML_DSA_65)) + signedWith.value();
+}
+
+std::string Consent::encode() const {
+  Writer out;
+  out.u8(delegate ? kConsentDelegated : kConsentOwn).lenBytes(publicKey).lenBytes(signature);
+  if (delegate) {
+    out.lenBytes(delegate->publicKey).u64(delegate->expirySlot).lenBytes(delegate->signature);
+  }
+  return out.take();
+}
+
+ResultOrError<Consent, RoeErrorBase> Consent::decode(std::string_view bytes) {
+  Reader in(bytes);
+  Consent c;
+  const uint8_t form = in.u8();
+  if (form != kConsentOwn && form != kConsentDelegated) {
+    return RoeErrorBase("A consent of form " + std::to_string(form) + ": update needed");
+  }
+  c.publicKey = in.lenBytes(utl::kMlDsaPublicKeyBytes);
+  c.signature = in.lenBytes(kMaxSignatureBytes);
+  if (form == kConsentDelegated) {
+    Delegate d;
+    d.publicKey = in.lenBytes(utl::kMlDsaPublicKeyBytes);
+    d.expirySlot = in.u64();
+    d.signature = in.lenBytes(kMaxSignatureBytes);
+    c.delegate = std::move(d);
+  }
+  if (!in.done()) {
+    return RoeErrorBase("A consent does not read");
+  }
+  return c;
+}
+
+ResultOrError<void, RoeErrorBase> Consent::check(uint64_t series, std::string_view creditId, const Ids& payee,
+                                                 uint64_t slot) const {
+  // A party: a claimable leaf's owner, or either party of a hold.
+  const std::string party = utl::accountIdOf(publicKey);
+  if (party != payee.accountId && !(payee.kind == Leaf::KIND_HOLD && party == payee.payerId)) {
+    return RoeErrorBase("The consent's key is not the payee's");
+  }
+  const std::string consent = consentBytes(series, creditId);
+  if (!delegate) {
+    if (!verifyTyped(publicKey, consent, signature)) {
+      return RoeErrorBase("The payee's consent does not verify");
+    }
+    return {};
+  }
+  if (slot > delegate->expirySlot) {
+    return RoeErrorBase("The delegation expired at slot " + std::to_string(delegate->expirySlot));
+  }
+  if (!verifyTyped(publicKey, delegationBytes(series, delegate->publicKey, delegate->expirySlot), signature)) {
+    return RoeErrorBase("The payee's delegation does not verify");
+  }
+  if (!verifyTyped(delegate->publicKey, consent, delegate->signature)) {
+    return RoeErrorBase("The delegate's consent does not verify");
+  }
+  return {};
+}
+
 } // namespace owned
 
 } // namespace pp::ledger::program

@@ -146,6 +146,50 @@ TEST(OwnedTest, IdsRebuildTheKeyAndNameItsOwner) {
   EXPECT_EQ(keys[2], claim.keyFor(owned::saltOf(owned::stateAfter(state, 2))));
 }
 
+TEST(OwnedTest, APurposeOpensAndAHoldsPartiesConsent) {
+  const auto payee = utl::mlDsaGenerate().value();
+  const auto payer = utl::mlDsaGenerate().value();
+  const auto stranger = utl::mlDsaGenerate().value();
+  owned::PurposeOpening p;
+  p.payee.kind = Leaf::KIND_HOLD;
+  p.payee.accountId = utl::accountIdOf(payee.publicKey);
+  p.payee.payerId = utl::accountIdOf(payer.publicKey);
+  p.payee.expirySlot = 1'000;
+  p.credited = 70;
+  p.nonce = std::string(32, 'n');
+  EXPECT_EQ(p.purpose(), owned::creditPurposeToHold(p.payee.payerId, p.payee.accountId, 1'000, 70, p.nonce));
+  auto read = owned::PurposeOpening::decode(p.encode());
+  ASSERT_TRUE(read.isOk());
+  EXPECT_EQ(read.value().purpose(), p.purpose());
+
+  const std::string credit = owned::authCreditId(std::string(32, 'a'));
+  auto own = [&](const utl::MlDsaKeyPair& key, uint64_t series = 4) {
+    owned::Consent c;
+    c.publicKey = key.publicKey;
+    c.signature = owned::signTyped(key.privateKey, owned::consentBytes(series, credit)).value();
+    return c;
+  };
+  EXPECT_TRUE(own(payee).check(4, credit, p.payee, 0).isOk());
+  EXPECT_TRUE(own(payer).check(4, credit, p.payee, 0).isOk()) << "either party of a hold";
+  EXPECT_FALSE(own(stranger).check(4, credit, p.payee, 0).isOk());
+  EXPECT_FALSE(own(payee, 5).check(4, credit, p.payee, 0).isOk()) << "another series";
+  auto roundTrip = owned::Consent::decode(own(payee).encode());
+  ASSERT_TRUE(roundTrip.isOk());
+  EXPECT_TRUE(roundTrip.value().check(4, credit, p.payee, 0).isOk());
+
+  owned::Consent delegated;
+  delegated.publicKey = payee.publicKey;
+  owned::Consent::Delegate d{stranger.publicKey, 50,
+                             owned::signTyped(stranger.privateKey, owned::consentBytes(4, credit)).value()};
+  delegated.signature = owned::signTyped(payee.privateKey, owned::delegationBytes(4, stranger.publicKey, 50)).value();
+  delegated.delegate = d;
+  EXPECT_TRUE(delegated.check(4, credit, p.payee, 50).isOk());
+  EXPECT_FALSE(delegated.check(4, credit, p.payee, 51).isOk()) << "past its expiry";
+  auto again = owned::Consent::decode(delegated.encode());
+  ASSERT_TRUE(again.isOk());
+  EXPECT_TRUE(again.value().check(4, credit, p.payee, 50).isOk());
+}
+
 TEST(OwnedTest, KnownAnswers) {
   // Computed apart from the code (docs/contracts/WIRE_SCHEMA.md § Programs: owned leaves).
   const std::string claim = Leaf::claimKey(fill('s'), fill('a'));

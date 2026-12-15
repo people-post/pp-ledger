@@ -107,6 +107,10 @@ std::optional<uint64_t> Terms::endOf(uint64_t period) const {
   return span ? add(startSlot, *span) : std::nullopt;
 }
 
+std::optional<uint64_t> Terms::startOf(uint64_t period) const {
+  return period == 0 ? std::optional<uint64_t>(startSlot) : endOf(period - 1);
+}
+
 std::optional<uint64_t> Terms::deadlineOf(uint64_t period) const {
   const auto end = endOf(period);
   return end ? add(*end, deadlineSlots) : std::nullopt;

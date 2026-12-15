@@ -768,7 +768,11 @@ expirySlot ‖ u64 credited ‖ Bytes32 nonce)`.
 key from its owner's Account ID, or a hold's from its payee (`accountId`), payer and expiry.
 
 **Consent.** A payee's key signs `"pp-ledger:credit-check" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenBytes creditId`; a delegation
-is `"pp-ledger:credit-consent" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenBytes delegatePublicKey ‖ u64 expirySlot`.
+is `"pp-ledger:credit-consent" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenBytes delegatePublicKey ‖ u64 expirySlot`. Carried as
+`u8 form ‖ LenBytes publicKey ‖ LenBytes signature ‖ (form 2) LenBytes delegatePublicKey ‖ u64 expirySlot ‖ LenBytes
+delegateSignature`, signatures `u8 alg ‖ bytes` (1 = ML-DSA-65). Form 1: `publicKey` signed the consent. Form 2:
+`publicKey` signed the delegation and the delegate the consent, at a slot up to `expirySlot`. Either way `publicKey`'s
+Account ID is the payee's (a claimable leaf's owner, or either party of a hold). `series` is the series account.
 
 Known answers (`src/program/test/test_owner.cpp`, computed apart from the code):
 
@@ -879,7 +883,20 @@ only: `state` is the leaf's chain state in the statement's period and `ids` its 
 slashed, its terms slash for an unanswered challenge, one of its keys signed the statement, in the series' domain,
 and the series finds the statement a period; a target must be a later period the series keeps. The challenge copies
 the target's commitment (or the statement's period's) and the one before it, and is timely when the call's slot is
-at most that commitment's slot plus `checkWindowSlots`. Makes a challenge account
+at most that commitment's slot plus `checkWindowSlots`.
+
+Kind 3 `credited` ([PG039](../../projects/programs/DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)):
+`u8 version (1) ‖ u8 3 ‖ LenBytes payer ‖ u8 applied ‖ …applied… ‖ LenBytes purpose ‖ LenBytes consent`. `payer` is
+an owner's proof (below): the payer's authorization, its public key, salt and ids. `applied` 1, a debit statement:
+`LenBytes statement ‖ u64 amount ‖ u64 debited ‖ Bytes32 other`, its content hash the leaf-statement hash of the
+authorization's key with these and the authorization's id as `lastAuth`, checked as any challenge's statement; or 2,
+the payer's leaf: `u64 period ‖ u64 amount ‖ u64 debited ‖ u64 creditedBefore ‖ LenBytes credits ‖ Bytes32 content ‖
+path`, the authorization's key with the owned content hash of these (the authorization's id as `lastAuth`), its path
+reaching that period's commitment, which the series keeps. `purpose` is the purpose opened, `LenBytes ids ‖ u64
+credited ‖ Bytes32 nonce`, and must be the authorization's purpose ([§ Owned leaves](#owned-leaves)); `consent` the
+payee's consent for the credit id `0x01 ‖` the authorization's id. Refused unless the payer's proof passes the owner's
+check (below) in the debit's period, and the consent checks at the call's slot. The challenge copies the debit's
+period's commitment. Makes a challenge account
 (terms below, `onEnd` the challenger, `capacity` 22) funded with the whole `amount`, which must be at least
 the challenge's `minDeposit` plus `(⌈answerWindowSeconds / renewal⌉ + 1) × rentOf` (every renewal the window can meet);
 `held` is `amount` less that rent. The deadline is the call's slot plus `⌈answerWindowSeconds / slotDuration⌉`.
@@ -917,8 +934,17 @@ u8 hasBefore ‖ (if 1) the commitment before (73 bytes) ‖ u64 statementPeriod
   credits ‖ Bytes32 content ‖ path ‖ owner`, `credits` the leaf's credit list opened
   ([§ Owned leaves](#owned-leaves)). The leaf is the commitment's key with the owned content hash of these, and the
   path reaches the commitment's root and total.
+- form 4, `credited`: `Bytes32 salt ‖ u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ u64 creditedBefore ‖ Bytes32
+  content ‖ path ‖ u64 creditAmount ‖ creditPath`. The credit entry (`0x01 ‖` the authorization's id, `creditAmount`,
+  at least the purpose's `credited`) and `creditPath` give the list's root and total; the payee's leaf is the
+  purpose's ids' key with `salt`, its owned content hash of these and that root, and its path reaches the
+  commitment's root and total; it passes the sum rule with that total.
 
-`owner` is `u8 has ‖ (if 1) LenBytes authorization ‖ LenBytes publicKey ‖ Bytes32 salt ‖ LenBytes ids`.
+`owner` is `u8 has ‖ (if 1) LenBytes proof`. An **owner's proof** is `LenBytes authorization ‖ LenBytes publicKey ‖
+Bytes32 salt ‖ LenBytes ids`; it passes the **owner's check** in a period when the authorization is for the bond's
+series and domain, `salt` and `ids` rebuild the key it names, `publicKey` owns that leaf in that period (a claimable
+leaf's Account ID; a hold's payee, or its payer in a period that starts after `expirySlot`), and it verifies the
+signature.
 
 **The owner's test** ([PG033](../../projects/programs/DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)). An
 owned leaf's keys run from the statement's period to the commitment's: with a target, the chain from `state` and
@@ -926,11 +952,9 @@ owned leaf's keys run from the statement's period to the commitment's: with a ta
 debited` is `creditedBefore` plus the list's total) and, with a target, the **floor** (`creditedBefore` at least the
 statement's `amount + debited`). A form 2 answer names the commitment's key, or an earlier one of the chain with
 `amount` 0 (an account its owner emptied needn't keep a leaf). Either way: `debited` is at least the statement's, and
-`amount + debited` at least the statement's; and if `debited` is above the statement's, `owner` is there: its
-authorization is for the bond's series and domain, `prevDebited + decrease` is `debited` and its id is `lastAuth`;
-`salt` and `ids` rebuild the key it names, which is one of the leaf's keys; `publicKey` owns that leaf in its period
-(a claimable leaf's Account ID; a hold's payee, or its payer in a period that starts after `expirySlot`); and it
-verifies the signature.
+`amount + debited` at least the statement's; and if `debited` is above the statement's, `owner` is there, with
+`prevDebited + decrease` its `debited` and its id `lastAuth`, naming one of the leaf's keys, and passing the owner's
+check in that key's period.
 
 The challenge's whole balance goes to the caller, and it calls the bond's `answered`.
 

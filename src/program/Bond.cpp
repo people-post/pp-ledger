@@ -5,6 +5,7 @@
 #include "ledger/program/Bytes.h"
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
+#include "ledger/program/Owner.h"
 #include "ledger/program/Series.h"
 
 #include <algorithm>
@@ -667,16 +668,63 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
     return series.error();
   }
   const SeriesView& view = series.value();
-  if (t.signerOf(opening.statement) == nullptr) {
-    return refused("The statement is not signed by one of the bond's keys");
+  // The period it holds the holder to: the statement's, or (a credit applied by a leaf) the leaf's.
+  std::optional<series::Kept> period;
+  if (opening.hasStatement()) {
+    if (t.signerOf(opening.statement) == nullptr) {
+      return refused("The statement is not signed by one of the bond's keys");
+    }
+    if (opening.statement.domain != view.terms.domain) {
+      return refused("The statement is not of the series' domain");
+    }
+    period = view.state.periodOf(opening.statement.sequence);
+    if (!period) {
+      return refused("Statement " + std::to_string(opening.statement.sequence) +
+                     " has no period in the series: not committed yet, or no longer kept");
+    }
+  } else {
+    const uint64_t wanted = opening.credit->period;
+    for (const series::Kept& k : view.state.kept) {
+      if (k.period == wanted) {
+        period = k;
+      }
+    }
+    if (!period) {
+      return refused("Period " + std::to_string(wanted) + " is not one the series keeps");
+    }
   }
-  if (opening.statement.domain != view.terms.domain) {
-    return refused("The statement is not of the series' domain");
-  }
-  const auto period = view.state.periodOf(opening.statement.sequence);
-  if (!period) {
-    return refused("Statement " + std::to_string(opening.statement.sequence) +
-                   " has no period in the series: not committed yet, or no longer kept");
+  if (opening.credit) {
+    // A genuine debit for a credit (PG039): the payer's own authorization, applied in that period, and
+    // the payee's consent to show its leaf.
+    const challenge::Opening::Credit& c = *opening.credit;
+    const auto start = view.terms.startOf(period->period);
+    if (!start) {
+      return refused("The period is out of range");
+    }
+    if (auto owner = challenge::checkOwner(c.payer, t.series, view.terms.domain, *start); !owner) {
+      return refused(owner.error().message);
+    }
+    if (c.byLeaf) {
+      auto list = c.credits.root();
+      if (!list || c.content.size() != 32) {
+        return refused("The payer's leaf does not read");
+      }
+      const Leaf leaf{
+          opening.key,
+          owned::contentHash(opening.debited, opening.lastAuth, c.creditedBefore, list.value().hash, c.content),
+          opening.amount};
+      auto root = c.path.rootFrom(leaf);
+      if (c.path.siblings.size() != period->depth || !root || root.value().hash != period->root ||
+          root.value().sum != period->total) {
+        return refused("The payer's leaf, its last authorization this one, is not in period " +
+                       std::to_string(period->period));
+      }
+    }
+    if (auto consent =
+            c.consent.check(t.series, owned::authCreditId(opening.lastAuth), c.purpose.payee, host.now().slot);
+        !consent) {
+      return refused(consent.error().message);
+    }
   }
 
   challenge::Terms ct;
@@ -897,14 +945,9 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
       if (!read) {
         return {};
       }
-      const challenge::Opening& o = read.value();
-      Lines lines = {
-          {"Method", "challenge"},
-          {"Claim", o.kind == challenge::Kind::Included ? "the statement is in its commitment" : "the leaf holds"},
-          {"Statement", o.statement.domain + " #" + std::to_string(o.statement.sequence)}};
-      if (o.kind == challenge::Kind::Holds) {
-        lines.emplace_back("Leaf", hexOf(o.key));
-        lines.emplace_back("At least", std::to_string(o.amount));
+      Lines lines = {{"Method", "challenge"}};
+      for (auto& line : read.value().describe()) {
+        lines.push_back(std::move(line));
       }
       return lines;
     }

@@ -77,7 +77,8 @@ struct Terms {
   /** Exactly these bytes. */
   static ResultOrError<Terms, RoeErrorBase> decode(std::string_view bytes);
 
-  /** The slot period `n` ends at (its last slot + 1), its deadline and its grace's end; none past range. */
+  /** The slot period `n` starts at, ends at (its last slot + 1), its deadline and its grace's end; none past range. */
+  std::optional<uint64_t> startOf(uint64_t period) const;
   std::optional<uint64_t> endOf(uint64_t period) const;
   std::optional<uint64_t> deadlineOf(uint64_t period) const;
   std::optional<uint64_t> graceEndOf(uint64_t period) const;
