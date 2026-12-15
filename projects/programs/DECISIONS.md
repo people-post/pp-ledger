@@ -490,7 +490,7 @@ that span fields, like least ≤ most, would sit outside the program).
 ## PG031 — A program describes itself; the tools know no program
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-15)  
 **Decision:** Each program says how a person reads it: its name, its terms (`Program::describeTerms`), a call by method
 and arguments (`describeCall`) and its state (`describeState`), as labelled lines, the way it already describes its
 network parameters (PG030). `op show`, `program show` and a creation's or call's summary print those lines, and know no
@@ -507,7 +507,7 @@ program into the call (the record's format would change, and the chain already k
 ## PG032 — The L1 smoke covers what fits in real time
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-15)  
 **Decision:** pg4's L1 smoke runs the programs on a live chain through the operator's commands: the admin keys switch
 them on by an operation file, a series commits a period's tree, a challenge is opened and answered with a path, a bond
 is slashed for equivocation, and two holders claim from the distribution it makes, one from its own account and one
