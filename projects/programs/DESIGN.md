@@ -327,6 +327,12 @@ Exact bytes, tags, the sort order and known answers are in
 
 Five programs, and the statement format above. Each lists the services that need it: the reason it is generic.
 
+> **Designed, not all built.** This section, and § 8's owned leaves, describe the accepted design. What is built
+> (pg2–pg4) is in [WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md#shared-formats-statements-leaves-the-tree); it
+> predates [PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)–[PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check),
+> and the differences are listed in [CURRENT_STATE](CURRENT_STATE.md). pg5 and pg6 rebuild the bond and the challenge
+> to this design, and no program is switched on before they are ([PHASES](PHASES.md)).
+
 ### 9.1 What they serve
 
 | Need | Program | Used by |

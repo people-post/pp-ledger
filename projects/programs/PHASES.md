@@ -17,14 +17,19 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   answer, slash, claims; a miss, an unanswered challenge and a release wait for finality, so the chain tests cover
   them: [PG032](DECISIONS.md#pg032--the-l1-smoke-covers-what-fits-in-real-time)). An app's path beside them is the
   app's own
-- [ ] **pg5** Owners and holds ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
+- [ ] **pg5** Owners, holds and settlement, for every bond ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
   [PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners),
-  [PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period)): `debited` in leaf statements and owned
+  [PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period), [PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)): `debited` in leaf statements and owned
   leaves and its equivocation, the owner's authorization, `holds` answers that need it, the salt chain and target
-  periods, the hold leaf and its claim, pp-client commands
+  periods, the hold leaf and its claim; the bond and challenge rebuilt for PG038: the bond's `checkWindow`, a slash
+  that pays the prover's share at once and settles later (`settle`, the last good commitment from timely challenges),
+  timely and late challenges, the share to an unanswered challenge's opener, the network's `proverShareMax`, a late
+  challenge's set-aside of lost credits and its claim; pp-client commands and the chain tests for all of it
 - [ ] **pg6** The vault ([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)):
-  deposits, withdrawals and returns, payouts gated by commitment, delay and standing, settlement after a slash (PG038), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal
+  deposits, withdrawals and returns, payouts gated by commitment, delay and standing, the vault's side of settlement (payouts held by timely challenges, `drain` from `settle`), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal
 - [ ] **pg7** Docs: WIRE_SCHEMA sections, this project closed into `docs/contracts/`
 - [ ] **pg8** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
   it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25
-  are refused, so nodes on mixed versions never fork
+  are refused, so nodes on mixed versions never fork. **No program is switched on, on any network, before pg5 and pg6
+  are built:** the four built in pg2–pg3 predate PG033–PG038 (a holder could prove its own equivocation right after a
+  commitment and be settled over it; a prover's share could be the whole bond), so they are never switched on alone
