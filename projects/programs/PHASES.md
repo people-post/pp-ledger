@@ -21,9 +21,10 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   [PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners),
   [PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period),
   [PG039](DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period),
-  [PG040](DECISIONS.md#pg040--a-debit-statement-names-the-authorization-it-applied)): `debited` and `lastAuth` in
+  [PG040](DECISIONS.md#pg040--a-debit-statement-names-the-authorization-it-applied),
+  [PG041](DECISIONS.md#pg041--a-leafs-salt-comes-from-a-chain-state-only-its-owner-reveals)): `debited` and `lastAuth` in
   leaf statements and owned leaves and its equivocation, the owner's authorization and the credit purpose, each owned
-  leaf's credit list and its fault, the `credited` challenge, `holds` answers that need them, the salt chain and target
+  leaf's credit list and its fault, the `credited` challenge, `holds` answers that need them, the chain of states and salts and target
   periods, the hold leaf and its claim, pp-client commands
 - [ ] **pg6** The vault ([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)):
   deposits (numbered, checked by `credited`), withdrawals and returns, payouts gated by commitment, delay and standing, settlement after a slash (PG038), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal
