@@ -163,7 +163,7 @@ time *T*, do *X*"; it says "after *T*, anyone may do *X*", and someone always ha
 | What must happen | Who calls it | Why they do |
 |---|---|---|
 | A series missed a commitment, its grace included | anyone: `slash` | the prover's share |
-| A challenge went unanswered | the challenger, or anyone: `slash` | the share, and the challenger's deposit back |
+| A challenge went unanswered | the challenger, or anyone: `slash` | the share and the deposit, which go to the challenger whoever calls |
 | A bond's release delay passed | the owner: `release` | its money back |
 | A slash's victims are paid | each of them: `claim` | their share |
 | A pay-out's window ended | nobody: renewal ends it, the one ledger timer that already runs | — |
@@ -415,17 +415,22 @@ Money locked against faults, in `held`.
   chain's, read from headers: the slot of the highest block whose `finalAt` is at or before the slot start of the
   block that includes the call, never a node's own clock. A slash needs no past state for it: nothing is accepted past
   a limit, so the account as it stands and that slot decide. Equivocation has no deadline and is slashable at once.
-- **`slash`** (anyone): with a proof. It pays the prover's share to the caller's account at once and marks the bond
-  slashed; the series commits no more. The rest waits for `settle`
+- **`slash`** (anyone): with a proof. It pays the prover's share at once and marks the bond slashed; the series
+  commits no more. For an unanswered challenge the share goes to the account that opened the challenge the slash
+  names, whoever calls, so the reward reaches whoever brought the evidence and nobody can take it by calling first
+  at the deadline; other unanswered challenges get their deposits back as always. For a missed commitment or
+  equivocation the caller brings the proof, and the share goes to the caller. The rest waits for `settle`
   ([PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
 - **A timely challenge** is one opened within `checkWindow` of the commitment it holds the holder to (its period's,
   or its target's). Challenges may still be opened and answered after a slash, until `settle`.
 - **`settle`** (anyone): once every kept commitment has stood `checkWindow` and every timely challenge is answered or
   past its deadline. The **last good commitment** is the newest one with no timely challenge left unanswered against
   its period or an earlier one. A late challenge, unanswered, slashes and is paid from the bond alone (its prover's
-  share, and for a `holds` challenge the credits the leaf lost: the statement's `amount + debited` less the leaf's in
-  the last good commitment, which the challenger shows present there; a leaf absent proves nothing, as an emptied
-  account needn't keep one), but never moves the last good commitment back: so what a
+  share to its opener if it is the challenge the slash names, and for a `holds` challenge of an owned leaf the
+  credits the leaf lost: the statement's `amount + debited` less the leaf's in the last good commitment, which the
+  challenger shows present there, paid at `settle` to the leaf's owner, whose account the challenge opens the key
+  to (the salt and the owner's ids); a leaf absent proves nothing, as an emptied account needn't keep one, and a
+  service's own leaf has no owner to pay), but never moves the last good commitment back: so what a
   slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
   window first, the remainder as their `held` pots. A tree deeper than a shard is split into one distribution per
   non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. With no good commitment
@@ -448,7 +453,8 @@ Money locked against faults, in `held`.
 
 "Show me this is in your commitment", for what can't be proven directly.
 
-- **Created by** a challenger through the bond (`challenge`), with a deposit, kept as it was opened: at least a
+- **Created by** a challenger through the bond (`challenge`), with a deposit, kept as it was opened with the
+  opener's account: at least a
   network minimum, and enough to pay the challenge's rent for the whole answer window. Refused with less.
 - **Holds** a signed statement by one of the bond's keys, in the series' `domain`, its period as the series finds it
   ([§ 9.2](#92-series): refused when it has none), a copy of that period's commitment (or, with a target, the

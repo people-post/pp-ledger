@@ -664,17 +664,22 @@ second clock).
 ## PG038 — A slash settles on a commitment its owners had time to check
 
 **Date:** 2026-12-14  
-**Status:** Proposed; bounded rollback decided by Hongwei, 2026-12-14  
+**Status:** Proposed; bounded rollback and the challenger's share decided by Hongwei, 2026-12-14  
 **Decision:** A bond's terms gain `checkWindow` (at least a network minimum): how long the holders of its series'
 leaves have to check a commitment. A challenge is timely when opened within `checkWindow` of the commitment it holds
 the holder to. A slash, for any fault, pays the prover's share at once (at most a network maximum) and marks the bond
 slashed; the rest waits for `settle`, which anyone calls once every kept commitment has stood `checkWindow` and every
-timely challenge is answered or past its deadline, the holder still able to answer meanwhile. The last good
+timely challenge is answered or past its deadline, the holder still able to answer meanwhile. The prover's share of
+an unanswered challenge goes to the account that opened the challenge the slash names, whoever calls `slash`; other
+unanswered challenges get their deposits back. For a missed commitment or equivocation it goes to the caller, who
+brings the proof. The last good
 commitment is the newest with no timely challenge left unanswered against its period or an earlier one; `settle`
 drains the vault and makes the distributions from it. A late challenge, unanswered, slashes and is paid from the bond
-alone, its prover's share and, for `holds`, the credits the leaf lost (the statement's `amount + debited` less the
-leaf's in the last good commitment, shown present there by the challenger; an absent leaf proves nothing, since an
-emptied account needn't keep one), but never moves the last good commitment back. This
+alone, its prover's share (to its opener, if it is the challenge the slash names) and, for `holds` of an owned leaf,
+the credits the leaf lost (the statement's `amount + debited` less the leaf's in the last good commitment, shown
+present there by the challenger; an absent leaf proves nothing, since an emptied account needn't keep one), paid at
+`settle` to the leaf's owner, whose account the challenge opens the key to, but never moves the last good commitment
+back. This
 amends the slash for every bond.  
 **Rationale:** The last good commitment decides who gets all the money, so it must be one its owners had time to
 check. Taken as the newest when the fault is proven, a holder could commit a tree moving balances to its own leaves
@@ -683,7 +688,12 @@ plain bond back through the holder's own leaves, past PG029. Waiting for every k
 challenge move the base back; bounding the move by the window makes payments older than it final, so nothing a
 vault paid is claimed again and no deposit is lost to a deep rollback. Credits lost are checkable from the leaf
 alone; debits are not once the holder is gone (the owner could keep back its own last authorization), so a late
-challenge gets no more.  
+challenge gets no more. The ledger keeps only what checking needs: anyone holding the evidence can challenge, the
+evidence (a signed statement, a salt and ids) can be handed over without keys, and the reward reaches the challenger;
+the checking itself is left to whoever is paid or moved to do it, with no watcher program, registry or stake
+(Hongwei, 2026-12-14). Paying the caller would let anyone wait for a challenge's deadline and take the reward for
+the challenger's work. Lost credits go to the leaf's owner, not the opener, as they are the owner's money: a
+watcher's pay is the prover's share.  
 **Costs accepted:** distributions wait the check window after a slash; an owner absent longer than the window
 recovers only what a late challenge pays, from the bond, and a forged debit then only its prover's share (a watcher
 that checks for absent owners is the follow-up); the prover's share is capped for every bond.  
