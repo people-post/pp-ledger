@@ -18,3 +18,7 @@ gtest_discover_tests(test_series)
 add_executable(test_bond test_bond.cpp)
 target_link_libraries(test_bond PRIVATE pp_program GTest::gtest_main)
 gtest_discover_tests(test_bond)
+
+add_executable(test_owner test_owner.cpp)
+target_link_libraries(test_owner PRIVATE pp_program GTest::gtest_main)
+gtest_discover_tests(test_owner)

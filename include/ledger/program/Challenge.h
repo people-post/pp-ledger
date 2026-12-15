@@ -61,9 +61,15 @@ struct Opening {
 
   Kind kind{Kind::Included};
   Statement statement;
-  /** `Holds`: the leaf the statement names (its content hash is `leafStatementHash(key, amount, other)`). */
+  /**
+   * `Holds`: the leaf the statement names (its content hash is
+   * `leafStatementHash(key, amount, debited, lastAuth, other)`).
+   */
   std::string key;
   uint64_t amount{0};
+  uint64_t debited{0};
+  /** 32 bytes: the authorization the statement applied, zeros for none (PG040). */
+  std::string lastAuth;
   std::string other;
 
   std::string encode() const;
@@ -112,6 +118,8 @@ struct Answer {
   /** `Later`: the statement, and the amount and other hash it names the leaf with. */
   Statement later;
   uint64_t laterAmount{0};
+  uint64_t laterDebited{0};
+  std::string laterLastAuth;
   std::string laterOther;
 
   std::string encode() const;

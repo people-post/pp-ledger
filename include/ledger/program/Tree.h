@@ -18,9 +18,11 @@ namespace pp::ledger::program {
  */
 struct Leaf {
   constexpr static size_t MAX_KEY_BYTES = 128;
-  /** The kinds' first byte (PG019). 0x03–0x7F are the ledger's, kept; 0x00 is none. */
+  /** The kinds' first byte (PG019). 0x04–0x7F are the ledger's, kept; 0x00 is none. */
   constexpr static uint8_t KIND_STATEMENT = 0x01;
   constexpr static uint8_t KIND_CLAIM = 0x02;
+  /** A hold (PG034): a payer's money set aside for a payee until an expiry. */
+  constexpr static uint8_t KIND_HOLD = 0x03;
   /** 0x80–0xFF: a service's own leaves. */
   constexpr static uint8_t FIRST_SERVICE_KIND = 0x80;
 
@@ -38,11 +40,18 @@ struct Leaf {
   static std::string statementKey(std::string_view domain, uint64_t sequence);
   /** `0x02 ‖ H(tag ‖ salt ‖ accountId)`, both 32 bytes: a leaf the account can claim. */
   static std::string claimKey(std::string_view salt, std::string_view accountId);
+  /** `0x03 ‖ H(tag ‖ salt ‖ payerId ‖ payeeId ‖ u64 expirySlot)`: a hold (PG034). */
+  static std::string holdKey(std::string_view salt, std::string_view payerId, std::string_view payeeId,
+                             uint64_t expirySlot);
+  /** A claimable leaf or a hold: lowered only by its owner (PG033). */
+  bool owned() const;
   /**
-   * The `contentHash` of a statement that names a leaf (PG020): "after this, leaf `key` holds
-   * `amount`", `other` the service's 32 bytes.
+   * The `contentHash` of a statement that names a leaf (PG020, PG033, PG040): "after this, leaf
+   * `key` holds `amount`, lowered by `debited` in all, the last by the authorization `lastAuth`
+   * (zeros for none)", `other` the service's 32 bytes.
    */
-  static std::string leafStatementHash(std::string_view key, uint64_t amount, std::string_view other);
+  static std::string leafStatementHash(std::string_view key, uint64_t amount, uint64_t debited,
+                                       std::string_view lastAuth, std::string_view other);
 };
 
 /** A node: its hash and the sum under it. */

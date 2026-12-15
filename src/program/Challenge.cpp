@@ -74,7 +74,7 @@ std::string Opening::encode() const {
   Writer out;
   out.u8(VERSION).u8(static_cast<uint8_t>(kind)).lenBytes(statement.encode());
   if (kind == Kind::Holds) {
-    out.lenBytes(key).u64(amount).raw(other);
+    out.lenBytes(key).u64(amount).u64(debited).raw(lastAuth).raw(other);
   }
   return out.take();
 }
@@ -97,11 +97,13 @@ ResultOrError<Opening, RoeErrorBase> Opening::decode(std::string_view bytes) {
     o.kind = Kind::Holds;
     o.key = in.lenBytes(Leaf::MAX_KEY_BYTES);
     o.amount = in.u64();
+    o.debited = in.u64();
+    o.lastAuth = in.raw(kHashBytes);
     o.other = in.raw(kHashBytes);
     if (auto leaf = Leaf{o.key, o.other, o.amount}.check(); !leaf) {
       return leaf.error();
     }
-    if (o.statement.contentHash != Leaf::leafStatementHash(o.key, o.amount, o.other)) {
+    if (o.statement.contentHash != Leaf::leafStatementHash(o.key, o.amount, o.debited, o.lastAuth, o.other)) {
       return RoeErrorBase("The statement does not name that leaf");
     }
   } else {
@@ -176,7 +178,7 @@ std::string Answer::encode() const {
   if (form == Form::Path) {
     out.raw(contentHash).u64(amount).raw(path.encode());
   } else {
-    out.lenBytes(later.encode()).u64(laterAmount).raw(laterOther);
+    out.lenBytes(later.encode()).u64(laterAmount).u64(laterDebited).raw(laterLastAuth).raw(laterOther);
   }
   return out.take();
 }
@@ -205,6 +207,8 @@ ResultOrError<Answer, RoeErrorBase> Answer::decode(std::string_view bytes) {
     }
     a.later = std::move(later).value();
     a.laterAmount = in.u64();
+    a.laterDebited = in.u64();
+    a.laterLastAuth = in.raw(kHashBytes);
     a.laterOther = in.raw(kHashBytes);
   } else {
     return RoeErrorBase("An answer of form " + std::to_string(form) + ": update needed");
@@ -288,7 +292,8 @@ Roe<void> Program::answer(Host& host, std::string_view args) const {
     if (later.domain != s.domain || later.sequence <= s.sequence || later.sequence > t.commitment.lastSequence) {
       return refused("The later statement is not a later one of the same period");
     }
-    if (later.contentHash != Leaf::leafStatementHash(t.opening.key, a.laterAmount, a.laterOther)) {
+    if (later.contentHash !=
+        Leaf::leafStatementHash(t.opening.key, a.laterAmount, a.laterDebited, a.laterLastAuth, a.laterOther)) {
       return refused("The later statement does not name the same leaf");
     }
     auto bond = host.readAccount(t.bond);

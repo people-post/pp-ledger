@@ -310,6 +310,9 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   statement_->add_option("--content-hash", contentHash_, "What it says: 32 bytes in hex");
   statement_->add_option("--names-leaf", namesLeaf_, "Or: the leaf it names (its key in hex), holding --amount");
   statement_->add_option("--amount", leafAmount_, "With --names-leaf: what the leaf holds");
+  statement_->add_option("--debited", leafDebited_, "With --names-leaf: what its owner lowered it by in all");
+  statement_->add_option("--last-auth", leafLastAuth_,
+                         "With --names-leaf: the id of the owner's authorization it applies (hex; default zeros)");
   statement_->add_option("--other", leafOther_, "With --names-leaf: the service's 32 bytes (hex; default zeros)");
   statement_->add_option("-o,--output", out_, "Statement file to write")->required();
 
@@ -385,6 +388,8 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   challengeOpen_.cmd->add_option("--statement", statementFile_, "The statement file")->required();
   challengeOpen_.cmd->add_option("--holds", holdsKey_, "Claim the leaf (key in hex) holds --amount, as it names");
   challengeOpen_.cmd->add_option("--amount", holdsAmount_, "With --holds: the amount the statement names");
+  challengeOpen_.cmd->add_option("--debited", holdsDebited_, "With --holds: the debited the statement names");
+  challengeOpen_.cmd->add_option("--last-auth", holdsLastAuth_, "With --holds: the authorization id it names (hex)");
   challengeOpen_.cmd->add_option("--other", holdsOther_, "With --holds: the service's 32 bytes it names (hex)");
   challengeOpen_.cmd->add_option("--deposit", deposit_, "Paid in (default: the least, with its rent)");
   challengeOpen_.cmd->add_option("--id", newId_, "The challenge's account id (default: a random one)");
@@ -395,6 +400,8 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   challengeAnswer_.cmd->add_option("--tree", treeFile_, "The challenged commitment's tree");
   challengeAnswer_.cmd->add_option("--later", laterFile_, "Or: a later statement naming the leaf (with --amount)");
   challengeAnswer_.cmd->add_option("--amount", holdsAmount_, "With --later: the amount it names");
+  challengeAnswer_.cmd->add_option("--debited", holdsDebited_, "With --later: the debited it names");
+  challengeAnswer_.cmd->add_option("--last-auth", holdsLastAuth_, "With --later: the authorization id it names (hex)");
   challengeAnswer_.cmd->add_option("--other", holdsOther_, "With --later: the 32 bytes it names (hex)");
 
   challengeSettle_.cmd =
@@ -461,10 +468,12 @@ int ProgramCommands::run(pp::ledger::Client* client) {
     if (!namesLeaf_.empty()) {
       auto leafKey = hexArg(namesLeaf_, 0, "--names-leaf");
       auto other = hexArg(leafOther_.empty() ? std::string(64, '0') : leafOther_, 32, "--other");
-      if (!leafKey || !other) {
-        return fail(!leafKey ? leafKey.error().message : other.error().message);
+      auto lastAuth = hexArg(leafLastAuth_.empty() ? std::string(64, '0') : leafLastAuth_, 32, "--last-auth");
+      if (!leafKey || !other || !lastAuth) {
+        return fail(!leafKey ? leafKey.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
-      s.contentHash = prog::Leaf::leafStatementHash(leafKey.value(), leafAmount_, other.value());
+      s.contentHash =
+          prog::Leaf::leafStatementHash(leafKey.value(), leafAmount_, leafDebited_, lastAuth.value(), other.value());
     } else {
       auto hash = hexArg(contentHash_, 32, "--content-hash");
       if (!hash) {
@@ -753,12 +762,15 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     if (!holdsKey_.empty()) {
       auto key = hexArg(holdsKey_, 0, "--holds");
       auto other = hexArg(holdsOther_.empty() ? std::string(64, '0') : holdsOther_, 32, "--other");
-      if (!key || !other) {
-        return fail(!key ? key.error().message : other.error().message);
+      auto lastAuth = hexArg(holdsLastAuth_.empty() ? std::string(64, '0') : holdsLastAuth_, 32, "--last-auth");
+      if (!key || !other || !lastAuth) {
+        return fail(!key ? key.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
       o.kind = prog::challenge::Kind::Holds;
       o.key = key.value();
       o.amount = holdsAmount_;
+      o.debited = holdsDebited_;
+      o.lastAuth = lastAuth.value();
       o.other = other.value();
     }
     uint64_t deposit = deposit_;
@@ -799,12 +811,15 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     if (!laterFile_.empty()) {
       auto later = readStatement(laterFile_);
       auto other = hexArg(holdsOther_.empty() ? std::string(64, '0') : holdsOther_, 32, "--other");
-      if (!later || !other) {
-        return fail(!later ? later.error().message : other.error().message);
+      auto lastAuth = hexArg(holdsLastAuth_.empty() ? std::string(64, '0') : holdsLastAuth_, 32, "--last-auth");
+      if (!later || !other || !lastAuth) {
+        return fail(!later ? later.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
       a.form = prog::challenge::Answer::Form::Later;
       a.later = later.value();
       a.laterAmount = holdsAmount_;
+      a.laterDebited = holdsDebited_;
+      a.laterLastAuth = lastAuth.value();
       a.laterOther = other.value();
     } else {
       if (treeFile_.empty()) {

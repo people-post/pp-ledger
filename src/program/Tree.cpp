@@ -15,6 +15,7 @@ constexpr std::string_view kNodeTag = "pp-ledger/tree-node/v1";
 constexpr std::string_view kEmptyTag = "pp-ledger/tree-empty/v1";
 constexpr std::string_view kStatementLeafTag = "pp-ledger/statement-leaf/v1";
 constexpr std::string_view kClaimLeafTag = "pp-ledger/claim-leaf/v1";
+constexpr std::string_view kHoldLeafTag = "pp-ledger/hold-leaf/v1";
 constexpr std::string_view kLeafStatementTag = "pp-ledger/leaf-statement/v1";
 
 RoeErrorBase refused(const std::string& why) {
@@ -34,10 +35,11 @@ ResultOrError<void, RoeErrorBase> Leaf::check() const {
     return refused("A leaf's key takes 1 to " + std::to_string(MAX_KEY_BYTES) + " bytes");
   }
   const auto kind = static_cast<uint8_t>(key[0]);
-  if ((kind == KIND_STATEMENT || kind == KIND_CLAIM) && key.size() != 1 + kHashBytes) {
-    return refused("A statement's or a claimable leaf's key takes 33 bytes");
+  const bool ledgers = kind == KIND_STATEMENT || kind == KIND_CLAIM || kind == KIND_HOLD;
+  if (ledgers && key.size() != 1 + kHashBytes) {
+    return refused("A statement's, a claimable leaf's or a hold's key takes 33 bytes");
   }
-  if (kind != KIND_STATEMENT && kind != KIND_CLAIM && kind < FIRST_SERVICE_KIND) {
+  if (!ledgers && kind < FIRST_SERVICE_KIND) {
     return refused("Leaf kind " + std::to_string(kind) + " is not one the ledger knows");
   }
   if (contentHash.size() != kHashBytes) {
@@ -61,9 +63,21 @@ std::string Leaf::claimKey(std::string_view salt, std::string_view accountId) {
   return std::string(1, static_cast<char>(KIND_CLAIM)) + taggedHash(kClaimLeafTag, out.bytes());
 }
 
-std::string Leaf::leafStatementHash(std::string_view key, uint64_t amount, std::string_view other) {
+std::string Leaf::holdKey(std::string_view salt, std::string_view payerId, std::string_view payeeId,
+                          uint64_t expirySlot) {
   Writer out;
-  out.lenBytes(key).u64(amount).raw(other);
+  out.raw(salt).raw(payerId).raw(payeeId).u64(expirySlot);
+  return std::string(1, static_cast<char>(KIND_HOLD)) + taggedHash(kHoldLeafTag, out.bytes());
+}
+
+bool Leaf::owned() const {
+  return !key.empty() && (static_cast<uint8_t>(key[0]) == KIND_CLAIM || static_cast<uint8_t>(key[0]) == KIND_HOLD);
+}
+
+std::string Leaf::leafStatementHash(std::string_view key, uint64_t amount, uint64_t debited, std::string_view lastAuth,
+                                    std::string_view other) {
+  Writer out;
+  out.lenBytes(key).u64(amount).u64(debited).raw(lastAuth).raw(other);
   return taggedHash(kLeafStatementTag, out.bytes());
 }
 
