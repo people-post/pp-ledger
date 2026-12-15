@@ -738,8 +738,9 @@ nothing, as `creditedBefore` is compared with any earlier one. Naming the payee'
 invoice or published code and survives a move to a fresh salt: any claimable leaf of that key is the payee's, as only
 the payee's key lowers it, and the answer's salt is all the payee needs to claim or withdraw from it. A hold is named
 by all its ids, since a hold of a payee's id can be its payer's after expiry. The purpose names what is credited, so
-the holder's fee is explicit. Who checks is left to whoever is paid or moved to: the payer forwards its receipt to show
-it paid, and the evidence carries no key.  
+the holder's fee is explicit. Who checks is left to whoever is paid or moved to: a payee checks its own list from a note (the authorization's hash,
+the amount, the nonce), so the payer's receipt, which shows its balance, leaves it only for a dispute, and the evidence
+carries no key.  
 **Costs accepted:** an owned leaf's content gains 40 bytes, a path the same; the holder keeps a list per leaf per
 period it credits; a dispute shows the payer's and payee's salts and that one payment's link; a challenge carries two
 signatures and a public key (about 9 KB); a payer waits for each receipt, or for a commitment showing its last debit,

@@ -511,7 +511,9 @@ Money locked against faults, in `held`.
   ([PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners)). A service's own leaf has no owner the ledger knows: a
   later statement lowers it with no authorization, as before.
 - **`credited`** makes the other side of a payment checkable: a payer's money the holder debits and keeps, telling
-  neither side. Whoever holds the receipt (the payer, which forwards it to show it paid, or the payee) challenges with
+  neither side. A payee checks its own list for the credit's id from a note the payer sends (the authorization's
+  hash, `credited` and the nonce), so the receipt, which shows the payer's balance, needn't leave the payer. If the
+  credit is missing, whoever holds the receipt (the payer, or the payee it is handed to then) challenges with
   that one credit and the holder answers with one path, however busy the payee's leaf; the check is by the credit's
   id, so no other credit can stand in for it. Its period is the debit's (for a deposit, the period it is due in),
   and it copies that commitment as any challenge does, so it is timely within that commitment's `checkWindow`. The answer reveals the leaf's salt, which is all its owner needs to
