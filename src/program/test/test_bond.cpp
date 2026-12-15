@@ -906,6 +906,189 @@ TEST(ChallengeTest, AHoldsPayerLowersItOnlyAfterItExpires) {
   ASSERT_EQ(p.w.call(kOwner, kNew, challenge::M_ANSWER, b.encode()), "") << "the payee captures it at any time";
 }
 
+owned::Ids claimIdsOf(const utl::MlDsaKeyPair& key) {
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(key.publicKey);
+  return ids;
+}
+
+/** A payer's debit of 100 crediting 90 to a payee's claimable leaf, and the leaves a period commits. */
+struct Payment {
+  utl::MlDsaKeyPair payer;
+  utl::MlDsaKeyPair payee;
+  std::string payerSalt = bytes32('p');
+  std::string payeeSalt = bytes32('q');
+  owned::Ids payerIds;
+  owned::PurposeOpening purpose;
+  challenge::OwnerProof proof;
+  Tree credits; // the payee's list: this credit and another
+  Owned payeeLeaf;
+
+  Payment(const utl::MlDsaKeyPair& from, const utl::MlDsaKeyPair& to, uint64_t creditedInList = 90)
+      : payer(from),
+        payee(to),
+        payerIds(claimIdsOf(from)),
+        purpose{claimIdsOf(to), 90, bytes32('n')},
+        proof(signedProof(from, payerSalt, payerIds, purpose)),
+        credits(Scene::tree({owned::creditEntry(owned::authCreditId(proof.authorization.id()), creditedInList),
+                             owned::creditEntry(owned::authCreditId(bytes32('w')), 10)})),
+        payeeLeaf(purpose.payee.keyFor(payeeSalt), 300 + creditedInList + 10, 0, owned::zeros(), 300) {
+    payeeLeaf.credits.form = owned::ListOpening::Form::Two;
+    payeeLeaf.credits.left = credits.level(credits.depth() - 1)[0]; // the root's children
+    payeeLeaf.credits.right = credits.level(credits.depth() - 1)[1];
+  }
+  static challenge::OwnerProof signedProof(const utl::MlDsaKeyPair& from, const std::string& salt,
+                                           const owned::Ids& ids, const owned::PurposeOpening& purpose) {
+    challenge::OwnerProof p = ownerProof(ids.keyFor(salt), 0, 100, from, salt, ids);
+    p.authorization.purpose = purpose.purpose();
+    EXPECT_TRUE(p.authorization.sign(from.privateKey).isOk());
+    return p;
+  }
+  std::string creditId() const { return owned::authCreditId(proof.authorization.id()); }
+  /** The payer's leaf after the debit: 500 left, 100 debited by this authorization. */
+  Owned payerLeaf() const { return Owned(proof.authorization.key, 500, 100, proof.authorization.id(), 600); }
+  owned::Consent consent(uint64_t series = kSeries) const {
+    owned::Consent c;
+    c.publicKey = payee.publicKey;
+    c.signature = owned::signTyped(payee.privateKey, owned::consentBytes(series, creditId())).value();
+    return c;
+  }
+  challenge::Answer answer(const Tree& t, uint64_t creditAmount = 90) const {
+    challenge::Answer a;
+    a.form = challenge::Answer::Form::Credited;
+    a.salt = payeeSalt;
+    a.amount = payeeLeaf.amount;
+    a.debited = payeeLeaf.debited;
+    a.lastAuth = payeeLeaf.lastAuth;
+    a.creditedBefore = payeeLeaf.creditedBefore;
+    a.content = payeeLeaf.content;
+    a.path = t.path(Scene::indexOf(t, payeeLeaf.leaf()));
+    a.creditAmount = creditAmount;
+    a.creditPath = credits.path(Scene::indexOf(credits, owned::creditEntry(creditId(), creditAmount)));
+    return a;
+  }
+};
+
+challenge::Opening creditOpening(const Payment& p, const Statement& debit) {
+  challenge::Opening o;
+  o.kind = challenge::Kind::Credited;
+  o.statement = debit;
+  o.key = p.proof.authorization.key;
+  o.amount = 500;
+  o.debited = 100;
+  o.lastAuth = p.proof.authorization.id();
+  o.other = bytes32('o');
+  challenge::Opening::Credit c;
+  c.payer = p.proof;
+  c.purpose = p.purpose;
+  c.consent = p.consent();
+  o.credit = c;
+  return o;
+}
+
+TEST(ChallengeTest, ACreditIsInThePayeesLeafOfTheDebitsPeriod) {
+  Scene s;
+  const Payment pay(s.claimantKey, s.otherKey);
+  const Statement debit = s.statement(
+      1, Leaf::leafStatementHash(pay.proof.authorization.key, 500, 100, pay.proof.authorization.id(), bytes32('o')));
+  const Tree t = Scene::tree({pay.payerLeaf().leaf(), pay.payeeLeaf.leaf()});
+  ASSERT_EQ(s.commit(t, 1), "");
+
+  challenge::Opening o = creditOpening(pay, debit);
+  // Only the payee, or a party it consents for, may ask: the answer shows its leaf.
+  o.credit->consent.publicKey = s.claimantKey.publicKey;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "not the payee's"));
+  o.credit->consent = pay.consent(kSeries + 1);
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "consent does not verify"))
+      << "a consent for another series";
+  // An authorization the payer never signed would let anyone slash an honest holder.
+  o = creditOpening(pay, debit);
+  ASSERT_TRUE(o.credit->payer.authorization.sign(s.otherKey.privateKey).isOk());
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "signature"));
+  o = creditOpening(pay, debit);
+  o.credit->purpose.credited = 91;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "not the authorization's"));
+
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, creditOpening(pay, debit).encode(), 200), "");
+  const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
+  EXPECT_EQ(terms.commitment.root, t.root().hash) << "the debit's period";
+  EXPECT_TRUE(terms.timely);
+
+  challenge::Answer a = pay.answer(t);
+  challenge::Answer wrongSalt = a;
+  wrongSalt.salt = bytes32('x');
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, wrongSalt.encode()), "payee's leaf"));
+  challenge::Answer broken = a;
+  broken.creditedBefore = 301;
+  EXPECT_NE(s.w.call(kOwner, kNew, challenge::M_ANSWER, broken.encode()), "")
+      << "another content: the path no longer reaches";
+  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "");
+  EXPECT_EQ(s.bondState().openChallenges, 0u);
+}
+
+TEST(ChallengeTest, ACreditTooSmallOrMissingLeavesTheChallengeStanding) {
+  Scene s;
+  const Payment pay(s.claimantKey, s.otherKey, 80); // the holder lists 80 of the 90
+  const Statement debit = s.statement(
+      1, Leaf::leafStatementHash(pay.proof.authorization.key, 500, 100, pay.proof.authorization.id(), bytes32('o')));
+  const Tree t = Scene::tree({pay.payerLeaf().leaf(), pay.payeeLeaf.leaf()});
+  ASSERT_EQ(s.commit(t, 1), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, creditOpening(pay, debit).encode(), 200), "");
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, pay.answer(t, 80).encode()), "less than the purpose"));
+  challenge::Answer claimed = pay.answer(t, 80);
+  claimed.creditAmount = 90; // the path is 80's
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, claimed.encode()), "payee's leaf"));
+}
+
+TEST(ChallengeTest, ADelegateConsentsAndTheDebitShowsInThePayersLeaf) {
+  Scene s;
+  const Payment pay(s.claimantKey, s.otherKey);
+  const Tree t = Scene::tree({pay.payerLeaf().leaf(), pay.payeeLeaf.leaf()});
+  ASSERT_EQ(s.commit(t, 1), "");
+  const utl::MlDsaKeyPair watcher = keyPair();
+
+  challenge::Opening o = creditOpening(pay, Statement{});
+  o.statement = Statement{};
+  o.amount = 500;
+  o.debited = 100;
+  o.credit->byLeaf = true;
+  o.credit->period = 0;
+  const Owned payerLeaf = pay.payerLeaf();
+  o.credit->creditedBefore = payerLeaf.creditedBefore;
+  o.credit->credits = payerLeaf.credits;
+  o.credit->content = payerLeaf.content;
+  o.credit->path = t.path(Scene::indexOf(t, payerLeaf.leaf()));
+  owned::Consent::Delegate d;
+  d.publicKey = watcher.publicKey;
+  d.expirySlot = s.w.now.slot - 1;
+  d.signature = owned::signTyped(watcher.privateKey, owned::consentBytes(kSeries, pay.creditId())).value();
+  o.credit->consent.signature =
+      owned::signTyped(s.otherKey.privateKey, owned::delegationBytes(kSeries, watcher.publicKey, d.expirySlot)).value();
+  o.credit->consent.delegate = d;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "expired")) << "needs no revoking";
+  d.expirySlot = s.w.now.slot + 100;
+  o.credit->consent.signature =
+      owned::signTyped(s.otherKey.privateKey, owned::delegationBytes(kSeries, watcher.publicKey, d.expirySlot)).value();
+  o.credit->consent.delegate = d;
+  challenge::Opening wrongPeriod = o;
+  wrongPeriod.debited = 99;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, wrongPeriod.encode(), 200), "is not in period"));
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "");
+  const auto read = challenge::Opening::decode(o.encode());
+  ASSERT_TRUE(read.isOk()) << read.error().message;
+  EXPECT_FALSE(read.value().hasStatement());
+  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, pay.answer(t).encode()), "");
+}
+
 TEST(ChallengeTest, OnlyABondOpensOne) {
   Scene s;
   ASSERT_EQ(s.commit(s.standard(), 1), "");

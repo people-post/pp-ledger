@@ -7,6 +7,7 @@
 #include "common/ResultOrError.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -164,6 +165,52 @@ struct Ids {
  * `from` (PG041).
  */
 std::vector<std::string> chainKeys(const Ids& ids, std::string_view state, uint64_t count);
+
+/**
+ * A credit purpose opened (PG039): the payee's leaf ids (a claimable leaf's Account ID, or a hold's),
+ * what that leaf gains, and the payer's nonce. Bytes: `LenBytes ids ‖ u64 credited ‖ Bytes32 nonce`.
+ */
+struct PurposeOpening {
+  Ids payee;
+  uint64_t credited{0};
+  std::string nonce;
+
+  std::string encode() const;
+  static ResultOrError<PurposeOpening, RoeErrorBase> decode(std::string_view bytes);
+  /** The purpose it opens: `creditPurposeToClaim` or `creditPurposeToHold`. */
+  std::string purpose() const;
+};
+
+/**
+ * A payee's consent to a `credited` challenge of one credit (PG039): a party's own signature over
+ * `consentBytes`, or a delegate's under the party's delegation, until its expiry. Signatures are
+ * `u8 alg ‖ bytes` (1 = ML-DSA-65). Bytes: `u8 form (1 own, 2 delegated) ‖ LenBytes publicKey ‖
+ * LenBytes signature ‖ (2) LenBytes delegatePublicKey ‖ u64 expirySlot ‖ LenBytes delegateSignature`.
+ */
+struct Consent {
+  /** The party's key, and its signature: over the consent, or over the delegation. */
+  std::string publicKey;
+  std::string signature;
+  struct Delegate {
+    std::string publicKey;
+    uint64_t expirySlot{0};
+    /** Over the consent. */
+    std::string signature;
+  };
+  std::optional<Delegate> delegate;
+
+  std::string encode() const;
+  static ResultOrError<Consent, RoeErrorBase> decode(std::string_view bytes);
+  /**
+   * Given for `creditId` in `series` at `slot` by a party of `payee` (a claimable leaf's owner, or
+   * either party of a hold), or by its delegate.
+   */
+  ResultOrError<void, RoeErrorBase> check(uint64_t series, std::string_view creditId, const Ids& payee,
+                                          uint64_t slot) const;
+};
+
+/** `u8 1 ‖ ML-DSA-65 signature` over `bytes` by `secretKey`, as consents and delegations carry it. */
+ResultOrError<std::string, RoeErrorBase> signTyped(const std::string& secretKey, const std::string& bytes);
 
 } // namespace owned
 

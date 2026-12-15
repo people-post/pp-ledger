@@ -74,11 +74,78 @@ Roe<void> payOut(Host& host, uint64_t to, Status status) {
   return balance.value() > 0 ? host.transfer(to, kNative, balance.value()) : Roe<void>{};
 }
 
+/** An owner's say, as an answer or a credit carries it. */
+std::string proofBytes(const OwnerProof& owner) {
+  Writer out;
+  out.lenBytes(owner.authorization.encode()).lenBytes(owner.publicKey).raw(owner.salt).lenBytes(owner.ids.encode());
+  return out.take();
+}
+
+ResultOrError<OwnerProof, RoeErrorBase> readProof(std::string_view bytes) {
+  Reader in(bytes);
+  OwnerProof owner;
+  auto authorization = Authorization::decode(in.lenBytes(kMaxAuthorizationBytes));
+  if (!authorization) {
+    return RoeErrorBase("An authorization does not read: " + authorization.error().message);
+  }
+  owner.authorization = std::move(authorization).value();
+  owner.publicKey = in.lenBytes(utl::kMlDsaPublicKeyBytes);
+  owner.salt = in.raw(kHashBytes);
+  auto ids = owned::Ids::decode(in.lenBytes(kMaxIdsBytes));
+  if (!ids) {
+    return ids.error();
+  }
+  owner.ids = std::move(ids).value();
+  if (!in.done()) {
+    return RoeErrorBase("An owner's say does not read");
+  }
+  return owner;
+}
+
+constexpr uint64_t kMaxProofBytes = 4 + kMaxAuthorizationBytes + 4 + utl::kMlDsaPublicKeyBytes + 32 + 4 + kMaxIdsBytes;
+constexpr uint64_t kMaxConsentBytes = 2 * (4 + utl::kMlDsaPublicKeyBytes) + 3 * (4 + 1 + 4096) + 1 + 8;
+constexpr uint64_t kMaxPurposeBytes = 4 + kMaxIdsBytes + 8 + 32;
+
+void writeOwner(Writer& out, const std::optional<OwnerProof>& owner) {
+  out.u8(owner ? 1 : 0);
+  if (owner) {
+    out.lenBytes(proofBytes(*owner));
+  }
+}
+
+ResultOrError<std::optional<OwnerProof>, RoeErrorBase> readOwner(Reader& in) {
+  const uint8_t has = in.u8();
+  if (has == 0) {
+    return std::optional<OwnerProof>{};
+  }
+  if (has != 1) {
+    return RoeErrorBase("An answer does not read");
+  }
+  auto owner = readProof(in.lenBytes(kMaxProofBytes));
+  if (!owner) {
+    return owner.error();
+  }
+  return std::optional<OwnerProof>(std::move(owner).value());
+}
+
 } // namespace
 
 std::string Opening::encode() const {
   Writer out;
-  out.u8(VERSION).u8(static_cast<uint8_t>(kind)).lenBytes(statement.encode());
+  out.u8(VERSION).u8(static_cast<uint8_t>(kind));
+  if (kind == Kind::Credited) {
+    const Credit& c = *credit;
+    out.lenBytes(proofBytes(c.payer)).u8(c.byLeaf ? 2 : 1);
+    if (c.byLeaf) {
+      out.u64(c.period).u64(amount).u64(debited).u64(c.creditedBefore).lenBytes(c.credits.encode()).raw(c.content);
+      out.raw(c.path.encode());
+    } else {
+      out.lenBytes(statement.encode()).u64(amount).u64(debited).raw(other);
+    }
+    out.lenBytes(c.purpose.encode()).lenBytes(c.consent.encode());
+    return out.take();
+  }
+  out.lenBytes(statement.encode());
   if (kind == Kind::Holds) {
     out.lenBytes(key).u64(amount).u64(debited).raw(lastAuth).raw(other).u8(target ? 1 : 0);
     if (target) {
@@ -95,6 +162,66 @@ ResultOrError<Opening, RoeErrorBase> Opening::decode(std::string_view bytes) {
   }
   Opening o;
   const uint8_t kind = in.u8();
+  if (kind == static_cast<uint8_t>(Kind::Credited)) {
+    o.kind = Kind::Credited;
+    Credit c;
+    auto payer = readProof(in.lenBytes(kMaxProofBytes));
+    if (!payer) {
+      return payer.error();
+    }
+    c.payer = std::move(payer).value();
+    o.key = c.payer.authorization.key;
+    o.lastAuth = c.payer.authorization.id();
+    const uint8_t applied = in.u8();
+    if (applied == 2) {
+      c.byLeaf = true;
+      c.period = in.u64();
+      o.amount = in.u64();
+      o.debited = in.u64();
+      c.creditedBefore = in.u64();
+      auto credits = owned::ListOpening::decode(in.lenBytes(kMaxListOpeningBytes));
+      if (!credits) {
+        return credits.error();
+      }
+      c.credits = std::move(credits).value();
+      c.content = in.raw(kHashBytes);
+      auto path = readPath(in);
+      if (!path) {
+        return path.error();
+      }
+      c.path = std::move(path).value();
+    } else if (applied == 1) {
+      auto statement = Statement::decode(in.lenBytes(kMaxStatementBytes));
+      if (!statement) {
+        return RoeErrorBase("A challenge's statement does not read: " + statement.error().message);
+      }
+      o.statement = std::move(statement).value();
+      o.amount = in.u64();
+      o.debited = in.u64();
+      o.other = in.raw(kHashBytes);
+      // The debit statement names the authorization it applied (PG040).
+      if (o.statement.contentHash != Leaf::leafStatementHash(o.key, o.amount, o.debited, o.lastAuth, o.other)) {
+        return RoeErrorBase("The statement does not name the authorization's leaf and the authorization");
+      }
+    } else {
+      return RoeErrorBase("A credit applied by form " + std::to_string(applied) + ": update needed");
+    }
+    auto purpose = owned::PurposeOpening::decode(in.lenBytes(kMaxPurposeBytes));
+    auto consent = owned::Consent::decode(in.lenBytes(kMaxConsentBytes));
+    if (!purpose || !consent) {
+      return !purpose ? purpose.error() : consent.error();
+    }
+    c.purpose = std::move(purpose).value();
+    c.consent = std::move(consent).value();
+    if (c.purpose.purpose() != c.payer.authorization.purpose) {
+      return RoeErrorBase("The purpose opened is not the authorization's");
+    }
+    if (!in.done()) {
+      return RoeErrorBase("A challenge does not read");
+    }
+    o.credit = std::move(c);
+    return o;
+  }
   auto statement = Statement::decode(in.lenBytes(kMaxStatementBytes));
   if (!statement) {
     return RoeErrorBase("A challenge's statement does not read: " + statement.error().message);
@@ -203,42 +330,6 @@ uint64_t capacityNeeded() {
   return ProgramAccount::kEntryOverhead + kStateKey.size() + 1;
 }
 
-namespace {
-
-void writeOwner(Writer& out, const std::optional<OwnerProof>& owner) {
-  out.u8(owner ? 1 : 0);
-  if (owner) {
-    out.lenBytes(owner->authorization.encode()).lenBytes(owner->publicKey).raw(owner->salt);
-    out.lenBytes(owner->ids.encode());
-  }
-}
-
-ResultOrError<std::optional<OwnerProof>, RoeErrorBase> readOwner(Reader& in) {
-  const uint8_t has = in.u8();
-  if (has == 0) {
-    return std::optional<OwnerProof>{};
-  }
-  if (has != 1) {
-    return RoeErrorBase("An answer does not read");
-  }
-  OwnerProof owner;
-  auto authorization = Authorization::decode(in.lenBytes(kMaxAuthorizationBytes));
-  if (!authorization) {
-    return RoeErrorBase("An answer's authorization does not read: " + authorization.error().message);
-  }
-  owner.authorization = std::move(authorization).value();
-  owner.publicKey = in.lenBytes(utl::kMlDsaPublicKeyBytes);
-  owner.salt = in.raw(kHashBytes);
-  auto ids = owned::Ids::decode(in.lenBytes(kMaxIdsBytes));
-  if (!ids) {
-    return ids.error();
-  }
-  owner.ids = std::move(ids).value();
-  return std::optional<OwnerProof>(std::move(owner));
-}
-
-} // namespace
-
 std::string Answer::encode() const {
   Writer out;
   out.u8(VERSION).u8(static_cast<uint8_t>(form));
@@ -248,6 +339,9 @@ std::string Answer::encode() const {
     out.u64(amount).u64(debited).raw(lastAuth).u64(creditedBefore).lenBytes(credits.encode()).raw(content);
     out.raw(path.encode());
     writeOwner(out, owner);
+  } else if (form == Form::Credited) {
+    out.raw(salt).u64(amount).u64(debited).raw(lastAuth).u64(creditedBefore).raw(content).raw(path.encode());
+    out.u64(creditAmount).raw(creditPath.encode());
   } else {
     out.lenBytes(later.encode()).lenBytes(laterKey).u64(laterAmount).u64(laterDebited).raw(laterLastAuth);
     out.raw(laterOther);
@@ -294,6 +388,25 @@ ResultOrError<Answer, RoeErrorBase> Answer::decode(std::string_view bytes) {
       return owner.error();
     }
     a.owner = std::move(owner).value();
+  } else if (form == static_cast<uint8_t>(Form::Credited)) {
+    a.form = Form::Credited;
+    a.salt = in.raw(kHashBytes);
+    a.amount = in.u64();
+    a.debited = in.u64();
+    a.lastAuth = in.raw(kHashBytes);
+    a.creditedBefore = in.u64();
+    a.content = in.raw(kHashBytes);
+    auto path = readPath(in);
+    if (!path) {
+      return path.error();
+    }
+    a.path = std::move(path).value();
+    a.creditAmount = in.u64();
+    auto creditPath = readPath(in);
+    if (!creditPath) {
+      return creditPath.error();
+    }
+    a.creditPath = std::move(creditPath).value();
   } else if (form == static_cast<uint8_t>(Form::Later)) {
     a.form = Form::Later;
     auto later = Statement::decode(in.lenBytes(kMaxStatementBytes));
@@ -376,11 +489,6 @@ Roe<Readings> readTerms(Host& host, uint64_t bondId) {
   return Readings{std::move(bondTerms).value(), std::move(seriesTerms).value()};
 }
 
-/** The slot period `period` of `terms` starts at. */
-std::optional<uint64_t> startOf(const series::Terms& terms, uint64_t period) {
-  return period == 0 ? std::optional<uint64_t>(terms.startSlot) : terms.endOf(period - 1);
-}
-
 /**
  * The owner's test (design § 9.4; PG033): what the answer shows of an owned leaf (`amount`, `debited`,
  * `lastAuth`) holds the leaf to the statement, lowered only as its owner signed. `keys` are the leaf's
@@ -402,33 +510,46 @@ Roe<void> ownerTest(const Terms& t, const Readings& r, const std::vector<std::st
     return refused("The leaf was lowered since the statement: the owner's authorization answers for it");
   }
   const Authorization& auth = owner->authorization;
-  if (auto shape = auth.checkShape(); !shape) {
-    return refused(shape.error().message);
-  }
-  if (auth.series != r.bond.series || auth.domain != r.series.domain) {
-    return refused("The authorization is for another series");
-  }
   if (auth.debitedAfter() != debited || auth.id() != lastAuth) {
     return refused("The authorization is not the one that brought debited to " + std::to_string(debited));
-  }
-  if (owner->ids.kind != static_cast<uint8_t>(auth.key.front()) || owner->ids.keyFor(owner->salt) != auth.key) {
-    return refused("The salt and ids do not rebuild the authorization's leaf");
   }
   const auto at = std::find(keys.begin(), keys.end(), auth.key);
   if (at == keys.end()) {
     return refused("The authorization lowers another leaf");
   }
-  const auto start = startOf(r.series, t.statementPeriod + static_cast<uint64_t>(at - keys.begin()));
-  if (!start || !owner->ids.ownedBy(owner->publicKey, *start)) {
-    return refused("The authorization's key does not own the leaf in its period");
+  const auto start = r.series.startOf(t.statementPeriod + static_cast<uint64_t>(at - keys.begin()));
+  if (!start) {
+    return refused("The authorization's period is out of range");
   }
-  if (auto signedOk = auth.verify(owner->publicKey); !signedOk) {
-    return refused("The authorization's signature does not verify");
+  if (auto ok = checkOwner(*owner, r.bond.series, r.series.domain, *start); !ok) {
+    return refused(ok.error().message);
   }
   return {};
 }
 
 } // namespace
+
+ResultOrError<void, RoeErrorBase> checkOwner(const OwnerProof& owner, uint64_t series, const std::string& domain,
+                                             uint64_t periodStart) {
+  const Authorization& auth = owner.authorization;
+  if (auto shape = auth.checkShape(); !shape) {
+    return shape;
+  }
+  if (auth.series != series || auth.domain != domain) {
+    return RoeErrorBase("The authorization is for another series");
+  }
+  if (owner.ids.kind != static_cast<uint8_t>(auth.key.front()) || owner.salt.size() != kHashBytes ||
+      owner.ids.keyFor(owner.salt) != auth.key) {
+    return RoeErrorBase("The salt and ids do not rebuild the authorization's leaf");
+  }
+  if (!owner.ids.ownedBy(owner.publicKey, periodStart)) {
+    return RoeErrorBase("The authorization's key does not own the leaf in its period");
+  }
+  if (auto signedOk = auth.verify(owner.publicKey); !signedOk) {
+    return RoeErrorBase("The authorization's signature does not verify");
+  }
+  return {};
+}
 
 Roe<void> Program::answer(Host& host, std::string_view args) const {
   const ProgramAccount& account = host.state();
@@ -450,7 +571,29 @@ Roe<void> Program::answer(Host& host, std::string_view args) const {
   const Answer& a = decoded.value();
   const Statement& s = t.opening.statement;
 
-  if (t.opening.kind == Kind::Included) {
+  if (t.opening.kind == Kind::Credited) {
+    // The credit in the payee's leaf of the debit's period, by its id, at least as the purpose says.
+    const Opening::Credit& c = *t.opening.credit;
+    if (a.form != Answer::Form::Credited) {
+      return refused("A credited challenge is answered by the payee's leaf and the credit's path");
+    }
+    if (a.creditAmount < c.purpose.credited) {
+      return refused("The credit is less than the purpose says");
+    }
+    auto list = a.creditPath.rootFrom(owned::creditEntry(owned::authCreditId(t.opening.lastAuth), a.creditAmount));
+    if (!list || a.salt.size() != kHashBytes || a.lastAuth.size() != kHashBytes || a.content.size() != kHashBytes) {
+      return refused("The credit's path does not read");
+    }
+    const Leaf leaf{c.purpose.payee.keyFor(a.salt),
+                    owned::contentHash(a.debited, a.lastAuth, a.creditedBefore, list.value().hash, a.content),
+                    a.amount};
+    if (!reaches(a.path, leaf, t.commitment)) {
+      return refused("The path does not reach the period's root from the payee's leaf");
+    }
+    if (a.creditedBefore > a.amount + a.debited || a.amount + a.debited - a.creditedBefore != list.value().sum) {
+      return refused("The leaf breaks the sum rule: amount and debited are not creditedBefore and its credits");
+    }
+  } else if (t.opening.kind == Kind::Included) {
     if (a.form != Answer::Form::Path) {
       return refused("A challenge that a statement is included is answered by its leaf's path");
     }
@@ -646,16 +789,40 @@ Lines Program::describeTerms(std::string_view terms) const {
     return {};
   }
   const Terms& t = read.value();
-  Lines lines = {{"Bond", std::to_string(t.bond)},
-                 {"Challenger", std::to_string(t.challenger)},
-                 {"Claim", t.opening.kind == Kind::Included ? "the statement is in its commitment" : "the leaf holds"},
-                 {"Statement", t.opening.statement.domain + " #" + std::to_string(t.opening.statement.sequence)},
-                 {"Commitment", "period " + std::to_string(t.commitment.period) + ", root " + hexOf(t.commitment.root)},
-                 {"Answer by slot", std::to_string(t.deadlineSlot)},
-                 {"Opened", t.timely ? "within the check window" : "late, after the check window"}};
-  if (t.opening.kind == Kind::Holds) {
-    lines.emplace_back("Leaf", hexOf(t.opening.key));
-    lines.emplace_back("At least", std::to_string(t.opening.amount));
+  Lines lines = {{"Bond", std::to_string(t.bond)}, {"Challenger", std::to_string(t.challenger)}};
+  for (auto& line : t.opening.describe()) {
+    lines.push_back(std::move(line));
+  }
+  lines.emplace_back("Commitment",
+                     "period " + std::to_string(t.commitment.period) + ", root " + hexOf(t.commitment.root));
+  lines.emplace_back("Answer by slot", std::to_string(t.deadlineSlot));
+  lines.emplace_back("Opened", t.timely ? "within the check window" : "late, after the check window");
+  return lines;
+}
+
+Lines Opening::describe() const {
+  Lines lines;
+  if (kind == Kind::Included) {
+    lines.emplace_back("Claim", "the statement is in its commitment");
+  } else if (kind == Kind::Holds) {
+    lines.emplace_back("Claim", "the leaf holds");
+  } else {
+    lines.emplace_back("Claim", "the credit is in the payee's leaf");
+  }
+  if (hasStatement()) {
+    lines.emplace_back("Statement", statement.domain + " #" + std::to_string(statement.sequence));
+  }
+  if (kind == Kind::Holds) {
+    lines.emplace_back("Leaf", hexOf(key));
+    lines.emplace_back("At least", std::to_string(amount));
+    if (target) {
+      lines.emplace_back("Held to period", std::to_string(target->period));
+    }
+  } else if (kind == Kind::Credited) {
+    lines.emplace_back("Credited", std::to_string(credit->purpose.credited));
+    lines.emplace_back("Payee's leaf", credit->purpose.payee.kind == Leaf::KIND_HOLD ? "a hold" : "claimable");
+    lines.emplace_back("Applied by", credit->byLeaf ? "the payer's leaf in period " + std::to_string(credit->period)
+                                                    : "the debit statement");
   }
   return lines;
 }
