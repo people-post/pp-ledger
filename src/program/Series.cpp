@@ -364,10 +364,11 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     }
   }
 
-  // The bond, read where it counts: for cover, and for a late fee.
+  // The bond: for cover, for a late fee, and to stop once it is slashed. A slash settles once every kept
+  // commitment has stood the bond's check window (PG038): a series committing on would put it off.
   const bool late = standing == Standing::Late;
   uint64_t held = 0;
-  if (t.bond != 0 && (late || t.coverRatio > 0)) {
+  if (t.bond != 0) {
     auto bond = host.readAccount(t.bond);
     if (!bond || !bond.value().program || bond.value().program->program != BuiltIn::BOND) {
       return refused("The series' bond " + std::to_string(t.bond) + " is not there");
@@ -376,6 +377,10 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     auto bondTerms = bond::Terms::decode(bond.value().program->terms);
     if (!bondTerms || bondTerms.value().series != host.self()) {
       return refused("The series' bond " + std::to_string(t.bond) + " answers for another series");
+    }
+    auto bondState = bond::State::read(*bond.value().program);
+    if (!bondState || bondState.value().status != bond::Status::Open) {
+      return refused("The series' bond " + std::to_string(t.bond) + " was slashed: the series commits no more");
     }
     held = bond.value().program->held;
   }

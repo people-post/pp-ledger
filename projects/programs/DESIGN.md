@@ -386,7 +386,7 @@ A sequence of commitments by one account, one per period.
   depth is what a path already shows, and what a distribution needs to shard over the tree; `lastSequence` is how the
   ledger finds a statement's period
   ([PG018](DECISIONS.md#pg018--a-statements-period-comes-from-the-commitments)), and may not go back. Refused
-  before that period has ended; with a bond, refused when the tree is deeper than a slash can split, 10 levels below a
+  before that period has ended; with a bond, refused when the tree is deeper than a settlement can split, 10 levels below a
   shard ([PG042](DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)); with cover, refused when `total`
   exceeds the native balance of the accounts pledged to the series in the block that includes it, or `ratio ×` the
   bond's `held`. So a party that is short can't commit
@@ -469,7 +469,7 @@ Money locked against faults, in `held`.
   service's own leaf has no owner to pay), but never moves the last good commitment back: so what a
   slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
   window first, the remainder as their `held` pots. A tree deeper than a shard is split into one distribution per
-  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. With no good commitment
+  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes `settle` carries. With no good commitment
   (none made, or a total of 0), a named account that is no longer there
   ([PG042](DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)), or a rest too small to pay the distributions'
   rents, the rest is recycled; so are what rounding leaves and, as the distributions' `onEnd` is the recycle account, what holders leave unclaimed. A
@@ -576,7 +576,7 @@ of its subtree), and its rent for the window is charged on it, so claims filling
 Past about 2³⁰ leaves, a pot could start as one distribution that anyone splits into its two children on demand; not
 built until a user needs it ([PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)). Until then a tree is
 split over at most 10 levels, 1024 shard nodes, and a series with a bond commits none deeper: the owner states the
-depth, and a tree too deep to split in one call would be a bond no slash could pay out
+depth, and a tree too deep to split in one call would be a bond no settlement could pay out
 ([PG042](DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)).
 
 **Claims** ([PG017](DECISIONS.md#pg017--a-claimable-leaf-binds-a-key-claims-from-an-account-or-with-the-key)). A
