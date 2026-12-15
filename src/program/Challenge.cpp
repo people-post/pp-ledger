@@ -1,5 +1,6 @@
 #include "ledger/program/Challenge.h"
 
+#include "ledger/common/Utilities.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Bytes.h"
@@ -14,6 +15,11 @@ constexpr size_t kHashBytes = 32;
 constexpr std::string_view kStateKey = "state";
 constexpr uint64_t kNative = AccountIds::ID_GENESIS;
 constexpr uint64_t kMaxStatementBytes = 16 * 1024;
+/** An authorization: its fields, a domain and an ext area, and a signature. */
+constexpr uint64_t kMaxAuthorizationBytes = 16 * 1024;
+constexpr uint64_t kMaxIdsBytes = 1 + 32 + 32 + 8;
+/** A credit list opened one level: at most its one entry, with a key past any credit id. */
+constexpr uint64_t kMaxListOpeningBytes = 2 * (32 + 8) + 1 + 4 + Leaf::MAX_KEY_BYTES;
 
 Error refused(const std::string& why) {
   return Error(why);
@@ -74,7 +80,10 @@ std::string Opening::encode() const {
   Writer out;
   out.u8(VERSION).u8(static_cast<uint8_t>(kind)).lenBytes(statement.encode());
   if (kind == Kind::Holds) {
-    out.lenBytes(key).u64(amount).u64(debited).raw(lastAuth).raw(other);
+    out.lenBytes(key).u64(amount).u64(debited).raw(lastAuth).raw(other).u8(target ? 1 : 0);
+    if (target) {
+      out.u64(target->period).raw(target->state).lenBytes(target->ids.encode());
+    }
   }
   return out.take();
 }
@@ -100,6 +109,25 @@ ResultOrError<Opening, RoeErrorBase> Opening::decode(std::string_view bytes) {
     o.debited = in.u64();
     o.lastAuth = in.raw(kHashBytes);
     o.other = in.raw(kHashBytes);
+    const uint8_t hasTarget = in.u8();
+    if (hasTarget > 1) {
+      return RoeErrorBase("A challenge does not read");
+    }
+    if (hasTarget == 1) {
+      Opening::Target target;
+      target.period = in.u64();
+      target.state = in.raw(kHashBytes);
+      auto ids = owned::Ids::decode(in.lenBytes(kMaxIdsBytes));
+      if (!ids) {
+        return ids.error();
+      }
+      target.ids = std::move(ids).value();
+      // The state and ids open the statement's leaf: the chain from it is the owner's (PG041).
+      if (target.state.size() != kHashBytes || target.ids.keyFor(owned::saltOf(target.state)) != o.key) {
+        return RoeErrorBase("The state and ids do not rebuild the statement's leaf");
+      }
+      o.target = std::move(target);
+    }
     if (auto leaf = Leaf{o.key, o.other, o.amount}.check(); !leaf) {
       return leaf.error();
     }
@@ -122,7 +150,7 @@ std::string Terms::encode() const {
   if (before) {
     out.raw(before->encode());
   }
-  out.u64(deadlineSlot).u8(timely ? 1 : 0);
+  out.u64(statementPeriod).u64(deadlineSlot).u8(timely ? 1 : 0);
   return out.take();
 }
 
@@ -152,6 +180,7 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
     }
     t.before = std::move(before).value();
   }
+  t.statementPeriod = in.u64();
   t.deadlineSlot = in.u64();
   const uint8_t timely = in.u8();
   if (!in.done() || timely > 1) {
@@ -174,13 +203,55 @@ uint64_t capacityNeeded() {
   return ProgramAccount::kEntryOverhead + kStateKey.size() + 1;
 }
 
+namespace {
+
+void writeOwner(Writer& out, const std::optional<OwnerProof>& owner) {
+  out.u8(owner ? 1 : 0);
+  if (owner) {
+    out.lenBytes(owner->authorization.encode()).lenBytes(owner->publicKey).raw(owner->salt);
+    out.lenBytes(owner->ids.encode());
+  }
+}
+
+ResultOrError<std::optional<OwnerProof>, RoeErrorBase> readOwner(Reader& in) {
+  const uint8_t has = in.u8();
+  if (has == 0) {
+    return std::optional<OwnerProof>{};
+  }
+  if (has != 1) {
+    return RoeErrorBase("An answer does not read");
+  }
+  OwnerProof owner;
+  auto authorization = Authorization::decode(in.lenBytes(kMaxAuthorizationBytes));
+  if (!authorization) {
+    return RoeErrorBase("An answer's authorization does not read: " + authorization.error().message);
+  }
+  owner.authorization = std::move(authorization).value();
+  owner.publicKey = in.lenBytes(utl::kMlDsaPublicKeyBytes);
+  owner.salt = in.raw(kHashBytes);
+  auto ids = owned::Ids::decode(in.lenBytes(kMaxIdsBytes));
+  if (!ids) {
+    return ids.error();
+  }
+  owner.ids = std::move(ids).value();
+  return std::optional<OwnerProof>(std::move(owner));
+}
+
+} // namespace
+
 std::string Answer::encode() const {
   Writer out;
   out.u8(VERSION).u8(static_cast<uint8_t>(form));
   if (form == Form::Path) {
     out.raw(contentHash).u64(amount).raw(path.encode());
+  } else if (form == Form::Owned) {
+    out.u64(amount).u64(debited).raw(lastAuth).u64(creditedBefore).lenBytes(credits.encode()).raw(content);
+    out.raw(path.encode());
+    writeOwner(out, owner);
   } else {
-    out.lenBytes(later.encode()).u64(laterAmount).u64(laterDebited).raw(laterLastAuth).raw(laterOther);
+    out.lenBytes(later.encode()).lenBytes(laterKey).u64(laterAmount).u64(laterDebited).raw(laterLastAuth);
+    out.raw(laterOther);
+    writeOwner(out, owner);
   }
   return out.take();
 }
@@ -201,6 +272,28 @@ ResultOrError<Answer, RoeErrorBase> Answer::decode(std::string_view bytes) {
       return path.error();
     }
     a.path = std::move(path).value();
+  } else if (form == static_cast<uint8_t>(Form::Owned)) {
+    a.form = Form::Owned;
+    a.amount = in.u64();
+    a.debited = in.u64();
+    a.lastAuth = in.raw(kHashBytes);
+    a.creditedBefore = in.u64();
+    auto credits = owned::ListOpening::decode(in.lenBytes(kMaxListOpeningBytes));
+    if (!credits) {
+      return RoeErrorBase("An answer's credit list does not read: " + credits.error().message);
+    }
+    a.credits = std::move(credits).value();
+    a.content = in.raw(kHashBytes);
+    auto path = readPath(in);
+    if (!path) {
+      return path.error();
+    }
+    a.path = std::move(path).value();
+    auto owner = readOwner(in);
+    if (!owner) {
+      return owner.error();
+    }
+    a.owner = std::move(owner).value();
   } else if (form == static_cast<uint8_t>(Form::Later)) {
     a.form = Form::Later;
     auto later = Statement::decode(in.lenBytes(kMaxStatementBytes));
@@ -208,10 +301,16 @@ ResultOrError<Answer, RoeErrorBase> Answer::decode(std::string_view bytes) {
       return RoeErrorBase("An answer's statement does not read: " + later.error().message);
     }
     a.later = std::move(later).value();
+    a.laterKey = in.lenBytes(Leaf::MAX_KEY_BYTES);
     a.laterAmount = in.u64();
     a.laterDebited = in.u64();
     a.laterLastAuth = in.raw(kHashBytes);
     a.laterOther = in.raw(kHashBytes);
+    auto owner = readOwner(in);
+    if (!owner) {
+      return owner.error();
+    }
+    a.owner = std::move(owner).value();
   } else {
     return RoeErrorBase("An answer of form " + std::to_string(form) + ": update needed");
   }
@@ -249,6 +348,88 @@ Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) cons
   return refused("A challenge has no method " + std::to_string(method));
 }
 
+namespace {
+
+/** The bond's terms and its series' terms, which an answer of `holds` reads. */
+struct Readings {
+  bond::Terms bond;
+  series::Terms series;
+};
+
+Roe<Readings> readTerms(Host& host, uint64_t bondId) {
+  auto bond = host.readAccount(bondId);
+  if (!bond || !bond.value().program) {
+    return refused("The challenge's bond is not there");
+  }
+  auto bondTerms = bond::Terms::decode(bond.value().program->terms);
+  if (!bondTerms) {
+    return refused(bondTerms.error().message);
+  }
+  auto series = host.readAccount(bondTerms.value().series);
+  if (!series || !series.value().program) {
+    return refused("The bond's series is not there");
+  }
+  auto seriesTerms = series::Terms::decode(series.value().program->terms);
+  if (!seriesTerms) {
+    return refused(seriesTerms.error().message);
+  }
+  return Readings{std::move(bondTerms).value(), std::move(seriesTerms).value()};
+}
+
+/** The slot period `period` of `terms` starts at. */
+std::optional<uint64_t> startOf(const series::Terms& terms, uint64_t period) {
+  return period == 0 ? std::optional<uint64_t>(terms.startSlot) : terms.endOf(period - 1);
+}
+
+/**
+ * The owner's test (design § 9.4; PG033): what the answer shows of an owned leaf (`amount`, `debited`,
+ * `lastAuth`) holds the leaf to the statement, lowered only as its owner signed. `keys` are the leaf's
+ * keys from the statement's period on, the first in `firstPeriod`.
+ */
+Roe<void> ownerTest(const Terms& t, const Readings& r, const std::vector<std::string>& keys, uint64_t amount,
+                    uint64_t debited, const std::string& lastAuth, const std::optional<OwnerProof>& owner) {
+  const Opening& o = t.opening;
+  if (debited < o.debited) {
+    return refused("The leaf's debited is below the statement's: debited never goes back");
+  }
+  if (amount + debited < o.amount + o.debited) {
+    return refused("The leaf holds less than the statement says, past what its owner lowered it by");
+  }
+  if (debited == o.debited) {
+    return {};
+  }
+  if (!owner) {
+    return refused("The leaf was lowered since the statement: the owner's authorization answers for it");
+  }
+  const Authorization& auth = owner->authorization;
+  if (auto shape = auth.checkShape(); !shape) {
+    return refused(shape.error().message);
+  }
+  if (auth.series != r.bond.series || auth.domain != r.series.domain) {
+    return refused("The authorization is for another series");
+  }
+  if (auth.debitedAfter() != debited || auth.id() != lastAuth) {
+    return refused("The authorization is not the one that brought debited to " + std::to_string(debited));
+  }
+  if (owner->ids.kind != static_cast<uint8_t>(auth.key.front()) || owner->ids.keyFor(owner->salt) != auth.key) {
+    return refused("The salt and ids do not rebuild the authorization's leaf");
+  }
+  const auto at = std::find(keys.begin(), keys.end(), auth.key);
+  if (at == keys.end()) {
+    return refused("The authorization lowers another leaf");
+  }
+  const auto start = startOf(r.series, t.statementPeriod + static_cast<uint64_t>(at - keys.begin()));
+  if (!start || !owner->ids.ownedBy(owner->publicKey, *start)) {
+    return refused("The authorization's key does not own the leaf in its period");
+  }
+  if (auto signedOk = auth.verify(owner->publicKey); !signedOk) {
+    return refused("The authorization's signature does not verify");
+  }
+  return {};
+}
+
+} // namespace
+
 Roe<void> Program::answer(Host& host, std::string_view args) const {
   const ProgramAccount& account = host.state();
   auto terms = Terms::decode(account.terms);
@@ -277,34 +458,98 @@ Roe<void> Program::answer(Host& host, std::string_view args) const {
     if (!reaches(a.path, leaf, t.commitment)) {
       return refused("The path does not reach the period's root from the statement's leaf");
     }
-  } else if (a.form == Answer::Form::Path) {
-    if (a.amount < t.opening.amount) {
-      return refused("The leaf holds less than the statement says");
-    }
-    const Leaf leaf{t.opening.key, a.contentHash, a.amount};
-    if (auto ok = leaf.check(); !ok) {
-      return refused(ok.error().message);
-    }
-    if (!reaches(a.path, leaf, t.commitment)) {
-      return refused("The path does not reach the period's root from that leaf");
+  } else if (!Leaf{t.opening.key, {}, 0}.owned()) {
+    // A service's own leaf: in the statement's period, as it holds or as a later statement names it.
+    if (a.form == Answer::Form::Path) {
+      if (a.amount < t.opening.amount) {
+        return refused("The leaf holds less than the statement says");
+      }
+      const Leaf leaf{t.opening.key, a.contentHash, a.amount};
+      if (auto ok = leaf.check(); !ok) {
+        return refused(ok.error().message);
+      }
+      if (!reaches(a.path, leaf, t.commitment)) {
+        return refused("The path does not reach the period's root from that leaf");
+      }
+    } else if (a.form == Answer::Form::Later) {
+      if (a.later.domain != s.domain || a.later.sequence <= s.sequence ||
+          a.later.sequence > t.commitment.lastSequence) {
+        return refused("The later statement is not a later one of the same period");
+      }
+      if (a.laterKey != t.opening.key ||
+          a.later.contentHash !=
+              Leaf::leafStatementHash(a.laterKey, a.laterAmount, a.laterDebited, a.laterLastAuth, a.laterOther)) {
+        return refused("The later statement does not name the same leaf");
+      }
+      auto read = readTerms(host, t.bond);
+      if (!read) {
+        return read.error();
+      }
+      if (read.value().bond.signerOf(a.later) == nullptr) {
+        return refused("The later statement is not signed by one of the bond's keys");
+      }
+    } else {
+      return refused("A service's own leaf is answered by its path or a later statement");
     }
   } else {
-    // A later statement in the same period, by one of the bond's keys, naming the same leaf.
-    const Statement& later = a.later;
-    if (later.domain != s.domain || later.sequence <= s.sequence || later.sequence > t.commitment.lastSequence) {
-      return refused("The later statement is not a later one of the same period");
+    // An owned leaf: in the target period (or the statement's), passing the owner's test.
+    auto read = readTerms(host, t.bond);
+    if (!read) {
+      return read.error();
     }
-    if (later.contentHash !=
-        Leaf::leafStatementHash(t.opening.key, a.laterAmount, a.laterDebited, a.laterLastAuth, a.laterOther)) {
-      return refused("The later statement does not name the same leaf");
-    }
-    auto bond = host.readAccount(t.bond);
-    if (!bond || !bond.value().program) {
-      return refused("The challenge's bond is not there");
-    }
-    auto bondTerms = bond::Terms::decode(bond.value().program->terms);
-    if (!bondTerms || bondTerms.value().signerOf(later) == nullptr) {
-      return refused("The later statement is not signed by one of the bond's keys");
+    const Readings& r = read.value();
+    const Opening& o = t.opening;
+    const std::vector<std::string> keys =
+        o.target ? owned::chainKeys(o.target->ids, o.target->state, t.commitment.period - t.statementPeriod + 1)
+                 : std::vector<std::string>{o.key};
+    const std::string& key = keys.back();
+    if (a.form == Answer::Form::Owned) {
+      auto list = a.credits.root();
+      if (!list) {
+        return refused(list.error().message);
+      }
+      const Leaf leaf{key, owned::contentHash(a.debited, a.lastAuth, a.creditedBefore, list.value().hash, a.content),
+                      a.amount};
+      if (a.lastAuth.size() != kHashBytes || a.content.size() != kHashBytes || !leaf.check()) {
+        return refused("The leaf's content does not read");
+      }
+      if (!reaches(a.path, leaf, t.commitment)) {
+        return refused("The path does not reach the period's root from that leaf");
+      }
+      // The sum rule, and the floor across periods (PG039).
+      if (a.creditedBefore > a.amount + a.debited || a.amount + a.debited - a.creditedBefore != list.value().sum) {
+        return refused("The leaf breaks the sum rule: amount and debited are not creditedBefore and its credits");
+      }
+      if (t.commitment.period > t.statementPeriod && a.creditedBefore < o.amount + o.debited) {
+        return refused("The leaf breaks the floor: creditedBefore is below the statement's amount and debited");
+      }
+      if (auto test = ownerTest(t, r, keys, a.amount, a.debited, a.lastAuth, a.owner); !test) {
+        return test;
+      }
+    } else if (a.form == Answer::Form::Later) {
+      const Statement& later = a.later;
+      if (later.domain != s.domain || later.sequence <= s.sequence || later.sequence > t.commitment.lastSequence) {
+        return refused("The later statement is not a later one up to the period's last");
+      }
+      if (later.contentHash !=
+          Leaf::leafStatementHash(a.laterKey, a.laterAmount, a.laterDebited, a.laterLastAuth, a.laterOther)) {
+        return refused("The later statement does not name that leaf");
+      }
+      if (r.bond.signerOf(later) == nullptr) {
+        return refused("The later statement is not signed by one of the bond's keys");
+      }
+      // The leaf of the period answered for, or an earlier one of its chain emptied: an account its
+      // owner emptied needn't keep a leaf.
+      if (a.laterKey != key) {
+        if (std::find(keys.begin(), keys.end(), a.laterKey) == keys.end() || a.laterAmount != 0) {
+          return refused("The later statement does not name the same leaf");
+        }
+      }
+      if (auto test = ownerTest(t, r, keys, a.laterAmount, a.laterDebited, a.laterLastAuth, a.owner); !test) {
+        return test;
+      }
+    } else {
+      return refused("An owned leaf is answered by its content opened, or a later statement");
     }
   }
 

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 /**
  * What an owned leaf's owner signs and what the ledger rebuilds from it (projects/programs PG033,
@@ -133,6 +134,36 @@ std::string consentBytes(uint64_t series, std::string_view creditId);
  * `"pp-ledger:credit-consent" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenBytes delegatePublicKey ‖ u64 expirySlot`.
  */
 std::string delegationBytes(uint64_t series, std::string_view delegatePublicKey, uint64_t expirySlot);
+
+/**
+ * What rebuilds an owned leaf's key with a salt (design § 8): a claimable leaf's Account ID, or a
+ * hold's payee, payer and expiry. Bytes: `u8 kind ‖ Bytes32 accountId ‖ (hold) Bytes32 payerId ‖ u64
+ * expirySlot`.
+ */
+struct Ids {
+  uint8_t kind{Leaf::KIND_CLAIM};
+  /** A claimable leaf's owner, or a hold's payee: 32 bytes. */
+  std::string accountId;
+  /** A hold's payer: 32 bytes. */
+  std::string payerId;
+  uint64_t expirySlot{0};
+
+  std::string encode() const;
+  static ResultOrError<Ids, RoeErrorBase> decode(std::string_view bytes);
+  /** The leaf's key with `salt`. */
+  std::string keyFor(std::string_view salt) const;
+  /**
+   * `publicKey` owns the leaf, for an authorization in a period starting at `periodStart` (PG034): a
+   * claimable leaf's owner; a hold's payee, or its payer in a period that starts after it expires.
+   */
+  bool ownedBy(std::string_view publicKey, uint64_t periodStart) const;
+};
+
+/**
+ * The keys an owned leaf takes from period `from` through `from + count - 1`, from its chain state in
+ * `from` (PG041).
+ */
+std::vector<std::string> chainKeys(const Ids& ids, std::string_view state, uint64_t count);
 
 } // namespace owned
 

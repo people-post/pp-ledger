@@ -116,6 +116,36 @@ TEST(OwnedTest, AListOpensToItsTotal) {
   EXPECT_FALSE(owned::ListOpening::decode(std::string(1, '\x03')));
 }
 
+TEST(OwnedTest, IdsRebuildTheKeyAndNameItsOwner) {
+  const auto payee = utl::mlDsaGenerate().value();
+  const auto payer = utl::mlDsaGenerate().value();
+  owned::Ids hold;
+  hold.kind = Leaf::KIND_HOLD;
+  hold.accountId = utl::accountIdOf(payee.publicKey);
+  hold.payerId = utl::accountIdOf(payer.publicKey);
+  hold.expirySlot = 150;
+  const std::string salt(32, 's');
+  EXPECT_EQ(hold.keyFor(salt), Leaf::holdKey(salt, hold.payerId, hold.accountId, 150));
+  auto read = owned::Ids::decode(hold.encode());
+  ASSERT_TRUE(read.isOk());
+  EXPECT_EQ(read.value().keyFor(salt), hold.keyFor(salt));
+  EXPECT_TRUE(hold.ownedBy(payee.publicKey, 0)) << "the payee, at any time";
+  EXPECT_FALSE(hold.ownedBy(payer.publicKey, 150)) << "a period starting at expiry is not after it";
+  EXPECT_TRUE(hold.ownedBy(payer.publicKey, 151));
+
+  owned::Ids claim;
+  claim.accountId = hold.accountId;
+  EXPECT_EQ(claim.keyFor(salt), Leaf::claimKey(salt, claim.accountId));
+  EXPECT_FALSE(claim.ownedBy(payer.publicKey, 1'000'000)) << "a claimable leaf has one owner";
+  EXPECT_FALSE(owned::Ids::decode(std::string(1, '\x01') + std::string(32, 'x')).isOk()) << "a statement's kind";
+
+  const std::string state(32, 'z');
+  const auto keys = owned::chainKeys(claim, state, 3);
+  ASSERT_EQ(keys.size(), 3u);
+  EXPECT_EQ(keys[0], claim.keyFor(owned::saltOf(state)));
+  EXPECT_EQ(keys[2], claim.keyFor(owned::saltOf(owned::stateAfter(state, 2))));
+}
+
 TEST(OwnedTest, KnownAnswers) {
   // Computed apart from the code (docs/contracts/WIRE_SCHEMA.md § Programs: owned leaves).
   const std::string claim = Leaf::claimKey(fill('s'), fill('a'));

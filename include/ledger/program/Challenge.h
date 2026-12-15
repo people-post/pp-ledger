@@ -1,6 +1,7 @@
 #ifndef PP_LEDGER_PROGRAM_CHALLENGE_H
 #define PP_LEDGER_PROGRAM_CHALLENGE_H
 
+#include "ledger/program/Owner.h"
 #include "ledger/program/Program.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Statement.h"
@@ -72,6 +73,17 @@ struct Opening {
   std::string lastAuth;
   std::string other;
 
+  /**
+   * `Holds` of an owned leaf, optionally: a later period to hold the holder to the leaf in (PG036),
+   * with the leaf's chain state in the statement's period and its owner's ids, which rebuild `key`.
+   */
+  struct Target {
+    uint64_t period{0};
+    std::string state;
+    owned::Ids ids;
+  };
+  std::optional<Target> target;
+
   std::string encode() const;
   static ResultOrError<Opening, RoeErrorBase> decode(std::string_view bytes);
 };
@@ -83,9 +95,14 @@ struct Terms {
   uint64_t bond{0};
   uint64_t challenger{0};
   Opening opening;
-  /** The statement's period's commitment, and the one before it while the series kept it. */
+  /**
+   * The commitment it holds the holder to (the statement's period's, or the target's), and the one
+   * before it while the series kept it.
+   */
   series::Kept commitment;
   std::optional<series::Kept> before;
+  /** The statement's period: `commitment`'s, or before the target. */
+  uint64_t statementPeriod{0};
   /** The last slot an answer can be in. */
   uint64_t deadlineSlot{0};
   /**
@@ -109,23 +126,47 @@ Status statusOf(const ProgramAccount& account);
 /** What a challenge's account needs for its state. */
 uint64_t capacityNeeded();
 
-/** An answer: a leaf and its path, or (for `Holds`) a later statement naming the same leaf. */
+/**
+ * The owner's say for a lowering (PG033): the authorization that brought `debited` to what an answer
+ * shows, its public key, and the salt and ids that rebuild the key it names.
+ */
+struct OwnerProof {
+  Authorization authorization;
+  std::string publicKey;
+  std::string salt;
+  owned::Ids ids;
+};
+
+/**
+ * An answer: a leaf and its path, or (for `Holds`) a later statement naming the leaf. An owned leaf
+ * is answered by its content opened (`Owned`) or a later statement, passing the owner's test.
+ */
 struct Answer {
   constexpr static uint8_t VERSION = 1;
 
-  enum class Form : uint8_t { Path = 1, Later = 2 };
+  enum class Form : uint8_t { Path = 1, Later = 2, Owned = 3 };
 
   Form form{Form::Path};
-  /** `Path`, for `Holds`: the leaf's content hash and amount (for `Included` the leaf is the statement's). */
+  /** `Path`: the leaf's content hash (for `Included` the leaf is the statement's). */
   std::string contentHash;
+  /** `Path` and `Owned`: the leaf's amount and its path. */
   uint64_t amount{0};
   Path path;
-  /** `Later`: the statement, and the amount and other hash it names the leaf with. */
+  /** `Owned`: the leaf's content opened (design § 8). */
+  uint64_t debited{0};
+  std::string lastAuth;
+  uint64_t creditedBefore{0};
+  owned::ListOpening credits;
+  std::string content;
+  /** `Later`: the statement, and the leaf it names, with its amount, debited, authorization and other hash. */
   Statement later;
+  std::string laterKey;
   uint64_t laterAmount{0};
   uint64_t laterDebited{0};
   std::string laterLastAuth;
   std::string laterOther;
+  /** `Owned` and `Later`, of an owned leaf lowered since the statement: the owner's say. */
+  std::optional<OwnerProof> owner;
 
   std::string encode() const;
   static ResultOrError<Answer, RoeErrorBase> decode(std::string_view bytes);

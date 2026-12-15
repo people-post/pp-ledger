@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -598,46 +599,273 @@ TEST(ChallengeTest, TheEarliestTimelyPeriodLeftUnansweredDecides) {
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 200), "settled"));
 }
 
-TEST(ChallengeTest, AHoldsChallengeIsAnsweredByTheLeafOrALaterStatement) {
+TEST(ChallengeTest, AServicesOwnLeafIsAnsweredByItsPathOrALaterStatement) {
   Scene s;
-  const Leaf mine = s.claimLeaf(s.claimantKey.publicKey, 600);
+  const std::string own{'\x80', 'm'};
+  const Leaf mine{own, bytes32('c'), 600};
   const std::string other = bytes32('o');
-  const Statement says = s.statement(1, Leaf::leafStatementHash(mine.key, 600, 0, owned::zeros(), other));
+  const Statement says = s.statement(1, Leaf::leafStatementHash(own, 600, 0, owned::zeros(), other));
   const Tree t = Scene::tree({mine, s.claimLeaf(s.otherKey.publicKey, 400)});
   ASSERT_EQ(s.commit(t, 3), "");
   s.w.newIds = {kNew};
   EXPECT_TRUE(
-      has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, mine.key, 601, other), 200),
+      has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, own, 601, other), 200),
           "name that leaf"));
   s.w.newIds = {kNew};
-  ASSERT_EQ(
-      s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, mine.key, 600, other), 200),
-      "");
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, own, 600, other), 200),
+            "");
 
   challenge::Answer byLeaf;
   byLeaf.form = challenge::Answer::Form::Path;
   byLeaf.contentHash = mine.contentHash;
-  byLeaf.amount = 600;
+  byLeaf.amount = 599;
   byLeaf.path = t.path(Scene::indexOf(t, mine));
-  challenge::Answer less = byLeaf;
-  less.amount = 599;
-  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, less.encode()), "less"));
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, byLeaf.encode()), "less"));
 
-  // A later debit, signed in the same period, answers it as well.
+  // A later statement in the same period lowers it with no authorization: the service's own.
   challenge::Answer later;
   later.form = challenge::Answer::Form::Later;
+  later.laterKey = own;
   later.laterAmount = 100;
   later.laterLastAuth = owned::zeros();
   later.laterOther = bytes32('p');
-  later.later = s.statement(4, Leaf::leafStatementHash(mine.key, 100, 0, owned::zeros(), later.laterOther));
+  later.later = s.statement(4, Leaf::leafStatementHash(own, 100, 0, owned::zeros(), later.laterOther));
   EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "later one of the same period"))
       << "past the period's last sequence";
-  later.later =
-      s.statement(2, Leaf::leafStatementHash(std::string{'\x80', 'x'}, 100, 0, owned::zeros(), later.laterOther));
+  later.laterKey = std::string{'\x80', 'x'};
+  later.later = s.statement(2, Leaf::leafStatementHash(later.laterKey, 100, 0, owned::zeros(), later.laterOther));
   EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "same leaf"));
-  later.later = s.statement(2, Leaf::leafStatementHash(mine.key, 100, 0, owned::zeros(), later.laterOther));
+  later.laterKey = own;
+  later.later = s.statement(2, Leaf::leafStatementHash(own, 100, 0, owned::zeros(), later.laterOther));
   ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "");
   EXPECT_EQ(s.bondState().openChallenges, 0u);
+}
+
+/** An owned leaf as a tree holds it: its content opened (design § 8). */
+struct Owned {
+  Owned(std::string key_, uint64_t amount_, uint64_t debited_, std::string lastAuth_ = owned::zeros(),
+        uint64_t creditedBefore_ = 0)
+      : key(std::move(key_)),
+        amount(amount_),
+        debited(debited_),
+        lastAuth(std::move(lastAuth_)),
+        creditedBefore(creditedBefore_) {}
+
+  std::string key;
+  uint64_t amount{0};
+  uint64_t debited{0};
+  std::string lastAuth;
+  uint64_t creditedBefore{0};
+  owned::ListOpening credits;
+  std::string content = bytes32('c');
+
+  Leaf leaf() const {
+    return Leaf{key, owned::contentHash(debited, lastAuth, creditedBefore, credits.root().value().hash, content),
+                amount};
+  }
+  challenge::Answer answer(const Tree& t) const {
+    challenge::Answer a;
+    a.form = challenge::Answer::Form::Owned;
+    a.amount = amount;
+    a.debited = debited;
+    a.lastAuth = lastAuth;
+    a.creditedBefore = creditedBefore;
+    a.credits = credits;
+    a.content = content;
+    a.path = t.path(Scene::indexOf(t, leaf()));
+    return a;
+  }
+};
+
+owned::ListOpening oneCredit(uint64_t amount) {
+  owned::ListOpening list;
+  list.form = owned::ListOpening::Form::One;
+  list.entry = owned::creditEntry(owned::authCreditId(bytes32('a')), amount);
+  return list;
+}
+
+std::string holdsOpening(const Statement& s, const std::string& key, uint64_t amount, uint64_t debited,
+                         std::optional<challenge::Opening::Target> target = std::nullopt) {
+  challenge::Opening o;
+  o.kind = challenge::Kind::Holds;
+  o.statement = s;
+  o.key = key;
+  o.amount = amount;
+  o.debited = debited;
+  o.lastAuth = owned::zeros();
+  o.other = bytes32('o');
+  o.target = std::move(target);
+  return o.encode();
+}
+
+/** The owner's say for lowering `key` from `prev` by `decrease`, signed by `signer`, the leaf opened by `ids`. */
+challenge::OwnerProof ownerProof(const std::string& key, uint64_t prev, uint64_t decrease,
+                                 const utl::MlDsaKeyPair& signer, const std::string& salt, const owned::Ids& ids) {
+  challenge::OwnerProof p;
+  p.authorization.series = kSeries;
+  p.authorization.domain = std::string(kDomain);
+  p.authorization.key = key;
+  p.authorization.prevDebited = prev;
+  p.authorization.decrease = decrease;
+  p.authorization.purpose = bytes32('u');
+  EXPECT_TRUE(p.authorization.sign(signer.privateKey).isOk());
+  p.publicKey = signer.publicKey;
+  p.salt = salt;
+  p.ids = ids;
+  return p;
+}
+
+TEST(ChallengeTest, AnOwnedLeafIsLoweredOnlyAsItsOwnerSigned) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string key = ids.keyFor(s.salt);
+  const Statement says = s.statement(1, Leaf::leafStatementHash(key, 600, 0, owned::zeros(), bytes32('o')));
+  // Lowered by 100 since, as the leaf shows.
+  Owned leaf(key, 500, 100);
+  leaf.creditedBefore = 600;
+  const challenge::OwnerProof proof = ownerProof(key, 0, 100, s.claimantKey, s.salt, ids);
+  leaf.lastAuth = proof.authorization.id();
+  const Tree t = Scene::tree({leaf.leaf(), s.claimLeaf(s.otherKey.publicKey, 400)});
+  ASSERT_EQ(s.commit(t, 3), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, key, 600, 0), 200), "");
+
+  challenge::Answer a = leaf.answer(t);
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "owner's authorization"))
+      << "a holder can't lower a leaf by itself";
+  a.owner = ownerProof(key, 0, 100, s.otherKey, s.salt, ids);
+  a.owner->authorization = proof.authorization;
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "does not own")) << "another key";
+  a.owner = proof;
+  a.owner->authorization.purpose = bytes32('v');
+  ASSERT_TRUE(a.owner->authorization.sign(s.claimantKey.privateKey).isOk());
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "not the one")) << "not the leaf's lastAuth";
+  a.owner = ownerProof(key, 0, 90, s.claimantKey, s.salt, ids);
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "not the one")) << "signed for less";
+  challenge::Answer path;
+  path.form = challenge::Answer::Form::Path;
+  path.contentHash = leaf.leaf().contentHash;
+  path.amount = 500;
+  path.path = a.path;
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, path.encode()), "content opened"));
+  a.owner = proof;
+  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "");
+}
+
+TEST(ChallengeTest, AnOwnedLeafKeepsTheSumRuleAndNeverGoesBack) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string key = ids.keyFor(s.salt);
+  const Statement says = s.statement(1, Leaf::leafStatementHash(key, 600, 30, owned::zeros(), bytes32('o')));
+  Owned leaf(key, 650, 0); // debited 0, below the statement's 30
+  leaf.creditedBefore = 600;
+  leaf.credits = oneCredit(50);
+  const Tree t = Scene::tree({leaf.leaf(), s.claimLeaf(s.otherKey.publicKey, 400)});
+  ASSERT_EQ(s.commit(t, 3), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, key, 600, 30), 200), "");
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, leaf.answer(t).encode()), "never goes back"));
+
+  // The sum rule: amount and debited are creditedBefore and the list's total.
+  Scene p;
+  const Statement plain = p.statement(1, Leaf::leafStatementHash(key, 600, 0, owned::zeros(), bytes32('o')));
+  Owned off(key, 650, 0);
+  off.creditedBefore = 610; // 610 + 50 is not 650
+  off.credits = oneCredit(50);
+  const Tree u = Scene::tree({off.leaf(), p.claimLeaf(p.otherKey.publicKey, 400)});
+  ASSERT_EQ(p.commit(u, 3), "");
+  p.w.newIds = {kNew};
+  ASSERT_EQ(p.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(plain, key, 600, 0), 200), "");
+  EXPECT_TRUE(has(p.w.call(kOwner, kNew, challenge::M_ANSWER, off.answer(u).encode()), "sum rule"));
+}
+
+TEST(ChallengeTest, ATargetHoldsTheLeafInALaterPeriodByItsChain) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string state0 = bytes32('z');
+  const std::vector<std::string> keys = owned::chainKeys(ids, state0, 3);
+  const Statement says = s.statement(1, Leaf::leafStatementHash(keys[0], 600, 0, owned::zeros(), bytes32('o')));
+  ASSERT_EQ(s.commit(Scene::tree({Owned(keys[0], 600, 0, owned::zeros(), 600).leaf()}), 1), "");
+  ASSERT_EQ(s.commit(Scene::tree({Owned(keys[1], 600, 0, owned::zeros(), 600).leaf()}), 2), "");
+  Owned two(keys[2], 640, 0);
+  two.creditedBefore = 590; // below the statement's 600: the floor
+  two.credits = oneCredit(50);
+  const Tree t = Scene::tree({two.leaf(), s.claimLeaf(s.otherKey.publicKey, 1)});
+  ASSERT_EQ(s.commit(t, 3), "");
+
+  challenge::Opening::Target target{2, state0, ids};
+  challenge::Opening::Target wrong = target;
+  wrong.state = bytes32('y');
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, keys[0], 600, 0, wrong), 200),
+                  "do not rebuild"))
+      << "a state that isn't the leaf's";
+  challenge::Opening::Target early = target;
+  early.period = 0;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, keys[0], 600, 0, early), 200),
+                  "not a later one"));
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, keys[0], 600, 0, target), 200), "");
+  const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
+  EXPECT_EQ(terms.commitment.root, t.root().hash) << "the target's commitment";
+  EXPECT_EQ(terms.statementPeriod, 0u);
+  ASSERT_TRUE(terms.before);
+  EXPECT_EQ(terms.before->period, 1u);
+
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, two.answer(t).encode()), "floor"));
+  // An earlier statement of the chain, the leaf emptied by its owner, answers for a leaf left out.
+  const challenge::OwnerProof proof =
+      ownerProof(keys[1], 0, 600, s.claimantKey, owned::saltOf(owned::nextState(state0)), ids);
+  challenge::Answer later;
+  later.form = challenge::Answer::Form::Later;
+  later.laterKey = keys[1];
+  later.laterAmount = 0;
+  later.laterDebited = 600;
+  later.laterLastAuth = proof.authorization.id();
+  later.laterOther = bytes32('p');
+  later.later = s.statement(2, Leaf::leafStatementHash(keys[1], 0, 600, later.laterLastAuth, later.laterOther));
+  later.owner = proof;
+  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "");
+}
+
+TEST(ChallengeTest, AHoldsPayerLowersItOnlyAfterItExpires) {
+  Scene s;
+  owned::Ids ids;
+  ids.kind = Leaf::KIND_HOLD;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey); // the payee
+  ids.payerId = utl::accountIdOf(s.otherKey.publicKey);
+  ids.expirySlot = 150; // within period 0 (slots 100 to 199)
+  const std::string key = ids.keyFor(s.salt);
+  const Statement says = s.statement(1, Leaf::leafStatementHash(key, 600, 0, owned::zeros(), bytes32('o')));
+  const challenge::OwnerProof byPayer = ownerProof(key, 0, 600, s.otherKey, s.salt, ids);
+  Owned released(key, 0, 600, byPayer.authorization.id(), 600);
+  const Tree t = Scene::tree({released.leaf(), s.claimLeaf(s.claimantKey.publicKey, 1)});
+  ASSERT_EQ(s.commit(t, 3), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, key, 600, 0), 200), "");
+  challenge::Answer a = released.answer(t);
+  a.owner = byPayer;
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "does not own"))
+      << "period 0 starts before the hold expires: the payer can't release it then";
+  Scene p;
+  owned::Ids pids = ids;
+  pids.accountId = utl::accountIdOf(p.claimantKey.publicKey);
+  pids.payerId = utl::accountIdOf(p.otherKey.publicKey);
+  const std::string pkey = pids.keyFor(p.salt);
+  const challenge::OwnerProof byPayee = ownerProof(pkey, 0, 600, p.claimantKey, p.salt, pids);
+  Owned captured(pkey, 0, 600, byPayee.authorization.id(), 600);
+  const Tree u = Scene::tree({captured.leaf(), p.claimLeaf(p.claimantKey.publicKey, 1)});
+  ASSERT_EQ(p.commit(u, 3), "");
+  const Statement psays = p.statement(1, Leaf::leafStatementHash(pkey, 600, 0, owned::zeros(), bytes32('o')));
+  p.w.newIds = {kNew};
+  ASSERT_EQ(p.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(psays, pkey, 600, 0), 200), "");
+  challenge::Answer b = captured.answer(u);
+  b.owner = byPayee;
+  ASSERT_EQ(p.w.call(kOwner, kNew, challenge::M_ANSWER, b.encode()), "") << "the payee captures it at any time";
 }
 
 TEST(ChallengeTest, OnlyABondOpensOne) {
