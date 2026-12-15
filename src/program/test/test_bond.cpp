@@ -5,6 +5,7 @@
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
+#include "ledger/program/Owner.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
@@ -438,6 +439,7 @@ std::string opening(const Statement& s, challenge::Kind kind = challenge::Kind::
   o.statement = s;
   o.key = std::move(key);
   o.amount = amount;
+  o.lastAuth = owned::zeros();
   o.other = std::move(other);
   return o.encode();
 }
@@ -524,7 +526,7 @@ TEST(ChallengeTest, AHoldsChallengeIsAnsweredByTheLeafOrALaterStatement) {
   Scene s;
   const Leaf mine = s.claimLeaf(s.claimantKey.publicKey, 600);
   const std::string other = bytes32('o');
-  const Statement says = s.statement(1, Leaf::leafStatementHash(mine.key, 600, other));
+  const Statement says = s.statement(1, Leaf::leafStatementHash(mine.key, 600, 0, owned::zeros(), other));
   const Tree t = Scene::tree({mine, s.claimLeaf(s.otherKey.publicKey, 400)});
   ASSERT_EQ(s.commit(t, 3), "");
   s.w.newIds = {kNew};
@@ -549,13 +551,15 @@ TEST(ChallengeTest, AHoldsChallengeIsAnsweredByTheLeafOrALaterStatement) {
   challenge::Answer later;
   later.form = challenge::Answer::Form::Later;
   later.laterAmount = 100;
+  later.laterLastAuth = owned::zeros();
   later.laterOther = bytes32('p');
-  later.later = s.statement(4, Leaf::leafStatementHash(mine.key, 100, later.laterOther));
+  later.later = s.statement(4, Leaf::leafStatementHash(mine.key, 100, 0, owned::zeros(), later.laterOther));
   EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "later one of the same period"))
       << "past the period's last sequence";
-  later.later = s.statement(2, Leaf::leafStatementHash(std::string{'\x80', 'x'}, 100, later.laterOther));
+  later.later =
+      s.statement(2, Leaf::leafStatementHash(std::string{'\x80', 'x'}, 100, 0, owned::zeros(), later.laterOther));
   EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "same leaf"));
-  later.later = s.statement(2, Leaf::leafStatementHash(mine.key, 100, later.laterOther));
+  later.later = s.statement(2, Leaf::leafStatementHash(mine.key, 100, 0, owned::zeros(), later.laterOther));
   ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "");
   EXPECT_EQ(s.bondState().openChallenges, 0u);
 }

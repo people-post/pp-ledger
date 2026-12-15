@@ -706,13 +706,15 @@ version, another algorithm or a critical ext entry the reader doesn't know: "upd
 
 **Leaf.** `key` (1–128 bytes), `contentHash` (32 bytes), `amount` (`u64` ≤ 2⁶³ − 1; 0 for a leaf that carries none).
 `leafHash = H("pp-ledger/tree-leaf/v1" ‖ LenBytes key ‖ Bytes32 contentHash ‖ u64 amount)`. The first key byte is the
-kind: `0x01` a statement and `0x02` a claimable leaf (each exactly 33 bytes), `0x80`–`0xFF` a service's own; `0x00`
-and `0x03`–`0x7F` are refused.
+kind: `0x01` a statement, `0x02` a claimable leaf and `0x03` a hold (each exactly 33 bytes), `0x80`–`0xFF` a
+service's own; `0x00` and `0x04`–`0x7F` are refused.
 
 - `0x01`: `0x01 ‖ H("pp-ledger/statement-leaf/v1" ‖ LenUtf8 domain ‖ u64 sequence)`
 - `0x02`: `0x02 ‖ H("pp-ledger/claim-leaf/v1" ‖ Bytes32 salt ‖ Bytes32 accountId)`
+- `0x03`: `0x03 ‖ H("pp-ledger/hold-leaf/v1" ‖ Bytes32 salt ‖ Bytes32 payerId ‖ Bytes32 payeeId ‖ u64 expirySlot)`
 - A statement that names a leaf has `contentHash = H("pp-ledger/leaf-statement/v1" ‖ LenBytes key ‖ u64 amount ‖
-  Bytes32 other)`.
+  u64 debited ‖ Bytes32 lastAuth ‖ Bytes32 other)`, `lastAuth` the id of the owner's authorization it applies (zeros
+  for none, and for a service's own leaf).
 
 **Tree.** One binary sum tree; a tree whose leaves all carry 0 is the plain tree. Leaves sorted by key, ascending,
 bytewise, each key once. A node is `(hash, sum)`: a leaf's is `(leafHash, amount)`; two nodes join as
@@ -729,9 +731,56 @@ Known answers (`src/program/test/test_formats.cpp`, computed apart from the code
 |---|---|
 | statement key, domain `example:balance`, sequence 7 | `0145b5db6b0d97f786ab6be8a7781c2189102946f2317a018aa297885ece77cd24` |
 | claim key, salt 32 × `s`, account id 32 × `a` | `02c2b1fb4e58f5956d98368d26949dde10cb82652738722f92fa4b104804ddf680` |
-| that claim key named, amount 40, other 32 × `o` | `1d37e6f1f4345d7155da5496cb9ae8c78c96cd59a5bec3811a86df60b3b05845` |
+| that claim key named, amount 40, debited 0, `lastAuth` zeros, other 32 × `o` | `725b8e0c81ba17043e79ad9b9bfd63dd480978250cf5fa1743256bbd129c7d06` |
 | the empty node | `cdc584763ad39ba2a4ccb81f5881cc4be79b35a7477d942dc6a1373855a2cf77` |
 | a tree of keys `80 61`, `80 62`, `80 63`, content 32 × `a`/`b`/`c`, amounts 0, 10, 20 | root `77daa51552afbf35fb6d35b147c7ec1a123c0e129ee6b7264eb38d3775a5f0f4`, sum 30 |
+
+### Owned leaves
+
+Claimable (`0x02`) and hold (`0x03`) leaves are owned (design § 8; PG033, PG034, PG036, PG039–PG041): lowered only by
+their owner's authorization, each listing the credits of its period. Code: `program::Authorization`, `program::owned`
+(`ledger/program/Owner.h`).
+
+**Content.** An owned leaf's `contentHash` is `H("pp-ledger/owned-leaf/v1" ‖ u64 debited ‖ Bytes32 lastAuth ‖ u64
+creditedBefore ‖ Bytes32 creditsRoot ‖ Bytes32 content)`: `debited` its lowering so far, `lastAuth` the id of the last
+authorization applied (zeros before the first), `creditedBefore` its `amount + debited` before the period's credits,
+`creditsRoot` the root of its credit list, `content` the service's.
+
+**Credit list.** A tree in the format above whose leaves are the period's credits: key a credit id, content 32 zero
+bytes, amount the amount credited. Credit ids: `0x01 ‖ authorization id` (a payer's authorization), `0x02 ‖
+H("pp-ledger/deposit-id/v1" ‖ u64 vault ‖ u64 number)` (a vault's deposit), `0x80`–`0xFF` the service's own. Its
+total is derived, never stated: a path gives it, or the root **opened** one level, `u8 form ‖ …`: `0` the empty list;
+`1 ‖ LenBytes key ‖ Bytes32 content ‖ u64 amount` its one entry; `2 ‖ Bytes32 L ‖ u64 Lsum ‖ Bytes32 R ‖ u64 Rsum` the
+root's two children.
+
+**Salts.** A leaf's chain of states: `state_{p+1} = H("pp-ledger/salt-state/v1" ‖ state_p)`; its salt in period *p* is
+`H("pp-ledger/salt/v1" ‖ state_p)`.
+
+**Authorization.** Signed bytes: `"pp-ledger:leaf-debit" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenUtf8 domain ‖ LenBytes key ‖ u64
+prevDebited ‖ u64 decrease ‖ Bytes32 purpose ‖ ext area`. Carried: `u8 version (1) ‖` the fields from `series` ‖ `LenBytes
+signature` (`u8 alg ‖ bytes`, 1 = ML-DSA-65). The key is a claimable leaf's or a hold's; `decrease` > 0;
+`prevDebited + decrease` ≤ 2⁶³ − 1. Its **id** is `H("pp-ledger/leaf-debit-id/v1" ‖ signed bytes)`.
+
+**Credit purposes.** To a claimable leaf of the payee's key: `H("pp-ledger/credit/v1" ‖ u8 2 ‖ Bytes32 payeeId ‖ u64
+credited ‖ Bytes32 nonce)`; to a hold: `H("pp-ledger/credit/v1" ‖ u8 3 ‖ Bytes32 payerId ‖ Bytes32 payeeId ‖ u64
+expirySlot ‖ u64 credited ‖ Bytes32 nonce)`.
+
+**Consent.** A payee's key signs `"pp-ledger:credit-check" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenBytes creditId`; a delegation
+is `"pp-ledger:credit-consent" ‖ 00 ‖ u8 1 ‖ u64 series ‖ LenBytes delegatePublicKey ‖ u64 expirySlot`.
+
+Known answers (`src/program/test/test_owner.cpp`, computed apart from the code):
+
+| Input | Output (hex) |
+|---|---|
+| leaf statement: the claim key above, amount 40, debited 5, `lastAuth` 32 × `l`, other 32 × `o` | `df81ea46418061e430800e3c3ee0b79897ade6f7f495bd8a16f7187b1e0f71ea` |
+| hold key, salt 32 × `s`, payer 32 × `p`, payee 32 × `q`, expiry 1000 | `0376e909061ff399601213897c03725db09c8b0f76189c38109251bd0d26c9858b` |
+| owned content: debited 5, `lastAuth` 32 × `l`, creditedBefore 30, root 32 × `r`, content 32 × `c` | `a555271121d141deff9bb0df7a9df31a888937050bddd1ab3d4f3559f42fa5e9` |
+| next state of 32 × `x` | `71dcecae3cbabeae670b7b5d03158ec3174e4f53a63992f1fb6f855d63368de2` |
+| salt of state 32 × `x` | `39e5cc25fbda626cd0bb6c85c3f5a4abb1a8f795b5e4eb1dca35d12f6bcf1415` |
+| credit purpose to claim, payee 32 × `q`, credited 70, nonce 32 × `n` | `8be3061605fcf4963fdf55c528c6842fbba0c2f05e480f8f482c0d309f0f433a` |
+| credit purpose to hold, payer `p`, payee `q`, expiry 1000, credited 70, nonce `n` | `b1e35099b5f30c2f9edcbdf79a323cd01066b1b747df2b2236a76744a35b6865` |
+| deposit credit id, vault 9, number 3 | `02b669961c1f2d3de716a6e6a8692ae14bcd9627fb85ed06e104f59d3de027b1f6` |
+| authorization id: series 4, domain `example:balance`, the claim key, prevDebited 5, decrease 20, purpose 32 × `u`, no ext | `a8ad8fa2eeb61c55dc9047e04788491341ad7f1842abaa7bddab576d543b1f07` |
 
 ### The series
 

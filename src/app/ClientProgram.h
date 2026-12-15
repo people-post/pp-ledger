@@ -62,6 +62,8 @@ private:
   std::string contentHash_;
   std::string namesLeaf_;
   uint64_t leafAmount_{0};
+  uint64_t leafDebited_{0};
+  std::string leafLastAuth_;
   std::string leafOther_;
   std::string out_;
   // tree
@@ -97,6 +99,8 @@ private:
   std::string statementFile_;
   std::string holdsKey_;
   uint64_t holdsAmount_{0};
+  uint64_t holdsDebited_{0};
+  std::string holdsLastAuth_;
   std::string holdsOther_;
   uint64_t deposit_{0};
   uint64_t challenge_{0};
