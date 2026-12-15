@@ -521,7 +521,7 @@ runs. The chain tests run the same code with the clock moved.
 ## PG033 — No leaf is lowered without its owner
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-14)  
 **Decision:** A statement naming a leaf also states `debited`, the leaf's total lowering so far, which only grows. A
 leaf's owner (the key that rebuilds its key) lowers it by signing an authorization: the series, the leaf, `prevDebited`,
 `decrease` and a `purpose`. An owned leaf's `contentHash` commits to its `debited` and to `lastAuth`, the hash of the last authorization
@@ -553,7 +553,7 @@ first); a size cap on answers (an answer the honest holder can't give would slas
 ## PG034 — A hold leaf has two owners
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-14)  
 **Decision:** A leaf kind `0x03`, a hold: `H(tag ‖ salt ‖ payerId ‖ payeeId ‖ u64 expirySlot)`, the amount a payer set
 aside for a payee. The payee's authorization lowers it at any time (a capture). The payer's lowers it only in a period
 that starts after `expirySlot` (a release), read from the series' terms and the statement's period. On a slash the
@@ -569,7 +569,7 @@ two statements as one entry); a release with no signature after expiry (the hold
 ## PG035 — A vault holds money that leaves only as its owners ask
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-14)  
 **Decision:** A fifth program, the vault: money held for others in `held`, linked to a series and its bond. It comes
 in from anyone (`deposit`, with a reference that hides, and commits to, the Account ID of the leaf owner it is for)
 and leaves only as:
@@ -615,7 +615,7 @@ authorization again).
 ## PG036 — A balance is held to in every later period
 
 **Date:** 2026-12-14  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-14)  
 **Decision:** An owned leaf's salt changes each period by a chain, `salt_{p+1} = H("pp-ledger/salt/v1" ‖ salt_p)`. A
 `holds` challenge of an owned leaf may name a **target** period later than its statement's, still in the series'
 ring, with the statement's salt and the owner's ids (for a hold, both parties' and the expiry). The ledger derives the
@@ -664,7 +664,7 @@ second clock).
 ## PG038 — A slash settles on a commitment its owners had time to check
 
 **Date:** 2026-12-14  
-**Status:** Proposed; bounded rollback and the challenger's share decided by Hongwei, 2026-12-14  
+**Status:** Accepted (Hongwei, 2026-12-14; bounded rollback and the challenger's share his decisions)  
 **Decision:** A bond's terms gain `checkWindow` (at least a network minimum): how long the holders of its series'
 leaves have to check a commitment. A challenge is timely when opened within `checkWindow` of the commitment it holds
 the holder to. A slash, for any fault, pays the prover's share at once (at most a network maximum) and marks the bond
