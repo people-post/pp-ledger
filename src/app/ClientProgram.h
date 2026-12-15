@@ -114,5 +114,7 @@ private:
   std::string claimKey_;
   std::string claimPub_;
   uint64_t to_{0};
+  std::string holdPayee_;
+  uint64_t holdExpiry_{0};
   std::string contentOf_;
 };

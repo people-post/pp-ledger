@@ -323,6 +323,66 @@ TEST(BondTest, AClaimIsPaidOnceFromAnAccountOrWithTheKey) {
   EXPECT_EQ(s.w.state(kNew).storage.at("claimed").size(), 1u) << "a bit a leaf";
 }
 
+TEST(BondTest, AHoldIsClaimedByItsPayer) {
+  Scene s;
+  // A hold the claimant paid into for the other key's account, beside the standard leaves (PG034).
+  const std::string payer = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string payee = utl::accountIdOf(s.otherKey.publicKey);
+  const Leaf hold{Leaf::holdKey(s.salt, payer, payee, 5'000), bytes32('h'), 500};
+  const Tree t = Scene::tree({s.claimLeaf(s.otherKey.publicKey, 500), hold, s.statementLeaf(s.first)});
+  ASSERT_EQ(s.commit(t, 1), "");
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = s.statement(5, bytes32('a'));
+  slash.second = s.statement(5, bytes32('b'));
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.settle(), "");
+  const uint64_t pot = 8'997;
+
+  distribution::Claim claim;
+  claim.form = distribution::ClaimForm::Account;
+  claim.salt = s.salt;
+  claim.kind = Leaf::KIND_HOLD;
+  claim.payeeId = payee;
+  claim.expirySlot = 5'000;
+  claim.contentHash = hold.contentHash;
+  claim.amount = 500;
+  claim.path = t.path(Scene::indexOf(t, hold));
+  auto read = distribution::Claim::decode(claim.encode());
+  ASSERT_TRUE(read.isOk()) << read.error().message;
+  EXPECT_EQ(read.value().payeeId, payee);
+  EXPECT_EQ(read.value().expirySlot, 5'000u);
+
+  // The payee's key rebuilds another key: the hold isn't theirs to claim.
+  distribution::Claim byPayee = claim;
+  byPayee.form = distribution::ClaimForm::Key;
+  byPayee.publicKey = s.otherKey.publicKey;
+  byPayee.destination = kElsewhere;
+  byPayee.signature = std::string(1, '\x01') +
+                      utl::mlDsaSign(s.otherKey.privateKey,
+                                     distribution::Claim::signedBytes("test-net", kNew, byPayee.path.index, kElsewhere))
+                          .value();
+  EXPECT_TRUE(has(s.w.call(kProver, kNew, distribution::M_CLAIM, byPayee.encode()), "not in"));
+  // Another expiry rebuilds another key.
+  s.w.signedKeys = {s.claimantKey.publicKey};
+  distribution::Claim later = claim;
+  later.expirySlot = 5'001;
+  EXPECT_TRUE(has(s.w.call(kClaimant, kNew, distribution::M_CLAIM, later.encode()), "not in"));
+  // As a plain claim, the payer's key names no leaf.
+  distribution::Claim plain = claim;
+  plain.kind = Leaf::KIND_CLAIM;
+  EXPECT_TRUE(has(s.w.call(kClaimant, kNew, distribution::M_CLAIM, plain.encode()), "not in"));
+  ASSERT_EQ(s.w.call(kClaimant, kNew, distribution::M_CLAIM, claim.encode()), "");
+  EXPECT_EQ(s.w.balance(kClaimant), static_cast<int64_t>(pot * 500 / 1'000));
+  EXPECT_TRUE(has(s.w.call(kClaimant, kNew, distribution::M_CLAIM, claim.encode()), "was claimed"));
+
+  // A claim of another kind doesn't read.
+  std::string bytes = claim.encode();
+  bytes[2 + 32] = 0x01;
+  EXPECT_FALSE(distribution::Claim::decode(bytes).isOk());
+}
+
 TEST(BondTest, AMissedCommitmentIsSlashedOnceItsGraceIsFinal) {
   Scene s;
   ASSERT_EQ(s.commit(s.standard(), 1), "");

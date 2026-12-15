@@ -431,6 +431,8 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   claim_.cmd->add_option("--claim-key", claimKey_, "Or: claim with this key file, paid to --to");
   claim_.cmd->add_option("--claim-pub", claimPub_, "With --claim-key: its public key (default: the .pub beside it)");
   claim_.cmd->add_option("--to", to_, "With --claim-key: the account paid");
+  claim_.cmd->add_option("--hold-payee", holdPayee_, "A hold, claimed by its payer: the payee's Account ID (hex)");
+  claim_.cmd->add_option("--hold-expiry", holdExpiry_, "With --hold-payee: the hold's expiry slot");
 }
 
 void ProgramCommands::addSendOptions(Send& send, const std::string& fromHelp) {
@@ -919,7 +921,19 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     } else {
       return fail("give --key-index N (one of the signer's keys) or --claim-key FILE");
     }
-    const auto index = indexOf(tree.value(), prog::Leaf::claimKey(c.salt, utl::accountIdOf(publicKey)));
+    if (!holdPayee_.empty()) {
+      auto payee = hexArg(holdPayee_, 32, "--hold-payee");
+      if (!payee) {
+        return fail(payee.error().message);
+      }
+      c.kind = prog::Leaf::KIND_HOLD;
+      c.payeeId = payee.value();
+      c.expirySlot = holdExpiry_;
+    }
+    const std::string claimant = utl::accountIdOf(publicKey);
+    const auto index = indexOf(tree.value(), c.kind == prog::Leaf::KIND_HOLD
+                                                 ? prog::Leaf::holdKey(c.salt, claimant, c.payeeId, c.expirySlot)
+                                                 : prog::Leaf::claimKey(c.salt, claimant));
     if (!index) {
       return fail("the tree has no leaf for that key and salt");
     }
