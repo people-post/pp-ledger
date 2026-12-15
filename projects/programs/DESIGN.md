@@ -428,8 +428,11 @@ Money locked against faults, in `held`.
   its period or an earlier one. A late challenge, unanswered, slashes and is paid from the bond alone (its prover's
   share to its opener if it is the challenge the slash names, and for a `holds` challenge of an owned leaf the
   credits the leaf lost: the statement's `amount + debited` less the leaf's in the last good commitment, which the
-  challenger shows present there, paid at `settle` to the leaf's owner, whose account the challenge opens the key
-  to (the salt and the owner's ids); a leaf absent proves nothing, as an emptied account needn't keep one, and a
+  challenger shows present there, set aside at `settle` for the leaf's owner: the Account ID the challenge opens
+  the key to (the salt and the owner's ids), whose holder may have no ledger account. The bond keeps a record of
+  the Account ID and the amount, claimed as a claimable leaf is ([§ 9.5](#95-distribution)): from a ledger account
+  holding that key, or with the key, a destination and its signature; what is unclaimed when the bond ends is
+  recycled with it. A leaf absent proves nothing, as an emptied account needn't keep one, and a
   service's own leaf has no owner to pay), but never moves the last good commitment back: so what a
   slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
   window first, the remainder as their `held` pots. A tree deeper than a shard is split into one distribution per

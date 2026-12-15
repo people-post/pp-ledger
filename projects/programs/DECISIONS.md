@@ -677,8 +677,9 @@ commitment is the newest with no timely challenge left unanswered against its pe
 drains the vault and makes the distributions from it. A late challenge, unanswered, slashes and is paid from the bond
 alone, its prover's share (to its opener, if it is the challenge the slash names) and, for `holds` of an owned leaf,
 the credits the leaf lost (the statement's `amount + debited` less the leaf's in the last good commitment, shown
-present there by the challenger; an absent leaf proves nothing, since an emptied account needn't keep one), paid at
-`settle` to the leaf's owner, whose account the challenge opens the key to, but never moves the last good commitment
+present there by the challenger; an absent leaf proves nothing, since an emptied account needn't keep one), set
+aside at `settle` for the Account ID the challenge opens the leaf's key to and claimed as a claimable leaf is (from
+a ledger account holding that key, or with the key and a destination), but never moves the last good commitment
 back. This
 amends the slash for every bond.  
 **Rationale:** The last good commitment decides who gets all the money, so it must be one its owners had time to
