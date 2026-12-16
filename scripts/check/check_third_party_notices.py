@@ -15,9 +15,11 @@ object keyed by an id of the repository's choosing (other fields, such as notes 
     "path": "third_party/freetype", # where it sits, a string or a list (default: the key, beside UPSTREAM.json)
     "spdx": "FTL",                  # SPDX id; where the authors offer a choice, the one chosen
     "shipped": true,                # false: used only to build or test, never in a consumer's binary or package
-    "licence_files": ["third_party/freetype/LICENSE.TXT"],  # each one's text is in the section, unchanged
-    "fetched_in": "CMakeLists.txt", # a fetched component (it has no path): the file, from the repository's root,
-                                    # whose FetchContent_Declare fetches it; a list when several files do
+    "licence_files": ["third_party/freetype/LICENSE.TXT"],  # each one's text is in the section, unchanged; "f:3-20"
+                                    # quotes lines 3 to 20 of f (a notice that lives in a source file's header)
+    "fetched_in": "CMakeLists.txt", # a fetched component: the file, from the repository's root, whose
+                                    # FetchContent_Declare fetches it; a list when several files do. It needs no
+                                    # path, but may have one when it is vendored as well
     "tag": "v1.14.0"                # a fetched component: its GIT_TAG (or URL), as those files have it
   }
 
@@ -28,7 +30,7 @@ file's text:
   - **Version:** 2.13.3 (tag `VER-2-13-3`)      starts with the entry's version
   - **Source:** https://...
   - **Licence:** `FTL` (FreeType offers FTL or GPL-2.0; pp uses FTL)   the code is the entry's spdx
-  - **In this repository:** `third_party/freetype`                     the entry's (first) path or fetched_in
+  - **In this repository:** `third_party/freetype`                     the entry's (first) path, else fetched_in
   - **Changed by pp:** no                                              what pp changed, or where its patches are
 
 The check fails when: a component has no section, or a section no component; a field disagrees with UPSTREAM.json;
@@ -73,6 +75,25 @@ def read_text(path):
     return path.read_bytes().decode("utf-8", errors="replace").replace("\r\n", "\n").rstrip("\n")
 
 
+LINES = re.compile(r"^(?P<file>.+):(?P<first>\d+)-(?P<last>\d+)$")
+
+
+def licence_text(spec):
+    """A licence_files entry's text, or None when its file is gone: a whole file, or "file:first-last" (1-based)."""
+    m = LINES.match(spec)
+    path = ROOT / (m["file"] if m else spec)
+    if not path.is_file():
+        return None
+    text = read_text(path)
+    if not m:
+        return text
+    lines = text.split("\n")
+    first, last = int(m["first"]), int(m["last"])
+    if not 1 <= first <= last <= len(lines):
+        return None
+    return "\n".join(lines[first - 1 : last]).rstrip("\n")
+
+
 def components():
     found = {}
     for listing in ("UPSTREAM.json", "third_party/UPSTREAM.json"):
@@ -85,7 +106,7 @@ def components():
                     entry["version"] = entry["tag"]
                 fetched_in = entry.get("fetched_in") or []
                 entry["fetched"] = [fetched_in] if isinstance(fetched_in, str) else list(fetched_in)
-                if not entry["fetched"]:
+                if "path" in entry or not entry["fetched"]:
                     paths = entry.get("path", (base / key).as_posix())
                     entry["paths"] = [paths] if isinstance(paths, str) else list(paths)
                 else:
@@ -190,7 +211,7 @@ def check():
             errors.append(f"'{name}': the notices say version {fields['Version']!r}, UPSTREAM.json {version!r}")
         if "Licence" in fields and code(fields["Licence"]) != entry.get("spdx"):
             errors.append(f"'{name}': the notices say licence {fields['Licence']!r}, UPSTREAM.json {entry.get('spdx')!r}")
-        where = (entry["fetched"] or entry["paths"] or [""])[0]
+        where = (entry["paths"] or entry["fetched"] or [""])[0]
         if "In this repository" in fields and code(fields["In this repository"]) != where:
             errors.append(f"'{name}': the notices say it sits at {fields['In this repository']!r}, UPSTREAM.json {where!r}")
         for fetched_in in entry["fetched"]:
@@ -202,16 +223,17 @@ def check():
             if not (ROOT / path).exists():
                 errors.append(f"'{name}': {path} is gone")
         files = entry.get("licence_files", [])
-        if entry.get("shipped") and not entry["fetched"] and not files:
+        if entry.get("shipped") and entry["paths"] and not files:
             errors.append(f"UPSTREAM.json '{key}' is shipped but lists no licence_files")
-        if entry.get("shipped") and entry["fetched"] and not section["blocks"]:
+        if entry.get("shipped") and not entry["paths"] and not section["blocks"]:
             errors.append(f"'{name}' is shipped but quotes no licence text")
         for file in files:
-            if not (ROOT / file).is_file():
-                errors.append(f"'{name}': licence file {file} is gone")
+            wanted = licence_text(file)
+            if wanted is None:
+                errors.append(f"'{name}': licence file {file} is gone (or has fewer lines)")
             elif file not in section["blocks"]:
                 errors.append(f"'{name}' lacks the text of {file} ('#### `{file}`' and a fenced block)")
-            elif section["blocks"][file] != read_text(ROOT / file):
+            elif section["blocks"][file] != wanted:
                 errors.append(f"'{name}': the quoted {file} differs from the file (quote it unchanged)")
         for file in section["blocks"]:
             if files and file not in files:
