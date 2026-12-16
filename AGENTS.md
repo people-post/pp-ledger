@@ -1,173 +1,95 @@
-# AGENTS.md
+# Agent guide for pp-ledger
 
-## Cursor Cloud specific instructions
+Read the [common agent guide](https://github.com/people-post/pp-specs/blob/main/agents/COMMON.md) first. This file adds
+what is specific to this repository.
 
-### Overview
+## What this repository is
 
-pp-ledger is a C++20 blockchain with **SlotCommittee** leader election (equal-weight
-top‑N stake committee under beacon authority; Ouroboros is a design reference only).
-Key binaries: `pp-beacon` (validator), `pp-relay` (trusted intermediary), `pp-miner`
-(block producer), `pp-client` (CLI), `pp-http` (HTTP API proxy). It builds with CMake.
-Optional Docker packaging uses `ubuntu:24.04` (same OS as CI) — see `Dockerfile` and
-`deploy/README.md`. See `README.md` for the full quick-start guide. Documentation map:
-[`docs/README.md`](docs/README.md). Work in progress lives in [`projects/`](projects/README.md)
-(design, decisions, phases; status only in each project's `CURRENT_STATE.md`).
+A C++20 ledger. Its blocks are made by a SlotCommittee (an equal-weight committee of the top stakes) under a beacon's
+authority. It builds the nodes `pp-beacon` (validator), `pp-relay` (between the beacon and miners) and `pp-miner`
+(block producer); the CLI `pp-client`; the HTTP proxy `pp-http`; and the library `pp::ledger` (`include/ledger/`),
+which a host builds against to run a ledger role or read the chain. It also holds the ledger's programs (series, bond,
+challenge, distribution) in `src/program/`. It owns no transport, crypto or user interface.
 
-**Nodes never serve or link HTTP.** `pp-beacon` / `pp-relay` / `pp-miner` speak only the ledger
-RPC (`include/ledger/client/Client.h` request types); cpp-httplib (pp-cpp-core's `pp::http`) is built only for `pp-http`
-and must never be linked into `pp_server`. Anything wanted over HTTP (REST, health, Prometheus
-`/metrics`) is a pp-http route that calls the node through `pp::Client`; host or container probes
-use `pp-client` (e.g. `pp-client --host-file <work dir>/listen.multiaddr health`). A new node
-capability = a new RPC request type + (if needed) a pp-http route. See
-[`docs/architecture/SERVER.md` § RPC requests](docs/architecture/SERVER.md#rpc-requests).
+## What it builds on
 
-**Cross-repo work** (pp-cpp-* dependencies, a host embedding a ledger role, role matrix): see [`docs/architecture/PLATFORM_INTEGRATION.md`](docs/architecture/PLATFORM_INTEGRATION.md).
+Pinned in `cmake/PpPins.cmake`, one release tag each:
 
-**Name directory / domains** (memorable `local@domain`, reserved-account domain ownership — design only): see [`docs/product/NAME_DIRECTORY.md`](docs/product/NAME_DIRECTORY.md).
+- **pp-cpp-common:** the runtime, Value/Meta/JSON, logging, `Roe`, serialization.
+- **pp-cpp-crypto:** sodium, ML-KEM and ML-DSA, SHA-256.
+- **pp-cpp-amp:** the links the ledger RPC runs on. Amp is transport only; RPC and sync stay here
+  ([docs/contracts/AMP_TRANSPORT.md](docs/contracts/AMP_TRANSPORT.md)).
+- **pp-cpp-core:** for the apps only: the card (`pp-client`) and `pp::http` (`pp-http`).
+- **pp-cpp-third-party:** googletest, for the tests.
 
-### System dependencies
+CLI11 is vendored in `src/cli` and left as it came. To build against a checkout: `-DPP_CPP_AMP_SOURCE_DIR=…` (one
+repository), `-DPP_CPP_AMP_GIT_TAG=…` (one tag) or `-DPP_SIBLINGS_DIR=..` (all from sibling checkouts); see
+[PLATFORM_INTEGRATION.md § Dependencies](docs/architecture/PLATFORM_INTEGRATION.md#dependencies).
 
-The following **system packages** must be present (pre-installed in the VM snapshot):
+## Docs
 
-- `build-essential`, `g++` (GCC 13+)
-- `cmake` (3.15+)
-- `libstdc++-14-dev` (required for Clang to link against libstdc++)
-- `clang-tidy` (linter)
+- [docs/README.md](docs/README.md): the map. `docs/` is in tiers: `architecture/`, `contracts/` (normative bytes and
+  APIs), `product/`, `ops/`, `print/`.
+- [projects/README.md](projects/README.md): work in flight, each with `DESIGN.md`, `DECISIONS.md` and its status in
+  `CURRENT_STATE.md`.
+- Read first: [FOLDER_DEPENDENCY.md](docs/architecture/FOLDER_DEPENDENCY.md) (which folder may use which),
+  [WIRE_SCHEMA.md](docs/contracts/WIRE_SCHEMA.md) (every byte format),
+  [TESTING.md](docs/architecture/TESTING.md) and [TEST_STRATEGY.md](docs/ops/TEST_STRATEGY.md) (the test tiers and
+  purpose ids), [RELEASE.md](docs/ops/RELEASE.md) (branches and tags).
 
-Value/Meta JSON IO lives in **pp-cpp-common** (`common/Value.h`, `common/io/Json.h`). Shared foundation, crypto and networking come from **pp-cpp-common**, **pp-cpp-crypto** and **pp-cpp-amp** via CMake FetchContent, each pinned to a release tag in `cmake/PpPins.cmake` (with **pp-cpp-core** for the apps and **pp-cpp-third-party**'s googletest for the tests). Amp is required for fleet networking — see [docs/contracts/AMP_TRANSPORT.md](docs/contracts/AMP_TRANSPORT.md); it is transport-only, ledger RPC/sync stay in this repo. Overrides: `-DPP_CPP_AMP_SOURCE_DIR=…` (one repository from a checkout), `-DPP_CPP_AMP_GIT_TAG=…` (one tag), `-DPP_SIBLINGS_DIR=..` (all from sibling checkouts); [docs/architecture/PLATFORM_INTEGRATION.md § Dependencies](docs/architecture/PLATFORM_INTEGRATION.md#dependencies). Do not install `nlohmann-json3-dev` or `libsodium-dev` for this project.
-
-### Build
-
-Both Clang (default `c++`) and GCC (`g++`) are supported. Use `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` to generate `compile_commands.json` for clang-tidy:
-
-```bash
-cd /workspace
-mkdir -p build && cd build
-cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ..
-make -j$(nproc)
-```
-
-- `PP_LEDGER_BUILD_HTTP` (default OFF): Build the HTTP API server (pp-http).
-- `PP_LEDGER_BUILD_APPS` (ON at top level): Build `pp-beacon`, `pp-relay`, `pp-miner`, `pp-client`.
-- `PP_LEDGER_BUILD_TESTS` (ON at top level): Build and enable ctest.
-- `PP_LEDGER_WARNINGS_AS_ERRORS` (ON at top level): `-Werror` / `/WX` on pp-ledger's own targets.
-
-### Lint
-
-**Formatting:** the whole tree is clang-formatted with the root `.clang-format` (the style the pp-cpp-* libraries share) by exactly **clang-format 23.1.5** (`pip install clang-format==23.1.5`; other versions format differently). Run `./scripts/check/check_format.sh --fix` before committing C/C++ (`CLANG_FORMAT=<binary>` picks the binary); CI's `format` job fails on any unformatted first-party file. Vendored code (`src/cli`) is left as it came.
-
-Run clang-tidy against project source files (requires `compile_commands.json` from the build):
+## Build, test and checks
 
 ```bash
-cd /workspace
-clang-tidy -p build src/common/**/*.cpp src/consensus/*.cpp src/ledger/*.cpp \
- src/network/*.cpp src/chain/*.cpp src/server/*.cpp src/client/*.cpp src/app/*.cpp
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ctest --test-dir build -j8
 ```
 
-The `.clang-tidy` config at the repo root enables bugprone, clang-analyzer, performance, and select modernize checks. Vendored code under `src/{http,cli}` is excluded via the header filter.
+Options: `PP_LEDGER_BUILD_APPS` and `PP_LEDGER_BUILD_TESTS` (on at the top level), `PP_LEDGER_BUILD_HTTP` (off; builds
+`pp-http`), `PP_LEDGER_WARNINGS_AS_ERRORS` (on at the top level). The multi-process smoke suites (L0, L1, late join,
+image and more) run from `scripts/test/pp_ledger_local_test.sh` ([TEST_STRATEGY.md](docs/ops/TEST_STRATEGY.md));
+the `PP_LEDGER_SMOKE_*_PORT` variables move its ports when the defaults are taken
+([SETUP.md § Default ports](docs/ops/SETUP.md#default-ports)).
 
-### Tests
+Before a pull request, the checks CI runs (`.github/workflows/build-project.yml`):
 
-Doctrine + purpose catalog: [docs/architecture/TESTING.md](docs/architecture/TESTING.md), [docs/ops/TEST_STRATEGY.md](docs/ops/TEST_STRATEGY.md).
+- `scripts/check/check_format.sh` (`--fix` to apply), with exactly clang-format 23.1.5 (`CLANG_FORMAT=<binary>` picks
+  it; other versions format differently);
+- `scripts/check/check_dashboard.sh`, `scripts/check/check_common_cmake_copies.sh` and
+  `scripts/check/check_includes.sh`.
 
-```bash
-cd /workspace/build && ctest --output-on-failure
-# or:
-./scripts/ci-build.sh --test
-```
+CI then builds and tests on Linux, macOS and Windows, and builds the consumer in `cmake/consumers/library`. A draft, or
+a pull request that changes no platform file, builds Linux only, so leave the draft before trusting the other two. The
+one required check is `required`. `.clang-tidy` is there for a local `clang-tidy -p build`; CI doesn't run it.
 
-Multi-process smoke (L0 / L1 / LATEJOIN):
+## Rules here
 
-```bash
-./scripts/test/pp_ledger_local_test.sh run --suite unit
-./scripts/test/pp_ledger_local_test.sh run --suite l0
-./scripts/test/pp_ledger_local_test.sh run --suite smoke --down   # l0 + l1 + latejoin, one network
-```
+- **Nodes never serve or link HTTP.** The beacon, relay and miner speak only the ledger RPC; cpp-httplib is for
+  `pp-http` alone. A new node capability is a new RPC request type, plus a `pp-http` route if HTTP needs it
+  ([SERVER.md § RPC requests](docs/architecture/SERVER.md#rpc-requests)).
+- **The include layout is checked:** public headers are `include/ledger/<folder>/X.h`, private ones `src/<folder>/X.h`.
+  A program (`src/program`) reaches the ledger only through `program::Host` and includes only the stored formats.
+  `check_includes.sh` enforces both, and holds Amp to its supported surface.
+- **Formats:** what WIRE_SCHEMA, LEDGER_STORAGE and the other `docs/contracts/` describe is the chain's history. A
+  released format changes only by a new version of itself, and a network's config must keep validating.
+- **Two kinds of tags.** `vX.Y.Z` is a product release, cut from `release/X.Y` by the maintainers. `lib-vX.Y.Z` is a
+  library pin, tagged on `main` on the merge commit of a green pull request. Library consumers pin `lib-v*`; a
+  `release/*` branch pins only a library a release contains ([RELEASE.md](docs/ops/RELEASE.md)).
+- **Every compiler is strict.** Warnings are errors everywhere, and Apple clang and MSVC refuse things GCC accepts
+  (an unused private field, POSIX names such as `getpid`).
+- **A `Roe` holds its value.** A reference bound to `getAccount(id).value()` dangles once the temporary `Roe` goes;
+  keep the `Roe` in a named variable.
+- **Code style:** everything in `pp::`; files and classes CamelCase, functions camelCase, private members end in `_`;
+  one class per file; expected failures return `Roe`.
 
-See [docs/ops/TEST_STRATEGY.md](docs/ops/TEST_STRATEGY.md) for purpose IDs and script map.
-Multi-process smoke (L0 / L1 / LATEJOIN) is green on localhost OsUdp. L0 fail-fast layers: PIDs → beacon RPC → miner RPC;
-artifacts under `build/test-smoke/artifacts/` on failure.
+## Common tasks
 
-### Running the network
-
-Prefer the smoke harness for local fleets:
-
-```bash
-./scripts/test/pp_ledger_local_test.sh up
-./scripts/test/pp_ledger_local_test.sh status
-./scripts/test/pp_ledger_local_test.sh clear
-```
-
-Manual bring-up gotchas (see also [docs/contracts/AMP_TRANSPORT.md](docs/contracts/AMP_TRANSPORT.md)):
-
-- **Beacon must be initialized first** with `--init`. After that, run without `--init` to start.
-- Peer dialing uses **ADP multiaddrs** (`/ip4/.../udp/.../adp/2/p2p/<peer-id>`), not host:port alone. Each server logs `AMP ledger listener: ...` on start — copy that into relay `beacon`, miner `beacons[]`, and `pp-client --host`.
-- **Miner config** requires `"keys"` (array of key-file paths) and `"beacons"` (array of multiaddr strings or `{host,port,peerId}` objects).
-- Slot leader election is probabilistic; empty slots are normal. Smoke L1 uses short slots + tx inject; registered miners, the delivery window and heartbeats keep the tip moving, so no forced leader is needed.
-
-#### Relay server
-
-The **relay server** (`pp-relay`) sits between the beacon and miners. Start with:
-
-```bash
-./app/pp-relay -d relay1
-```
-
-Config example (multiaddr form):
-
-```json
-{
-  "port": 8519,
-  "keys": ["keys/amp-identity.txt"],
-  "beacon": "/ip4/127.0.0.1/udp/8517/adp/2/p2p/<beacon-peer-id>"
-}
-```
-
-#### Manual test network
-
-```bash
-cd /workspace/build
-
-# 1. Initialize beacon
-./app/pp-beacon -d test-manual/beacon --init
-
-# 2. Start beacon; copy AMP ledger listener multiaddr from logs
-./app/pp-beacon -d test-manual/beacon &
-
-# 3. Create miner key and config (beacons[] = relay or beacon multiaddr)
-mkdir -p test-manual/miner1
-./app/pp-client keygen | tee /tmp/keygen.out
-grep 'Private key' /tmp/keygen.out | sed 's/.*: *//' | tr -d ' \n' > test-manual/miner1/key.txt
-cat > test-manual/miner1/config.json << 'EOF'
-{
-  "minerId": 1,
-  "keys": ["key.txt"],
-  "host": "127.0.0.1",
-  "port": 8518,
-  "beacons": ["/ip4/127.0.0.1/udp/8517/adp/2/p2p/<beacon-peer-id>"]
-}
-EOF
-
-# 4. Start miner
-./app/pp-miner -d test-manual/miner1 &
-
-# 5. HTTP API (optional; needs ADP multiaddrs)
-./app/pp-http --port 8080 \
-  --beacon '/ip4/127.0.0.1/udp/8517/adp/2/p2p/<beacon-peer-id>' \
-  --miner '/ip4/127.0.0.1/udp/8518/adp/2/p2p/<miner-peer-id>' &
-```
-
-### Default ports
-
-| Service | Port (dogfood) | Smoke harness |
-|---------|----------------|---------------|
-| Beacon  | 8517 | 8617 |
-| Relay   | 8519 | 8622 |
-| Miner   | 8518 | 8618+ |
-| HTTP API| 8080 | 8680 |
-
-Image smoke: `./scripts/test/pp_ledger_local_test.sh run --suite image` (`deploy/compose.yml` + `deploy/init.sh`; own subnet, host ports 285xx / 28080).
-
-### HTTP API routes
-
-Routes are prefixed with `/api/` (e.g. `/api/beacon/state`, `/api/miner/status`). The README lists routes without this prefix — add `/api/` when using curl.
+| Task | Where to look |
+|------|---------------|
+| Change a byte format | [WIRE_SCHEMA.md](docs/contracts/WIRE_SCHEMA.md) or [LEDGER_STORAGE.md](docs/contracts/LEDGER_STORAGE.md), with its decision in the owning project |
+| Add a node RPC | `include/ledger/client/Client.h`, [SERVER.md § RPC requests](docs/architecture/SERVER.md#rpc-requests) |
+| Add a `pp-client` command | `src/app/`, [OPERATION_FILE.md](docs/contracts/OPERATION_FILE.md) for multi-signature ones |
+| Change a program | `src/program/`, `include/ledger/program/`, [projects/programs](projects/programs/) |
+| Run a network by hand | [docs/ops/SETUP.md](docs/ops/SETUP.md) |
+| Add a smoke check | `scripts/test/`, [TEST_STRATEGY.md](docs/ops/TEST_STRATEGY.md) |
+| Add a node metric | [NODE_METRICS.md](docs/contracts/NODE_METRICS.md), then `check_dashboard.sh` |
+| Move a pin | `cmake/PpPins.cmake` |
+| Release | [docs/ops/RELEASE.md](docs/ops/RELEASE.md) |

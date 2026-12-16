@@ -291,6 +291,21 @@ JSON
 
 ---
 
+## Default ports
+
+| Service | A node's default | Smoke harness (`PP_LEDGER_SMOKE_*_PORT`) | Image smoke (host ports) |
+|---------|------------------|------------------------------------------|--------------------------|
+| Beacon  | 8517 | 8617 (`BEACON`) | 28517 |
+| Relay   | 8519 | 8622, then 8623 and 8624 (`RELAY`, `RELAY2`, `RELAY3`) | 28519 |
+| Miner   | 8518 | 8618 and up (`MINER_BASE`) | 28518 |
+| pp-http | 8080 | 8680 (`HTTP`) | 28080 |
+
+Give a relay its own port when it shares a host with a beacon or a miner. The smoke harness
+(`scripts/test/pp_ledger_local_test.sh up`, `status`, `clear`) runs a whole network on localhost; the image smoke
+runs `deploy/compose.yml` on its own subnet.
+
+---
+
 ## Configuration Reference
 
 See [CONFIGURATION.md](CONFIGURATION.md) — every field of `init-config.json` and
