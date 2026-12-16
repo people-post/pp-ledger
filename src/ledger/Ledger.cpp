@@ -652,6 +652,12 @@ Ledger::Roe<void> Ledger::mount(const std::string& workDir) {
     return Error("Failed to mount VolumeStore: " + mountResult.error().message);
   }
 
+  // Before anything reads blocks as this build's format: data of another format is refused whole, untouched.
+  if (auto format = checkBlockFormat(); !format) {
+    store_.close();
+    return format;
+  }
+
   log().info << "Ledger mounted successfully at " << workDir_ << " with startingBlockId=" << meta_.startingBlockId
              << ", nextBlockId=" << getNextBlockId();
 
@@ -662,6 +668,35 @@ Ledger::Roe<void> Ledger::mount(const std::string& workDir) {
     }
   }
 
+  return {};
+}
+
+Ledger::Roe<void> Ledger::checkBlockFormat() const {
+  if (store_.getBlockCount() == 0) {
+    return {};
+  }
+  // Every block of a ledger is of one format (blocks are not migrated): the first one tells.
+  auto bytes = store_.readBlock(0);
+  if (!bytes) {
+    return Error("Failed to read the first stored block of " + workDir_ + ": " + bytes.error().message);
+  }
+  auto rawBlock = utl::binaryUnpack<Ledger::RawBlock>(bytes.value());
+  if (!rawBlock) {
+    return Error("Failed to deserialize the first stored block of " + workDir_ + ": " + rawBlock.error().message);
+  }
+  std::istringstream iss(rawBlock.value().data, std::ios::binary);
+  InputArchive ar(iss);
+  uint16_t version = 0;
+  ar & version;
+  if (ar.failed()) {
+    return Error("Failed to read the block format of " + workDir_);
+  }
+  if (version != Block::CURRENT_VERSION) {
+    return Error(E_BLOCK_FORMAT, "The ledger at " + workDir_ + " holds blocks of format " + std::to_string(version) +
+                                     "; this build reads format " + std::to_string(Block::CURRENT_VERSION) +
+                                     " only. Its files are left as they are: a network moves to a new block format "
+                                     "only by a new genesis (docs/ops/RELEASE.md § Formats by library version)");
+  }
   return {};
 }
 
