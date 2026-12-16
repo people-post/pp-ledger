@@ -3,7 +3,7 @@
 ## AW001 — One read for transfers to an account, final blocks only
 
 **Date:** 2026-12-16
-**Status:** Proposed
+**Status:** Accepted (Hongwei, 2026-12-16)
 **Decision:** A ledger request, `TX_TO_ACCOUNT` (3006), served by every node on the low-priority lane: transfers to
 one account in final blocks from a height on, at most 1,000 blocks and a block's worth of bytes a reply, whole blocks
 ([WIRE_SCHEMA.md § Transfers to an account](../../docs/contracts/WIRE_SCHEMA.md#transfers-to-an-account)).
@@ -32,7 +32,7 @@ one account in final blocks from a height on, at most 1,000 blocks and a block's
 ## AW002 — pp-http serves it; `/api/chain/blocks` stays as it is
 
 **Date:** 2026-12-16
-**Status:** Proposed
+**Status:** Accepted (Hongwei, 2026-12-16)
 **Decision:** `GET /api/chain/accounts/{id}/transfers?from=&after=` returns the page as JSON: hashes and `meta` in
 hex, numbers as decimal strings, `null` where there is none ([SERVICE_API.md](../../docs/contracts/SERVICE_API.md)).
 `/api/chain/blocks` does not gain `meta`.
@@ -45,7 +45,7 @@ too (the first draft): left out, as above.
 ## AW003 — The shell paths
 
 **Date:** 2026-12-16
-**Status:** Proposed
+**Status:** Accepted (Hongwei, 2026-12-16)
 **Decision:** `pp-client op transfer` takes `--meta TEXT`, as `op batch` already does; `pp-client transfers-to
 --account A [--from H] [--after HASH]` prints one page as JSON.
 **Rationale:** An operator can pay with a reference, and read what an account was paid, without an app.
