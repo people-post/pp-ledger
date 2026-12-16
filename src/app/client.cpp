@@ -1057,6 +1057,17 @@ int main(int argc, char* argv[]) {
   producers_cmd->add_option("--from", producersFrom, "First block")->default_val(1);
   producers_cmd->add_option("--to", producersTo, "Block after the last (0: the tip)")->default_val(0);
 
+  auto* transfers_to_cmd = app.add_subcommand(
+      "transfers-to",
+      "Transfers to an account in final blocks from a height on, one page (use -b/--beacon or -m/--miner)");
+  uint64_t transfersToAccount = 0;
+  uint64_t transfersToFrom = 0;
+  std::string transfersToAfter;
+  transfers_to_cmd->add_option("--account", transfersToAccount, "The receiving account")->required();
+  transfers_to_cmd->add_option("--from", transfersToFrom, "First block to read")->default_val(0);
+  transfers_to_cmd->add_option("--after", transfersToAfter,
+                               "Hex hash of block --from - 1 as you hold it (the last page's lastHash)");
+
   auto* tx_cmd = app.add_subcommand("transaction", "Get transaction by chain index (use -b/--beacon or -m/--miner)");
   uint64_t tx_index = 0;
   tx_cmd->add_option("index", tx_index, "Transaction index (0-based)")->required();
@@ -1786,6 +1797,23 @@ int main(int argc, char* argv[]) {
     req.walletId = txs_walletId;
     req.beforeBlockId = txs_beforeBlockId;
     auto result = client.fetchTransactionsByWallet(req);
+    if (result) {
+      std::cout << pp::common::io::metaToJsonString(result.value().ltsToMeta(), 2) << "\n";
+    } else {
+      std::cerr << "Error: " << result.error().message << "\n";
+      exitCode = 1;
+    }
+  }
+  // Transfers to an account in final blocks, one page (projects/account-watch AW001)
+  else if (transfers_to_cmd->parsed()) {
+    pp::ledger::Client::TransfersToRequest req;
+    req.accountId = transfersToAccount;
+    req.fromHeight = transfersToFrom;
+    req.afterHash = transfersToAfter.empty() ? "" : pp::ledger::utl::hexDecode(transfersToAfter);
+    auto result = !transfersToAfter.empty() && req.afterHash.size() != 32
+                      ? pp::ledger::Client::Roe<pp::ledger::Client::TransfersToResponse>(pp::ledger::Client::Error(
+                            pp::ledger::Client::E_REQUEST_FAILED, "--after is the hex of a 32-byte block hash"))
+                      : client.fetchTransfersTo(req);
     if (result) {
       std::cout << pp::common::io::metaToJsonString(result.value().ltsToMeta(), 2) << "\n";
     } else {

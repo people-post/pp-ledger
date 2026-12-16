@@ -44,7 +44,9 @@ A service follows blocks in order and credits what it sees once it is final:
 Transfers are `T_DEFAULT` (any token; an issuer sending its own token issues it) and the native
 funding of a new account (`T_NEW_USER`). An account ended (`T_END_USER`, its renewal unpaid) leaves
 every balance to the recycle account. Fees and renewals move only native balances; no other record
-moves a balance.
+moves a balance while programs are off, as they are on every network so far. Once a network switches programs on
+([projects/programs](../../projects/programs/CURRENT_STATE.md)), program calls move balances too, and these routes do
+not list them yet.
 
 ## Routes
 
@@ -80,6 +82,27 @@ above, read first.
 ### `GET /api/chain/accounts/{id}`
 
 `{id, balances: {tokenId: amount}}` in the relay's tip state.
+
+### `GET /api/chain/accounts/{id}/transfers?from={height}&after={hash}`
+
+The transfers to account `id` in **final** blocks from `from` on: what a service reads to count what it was paid
+([WIRE_SCHEMA.md § Transfers to an account](WIRE_SCHEMA.md#transfers-to-an-account)). One page of at most 1,000
+blocks; read again from `nextHeight` with `after` set to `lastHash`. `after` (hex) is the hash of block `from - 1` as
+the service holds it; leave it out only on a first read. To count only from now on, read `status` and start at its
+`finalizedHeight + 1`: the first page is empty and its `nextHeight` and `lastHash` are the cursor. `from` may be at
+most the relay's tip + 1.
+
+| Field | Meaning |
+|-------|---------|
+| `networkId`, `genesisHash` | The chain the relay follows; check both against the network's announcement on every page (`genesisHash` `null`: the node does not hold block 0 — a miner started from a checkpoint; a relay always holds it — so follow nothing from it) |
+| `finalizedHeight` | The highest final block; `null` before any (then nothing is read) |
+| `rewound` | `true`: the relay's block `from - 1` is not `after`. Nothing is read: walk back, and stop crediting for a person to look if it is at or below a height you took as final (§ Following the chain) |
+| `transfers` | `{height, index, type, tokenId, from, amount, fee, meta}`, block by block in record order: each `T_DEFAULT` to the account (any token) and the `T_NEW_USER` that opened it. `(height, index)` names a transfer; count each once. `meta` is hex, as its sender signed it |
+| `nextHeight`, `lastHash` | The next block to read, and the hash of the one before it (`null` at 0): the next page's `from` and `after` |
+
+Nothing above `finalizedHeight` is read, so a transfer listed here is final, and it moved its amount: a block holds
+no record that failed (§ Transfers to an account). The stop signs of § Following the chain still hold (read `status`
+beside it). A transfer's `meta` is listed here only, not in `/api/chain/blocks`.
 
 ## Compatibility
 

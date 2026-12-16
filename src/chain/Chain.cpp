@@ -521,6 +521,109 @@ Chain::Roe<std::vector<Ledger::Record>> Chain::findTransactionsByWalletId(uint64
   return out;
 }
 
+Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::TransfersToRequest& request) const {
+  Client::TransfersToResponse out;
+  out.networkId = getNetworkId();
+  out.nextHeight = request.fromHeight;
+  const auto& ledger = txContext_.ledger;
+  if (ledger.getStartingBlockId() == 0 && ledger.getNextBlockId() > 0) {
+    auto genesis = ledger.readBlock(0);
+    if (!genesis) {
+      return Error(E_BLOCK_NOT_FOUND, "Block 0 cannot be read: " + genesis.error().message);
+    }
+    out.genesisHash = genesis.value().hash;
+  }
+  auto finalized = finalizedHeight();
+  if (!finalized) {
+    return finalized.error();
+  }
+  if (finalized.value()) {
+    out.hasFinalized = true;
+    out.finalizedHeight = *finalized.value();
+  }
+
+  // The reader's last block: the same here, or the chain differs below where it reads.
+  if (request.fromHeight > 0) {
+    const uint64_t below = request.fromHeight - 1;
+    if (below < ledger.getStartingBlockId() || below >= ledger.getNextBlockId()) {
+      return Error(E_BLOCK_NOT_FOUND, "Block " + std::to_string(below) + " is not held here (blocks " +
+                                          std::to_string(ledger.getStartingBlockId()) + " to " +
+                                          std::to_string(ledger.getNextBlockId()) + ")");
+    }
+    auto read = ledger.readBlock(below);
+    if (!read) {
+      return Error(E_BLOCK_NOT_FOUND, "Block " + std::to_string(below) + " cannot be read: " + read.error().message);
+    }
+    if (!request.afterHash.empty() && request.afterHash != read.value().hash) {
+      out.rewound = true;
+      return out;
+    }
+    out.lastHash = read.value().hash;
+  } else if (!request.afterHash.empty()) {
+    return Error(E_INVALID_ARGUMENT, "A read from block 0 names no block before it");
+  }
+  if (!out.hasFinalized || request.fromHeight > out.finalizedHeight) {
+    return out;
+  }
+  if (request.fromHeight < ledger.getStartingBlockId()) {
+    return Error(E_BLOCK_NOT_FOUND,
+                 "This node holds blocks from " + std::to_string(ledger.getStartingBlockId()) + " on");
+  }
+
+  // Final blocks only, whole blocks a page, within what one block may take (B034).
+  const uint64_t end = std::min(out.finalizedHeight + 1, request.fromHeight + Client::kMaxTransfersToBlocks);
+  size_t bytes = 0;
+  for (uint64_t height = request.fromHeight; height < end; ++height) {
+    auto read = ledger.readBlock(height);
+    if (!read) {
+      return Error(E_BLOCK_NOT_FOUND, "Block " + std::to_string(height) + " cannot be read: " + read.error().message);
+    }
+    const auto& records = read.value().block.records;
+    std::vector<Client::TransferTo> found;
+    size_t foundBytes = 0;
+    for (size_t i = 0; i < records.size(); ++i) {
+      const auto& record = records[i];
+      Client::TransferTo t;
+      if (record.type == Ledger::T_DEFAULT) {
+        auto tx = utl::binaryUnpack<Ledger::TxDefault>(record.data);
+        if (!tx || tx.value().toWalletId != request.accountId) {
+          continue;
+        }
+        t.tokenId = tx.value().tokenId;
+        t.fromAccountId = tx.value().fromWalletId;
+        t.amount = tx.value().amount;
+        t.fee = tx.value().fee;
+        t.meta = tx.value().meta;
+      } else if (record.type == Ledger::T_NEW_USER) {
+        auto tx = utl::binaryUnpack<Ledger::TxNewUser>(record.data);
+        if (!tx || tx.value().toWalletId != request.accountId) {
+          continue;
+        }
+        t.fromAccountId = tx.value().fromWalletId;
+        t.amount = tx.value().amount;
+        t.fee = tx.value().fee;
+        t.meta = tx.value().meta;
+      } else {
+        continue;
+      }
+      t.height = height;
+      t.index = i;
+      t.type = record.type;
+      foundBytes += t.meta.size() + 64;
+      found.push_back(std::move(t));
+    }
+    if (!out.transfers.empty() && bytes + foundBytes > chain_tx::kMaxBlockBytesCeiling) {
+      break;
+    }
+    bytes += foundBytes;
+    out.transfers.insert(out.transfers.end(), std::make_move_iterator(found.begin()),
+                         std::make_move_iterator(found.end()));
+    out.nextHeight = height + 1;
+    out.lastHash = read.value().hash;
+  }
+  return out;
+}
+
 Chain::Roe<Client::ProducerStatsResponse> Chain::producerStats(uint64_t fromBlockId, uint64_t toBlockId) const {
   const uint64_t first = std::max<uint64_t>(fromBlockId, 1);
   const uint64_t end = std::min(toBlockId, txContext_.ledger.getNextBlockId());

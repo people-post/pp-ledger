@@ -73,6 +73,14 @@ NodeCore::Roe<Client::ProducerStatsResponse> NodeCore::producerStats(uint64_t fr
   return result.value();
 }
 
+NodeCore::Roe<Client::TransfersToResponse> NodeCore::transfersTo(const Client::TransfersToRequest& request) const {
+  auto result = chain_.transfersTo(request);
+  if (!result) {
+    return Error(result.error().code, result.error().message);
+  }
+  return result.value();
+}
+
 NodeCore::Roe<std::vector<Ledger::Record>> NodeCore::findTransactionsByWalletId(uint64_t walletId,
                                                                                 uint64_t& ioBlockId) const {
   auto result = chain_.findTransactionsByWalletId(walletId, ioBlockId);

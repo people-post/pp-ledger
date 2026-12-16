@@ -313,6 +313,8 @@ std::string Client::requestTypeName(uint32_t type) {
       return "tx_get_by_index";
     case T_REQ_TX_PULL:
       return "tx_pull";
+    case T_REQ_TX_TO_ACCOUNT:
+      return "tx_to_account";
     default:
       return "type_" + std::to_string(type);
   }
@@ -514,6 +516,34 @@ Meta Client::TxGetByWalletResponse::ltsToMeta() const {
   Meta j;
   j.set("transactions", Meta::array(std::move(txs)));
   j.setUIntForJson("nextBlockId", nextBlockId);
+  return j;
+}
+
+Meta Client::TransfersToResponse::ltsToMeta() const {
+  std::vector<Meta::Value> list;
+  list.reserve(transfers.size());
+  for (const auto& t : transfers) {
+    Meta m;
+    m.setUIntForJson("height", t.height);
+    m.setUIntForJson("index", t.index);
+    m.set("type", std::string(t.type == Ledger::T_NEW_USER ? "new-account" : "transfer"));
+    m.setUIntForJson("tokenId", t.tokenId);
+    m.setUIntForJson("from", t.fromAccountId);
+    m.setUIntForJson("amount", t.amount);
+    m.setUIntForJson("fee", t.fee);
+    m.set("meta", utl::hexEncode(t.meta));
+    list.push_back(std::make_shared<Meta>(std::move(m)));
+  }
+  Meta j;
+  j.set("networkId", networkId);
+  j.set("genesisHash", utl::hexEncode(genesisHash));
+  if (hasFinalized) {
+    j.setUIntForJson("finalizedHeight", finalizedHeight);
+  }
+  j.set("rewound", rewound);
+  j.set("transfers", Meta::array(std::move(list)));
+  j.setUIntForJson("nextHeight", nextHeight);
+  j.set("lastHash", utl::hexEncode(lastHash));
   return j;
 }
 
@@ -888,6 +918,23 @@ Client::Roe<Client::ProducerStatsResponse> Client::fetchProducerStats(const Prod
   auto response = utl::binaryUnpack<ProducerStatsResponse>(result.value());
   if (!response) {
     return Error(E_INVALID_RESPONSE, "Failed to unpack producer stats: " + response.error().message);
+  }
+  return response.value();
+}
+
+Client::Roe<Client::TransfersToResponse> Client::fetchTransfersTo(const TransfersToRequest& request) {
+  log().debug << "Requesting transfers to " << request.accountId << " from block " << request.fromHeight;
+  auto result = sendRequest(T_REQ_TX_TO_ACCOUNT, utl::binaryPack(request), dataTimeout());
+  if (!result) {
+    return result.error();
+  }
+  auto response = utl::binaryUnpack<TransfersToResponse>(result.value());
+  if (!response) {
+    return Error(E_INVALID_RESPONSE, "Failed to unpack transfers to an account: " + response.error().message);
+  }
+  if (response.value().version != TransfersToResponse::VERSION) {
+    return Error(E_INVALID_RESPONSE, "Transfers to an account: a reply of version " +
+                                         std::to_string(response.value().version) + ", update needed");
   }
   return response.value();
 }

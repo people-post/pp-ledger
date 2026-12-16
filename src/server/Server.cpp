@@ -508,6 +508,7 @@ RequestQueue::Lane Server::laneFor(const uint32_t type) {
     case Client::T_REQ_TX_GET_BY_WALLET:
     case Client::T_REQ_TX_GET_BY_INDEX:
     case Client::T_REQ_PRODUCER_STATS:
+    case Client::T_REQ_TX_TO_ACCOUNT:
     case Client::T_REQ_ACCOUNT_PROOF:
     case Client::T_REQ_DOMAIN_GET:
     case Client::T_REQ_NAME_GET:
@@ -731,6 +732,21 @@ void Server::handleChainReads() {
       return Error(E_REQUEST, "Failed to count producers: " + stats.error().message);
     }
     return utl::binaryPack(stats.value());
+  });
+  handle(Client::T_REQ_TX_TO_ACCOUNT, [this](const Client::Request& request) -> Roe<std::string> {
+    auto req = utl::binaryUnpack<Client::TransfersToRequest>(request.payload);
+    if (!req) {
+      return Error(E_REQUEST, "Failed to deserialize request: " + req.error().message);
+    }
+    if (req.value().version != Client::TransfersToRequest::VERSION) {
+      return Error(E_REQUEST, "Transfers to an account: a request of version " + std::to_string(req.value().version) +
+                                  ", update needed");
+    }
+    auto found = core().transfersTo(req.value());
+    if (!found) {
+      return Error(E_REQUEST, "Failed to read transfers: " + found.error().message);
+    }
+    return utl::binaryPack(found.value());
   });
   handle(Client::T_REQ_TX_GET_BY_INDEX, [this](const Client::Request& request) -> Roe<std::string> {
     auto req = utl::binaryUnpack<Client::TxGetByIndexRequest>(request.payload);

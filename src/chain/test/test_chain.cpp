@@ -2612,6 +2612,99 @@ TEST_F(ChainComposeTest, Finality_ABlockKeepsTheBoundItWasCommittedUnder) {
   producer.setClockOverride(std::nullopt);
 }
 
+// account-watch AW001: transfers to one account, read from final blocks only, page by page, with the
+// chain's identity and a check that the reader's last block is still this chain's.
+TEST_F(ChainComposeTest, TransfersToAnAccountComeFromFinalBlocks) {
+  auto& producer = harness_.producer;
+  const std::string reference = "pp-pay/1:AAECAwQFBgcICQoLDA0ODw";
+  Ledger::Record paid = makeReserveTransfer(harness_, 100, 1);
+  {
+    auto tx = utl::binaryUnpack<Ledger::TxDefault>(paid.data).value();
+    tx.meta = reference;
+    paid = makeRecord(Ledger::T_DEFAULT, tx, harness_.reserveKey, harness_.chainConfig.networkId);
+  }
+  const Ledger::ChainNode block1 = makeNextBlockAtSlot(producer, harness_.genesis, 1, {paid});
+  ASSERT_TRUE(producer.addBlock(block1).isOk());
+  const Ledger::ChainNode block2 = makeNextBlockAtSlot(producer, block1, 5, {makeReserveTransfer(harness_, 7, 2)});
+  ASSERT_TRUE(producer.addBlock(block2).isOk());
+
+  auto read = [&](uint64_t account, uint64_t from, const std::string& after = "") {
+    Client::TransfersToRequest request;
+    request.accountId = account;
+    request.fromHeight = from;
+    request.afterHash = after;
+    auto page = producer.transfersTo(request);
+    EXPECT_TRUE(page.isOk()) << (page.isOk() ? "" : page.error().message);
+    return page.isOk() ? page.value() : Client::TransfersToResponse{};
+  };
+  auto plain = [](const Client::TransfersToResponse& page) {
+    std::vector<Client::TransferTo> out;
+    for (const auto& t : page.transfers) {
+      if (t.type == Ledger::T_DEFAULT) {
+        out.push_back(t);
+      }
+    }
+    return out;
+  };
+
+  producer.setClockOverride(harness_.genesis.block.finalAt - 1);
+  auto none = read(AccountBuffer::ID_FEE, 0);
+  EXPECT_FALSE(none.hasFinalized);
+  EXPECT_TRUE(none.transfers.empty()) << "nothing is final yet";
+  EXPECT_EQ(none.nextHeight, 0u);
+  EXPECT_EQ(none.networkId, harness_.chainConfig.networkId);
+  EXPECT_EQ(none.genesisHash, harness_.genesis.hash);
+
+  producer.setClockOverride(block1.block.finalAt);
+  ASSERT_EQ(producer.finalizedHeight().value(), std::optional<uint64_t>(1));
+  auto first = read(AccountBuffer::ID_FEE, 0);
+  EXPECT_EQ(first.finalizedHeight, 1u);
+  auto transfers = plain(first);
+  ASSERT_EQ(transfers.size(), 1u) << "block 2 is not final";
+  EXPECT_EQ(transfers[0].height, 1u);
+  EXPECT_EQ(block1.block.records.at(transfers[0].index).data, paid.data) << "the record it names";
+  EXPECT_EQ(transfers[0].fromAccountId, AccountBuffer::ID_RESERVE);
+  EXPECT_EQ(transfers[0].amount, 100u);
+  EXPECT_EQ(transfers[0].fee, 1u);
+  EXPECT_EQ(transfers[0].meta, reference) << "the meta as signed";
+  EXPECT_EQ(first.nextHeight, 2u);
+  EXPECT_EQ(first.lastHash, block1.hash);
+
+  auto waiting = read(AccountBuffer::ID_FEE, first.nextHeight, first.lastHash);
+  EXPECT_FALSE(waiting.rewound);
+  EXPECT_TRUE(waiting.transfers.empty());
+  EXPECT_EQ(waiting.nextHeight, 2u) << "the same place, until block 2 is final";
+  EXPECT_EQ(waiting.lastHash, block1.hash);
+  auto start = read(AccountBuffer::ID_FEE, first.finalizedHeight + 1);
+  EXPECT_TRUE(start.transfers.empty()) << "a reader starting at the final height reads nothing yet";
+  EXPECT_EQ(start.finalizedHeight, 1u);
+  EXPECT_EQ(start.nextHeight, 2u);
+  EXPECT_EQ(start.lastHash, block1.hash) << "its cursor from the first read";
+
+  producer.setClockOverride(block2.block.finalAt);
+  auto next = read(AccountBuffer::ID_FEE, first.nextHeight, first.lastHash);
+  transfers = plain(next);
+  ASSERT_EQ(transfers.size(), 1u);
+  EXPECT_EQ(transfers[0].height, 2u);
+  EXPECT_EQ(transfers[0].amount, 7u);
+  EXPECT_TRUE(transfers[0].meta.empty());
+  EXPECT_EQ(next.nextHeight, 3u);
+  EXPECT_EQ(next.lastHash, block2.hash);
+
+  EXPECT_TRUE(plain(read(AccountBuffer::ID_RECYCLE, 0)).empty()) << "only transfers to the account asked";
+  auto otherChain = read(AccountBuffer::ID_FEE, 2, std::string(32, 'x'));
+  EXPECT_TRUE(otherChain.rewound) << "the reader's block 1 is not this chain's";
+  EXPECT_TRUE(otherChain.transfers.empty());
+
+  Client::TransfersToRequest beforeGenesis;
+  beforeGenesis.accountId = AccountBuffer::ID_FEE;
+  beforeGenesis.afterHash = block1.hash;
+  EXPECT_FALSE(producer.transfersTo(beforeGenesis).isOk()) << "no block before block 0";
+  beforeGenesis.fromHeight = 10;
+  EXPECT_FALSE(producer.transfersTo(beforeGenesis).isOk()) << "block 9 is not held";
+  producer.setClockOverride(std::nullopt);
+}
+
 // FN007: a block's finalAt is checked as its state root is — another value is refused, whatever its
 // hash says.
 // The elected leader is public; only its account's keys make its block. A block for its slot that

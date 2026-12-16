@@ -187,6 +187,7 @@ OpCommands::OpCommands(CLI::App& app) {
   transfer_.cmd->add_option("--to", to_, "Receiving account")->required();
   transfer_.cmd->add_option("--amount", amount_, "Amount")->required();
   transfer_.cmd->add_option("--token", tokenId_, "Token id (0: the native token)");
+  transfer_.cmd->add_option("--meta", meta_, "Text the transfer carries (e.g. a payment's reference), as given");
   addCreateOptions(transfer_, true);
 
   batch_.cmd = op_->add_subcommand("batch", "Create a batch: several transfers from one account, signed together");
@@ -550,7 +551,7 @@ int OpCommands::runCreate(const Create& create, pp::ledger::Client* client) {
 
   pp::Roe<op::Operation> built = pp::Error("unknown op command");
   if (&create == &transfer_) {
-    built = op::transfer(common, to_, amount_, create.fee, tokenId_);
+    built = op::transfer(common, to_, amount_, create.fee, tokenId_, meta_);
   } else if (&create == &batch_) {
     auto payments = readPayments(paymentsFile_);
     if (!payments) {
