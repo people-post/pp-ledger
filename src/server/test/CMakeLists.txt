@@ -61,3 +61,8 @@ gtest_discover_tests(test_role_runner PROPERTIES TIMEOUT 60)
 add_executable(test_miner_programs test_miner_programs.cpp)
 target_link_libraries(test_miner_programs PRIVATE pp_server pp_testing GTest::gtest_main)
 gtest_discover_tests(test_miner_programs)
+
+# Blocks of another format are refused at mount and left as they are (docs/ops/RELEASE.md).
+add_executable(test_block_format test_block_format.cpp)
+target_link_libraries(test_block_format PRIVATE pp_server pp_testing GTest::gtest_main)
+gtest_discover_tests(test_block_format)

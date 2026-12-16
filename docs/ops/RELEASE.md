@@ -128,9 +128,30 @@ What each release writes and reads. A row changes in the PR that changes the for
 | Key card (`.ppcard`, `pp-card`; pp-client) | pp-specs [CARD](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/CARD.md) | 1 | 1; the earlier `pp-ledger-apps-keycard` 1 and `pp-relay-operator-request` 1, as keys their holders did not sign |
 | Certificate file (`.ppcert`, `pp-certificate`; pp-client) | pp-specs [FILES](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md) | 1, kind `beacon-certificate` | 1, kind `beacon-certificate` (submit-tx) |
 
-**On main since 2.0** (the next minor's column when it is cut): block header 11, genesis meta 16, account 6 (account
+**On main since 2.0** (the next minor's column when it is cut): block header 11, genesis meta 17, account 6 (account
 leaf v4), state export 5: the [program slot](../contracts/WIRE_SCHEMA.md#programs-records-24-and-25). Neither a
 ledger nor a state export made by 2.0 is read by it: a network on the next release starts afresh.
+
+### Formats by library version
+
+The chain formats each tag writes and reads. Each is read at its own version only: blocks are not migrated and a
+state export is not converted, so **a network moves to a new format only by a new genesis** (a fresh network, or
+[RE_GENESIS.md](RE_GENESIS.md) to carry its accounts). A node started on blocks of another format refuses at mount
+(`Ledger::E_BLOCK_FORMAT`, "holds blocks of format N") and leaves its files as they are; it neither loads nor removes
+them. A row changes in the PR that changes a format.
+
+| Tags | Block header | Account (leaf) | Genesis meta | State export | Beacon certificate |
+|------|--------------|----------------|--------------|--------------|--------------------|
+| `release/v1.8.1` | 9 | 4 (v2) | 14 | 3 | 2 |
+| `lib-v1.0.0` – `lib-v3.0.0`; `v2.0.0-rc.1` – `rc.4` (`release/2.0`) | 10 | 5 (v3) | 15 | 4 | 3 |
+| `lib-v4.0.0` | 11 | 6 (v4) | 16 | 5 | 3 |
+| `lib-v4.1.0` on | 11 | 6 (v4) | 17 | 5 | 3 |
+
+The store under them (volume, file and index headers, version 1) is the same in every row; only what the blocks hold
+differs.
+
+`lib-v4.1.0` changed the genesis meta in a minor: a genesis written by `lib-v4.0.0` is not read by `lib-v4.1.0` on
+(no network was made on it). From here on a stored or wire format changes only with a library major (`lib-vX.0.0`).
 
 Networks ([RL009](../../projects/release/DECISIONS.md#rl009--three-networks-devnet-testnet-then-mainnet-long-after)):
 the public ones. Every release runs on the testnet before mainnet. (The devnet is ours: dev images, reset at will, not

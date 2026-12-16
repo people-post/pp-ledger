@@ -2,8 +2,9 @@
 
 Canonical description of the live account ledger and block/transaction wire
 format. This document matches the code under `src/ledger/` and `src/chain/`.
-There is **no backward compatibility** with earlier block versions; operators
-must re-init work directories after schema bumps.
+There is **no backward compatibility** with earlier block versions: a network moves to a new format only by a new
+genesis, and a node started on blocks of another format refuses them and leaves them as they are. The formats by
+library tag: [RELEASE.md § Formats by library version](../ops/RELEASE.md#formats-by-library-version).
 
 Related: [DESIGN.md](../product/DESIGN.md) (product overview), [LEDGER_STORAGE.md](LEDGER_STORAGE.md)
 (on-disk volumes), [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md) (RPC / STATUS),

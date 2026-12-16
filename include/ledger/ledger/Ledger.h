@@ -436,6 +436,13 @@ public:
   struct Error : RoeErrorBase {
     using RoeErrorBase::RoeErrorBase;
   };
+  /**
+   * mount() found blocks of a format this build does not read (Block::CURRENT_VERSION). It
+   * refuses before reading further and leaves the files as they are: blocks are not migrated, a
+   * network moves to a new format only by a new genesis (docs/ops/RELEASE.md § Formats by library
+   * version).
+   */
+  constexpr static int32_t E_BLOCK_FORMAT = 1;
 
   template <typename T>
   using Roe = ResultOrError<T, Error>;
@@ -708,6 +715,8 @@ private:
 
   bool loadIndex();
   bool saveIndex();
+  /** E_BLOCK_FORMAT unless the first stored block is of Block::CURRENT_VERSION. */
+  Roe<void> checkBlockFormat() const;
   Roe<void> cleanupData();
 };
 
