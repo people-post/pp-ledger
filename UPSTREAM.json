@@ -1,0 +1,19 @@
+{
+  "cli11": {
+    "name": "CLI11",
+    "version": "2.6.2",
+    "path": "src/cli",
+    "spdx": "BSD-3-Clause",
+    "shipped": true,
+    "licence_files": ["src/cli/LICENSE"],
+    "notes": "Upstream's include/CLI and src/Precompile.cpp at tag v2.6.2, unchanged; pp adds src/cli/CMakeLists.txt and src/cli/cli11.hpp."
+  },
+  "googletest": {
+    "name": "GoogleTest",
+    "version": "1.14.0",
+    "tag": "v1.14.0",
+    "spdx": "BSD-3-Clause",
+    "shipped": false,
+    "fetched_in": "cmake/consumers/library/CMakeLists.txt"
+  }
+}

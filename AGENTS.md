@@ -54,7 +54,9 @@ Before a pull request, the checks CI runs (`.github/workflows/build-project.yml`
 - `scripts/check/check_format.sh` (`--fix` to apply), with exactly clang-format 23.1.5 (`CLANG_FORMAT=<binary>` picks
   it; other versions format differently);
 - `scripts/check/check_dashboard.sh`, `scripts/check/check_common_cmake_copies.sh` and
-  `scripts/check/check_includes.sh`.
+  `scripts/check/check_includes.sh`;
+- `python3 scripts/check/check_third_party_notices.py` (pp-cpp-common's, copied unchanged): `THIRD_PARTY_NOTICES.md`
+  in step with `UPSTREAM.json` and what the build fetches.
 
 CI then builds and tests on Linux, macOS and Windows, and builds the consumer in `cmake/consumers/library`. A draft, or
 a pull request that changes no platform file, builds Linux only, so leave the draft before trusting the other two. The
@@ -92,4 +94,5 @@ one required check is `required`. `.clang-tidy` is there for a local `clang-tidy
 | Add a smoke check | `scripts/test/`, [TEST_STRATEGY.md](docs/ops/TEST_STRATEGY.md) |
 | Add a node metric | [NODE_METRICS.md](docs/contracts/NODE_METRICS.md), then `check_dashboard.sh` |
 | Move a pin | `cmake/PpPins.cmake` |
+| Vendor or fetch third-party code | `UPSTREAM.json` and `THIRD_PARTY_NOTICES.md` in the same pull request |
 | Release | [docs/ops/RELEASE.md](docs/ops/RELEASE.md) |
