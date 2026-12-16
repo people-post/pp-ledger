@@ -67,7 +67,9 @@ still ships only on a tested pp-ledger release.
 ## RL006 — A live chain is read forever; rules change at a signed epoch
 
 **Date:** 2026-11-24
-**Status:** Accepted (Hongwei, 2026-11-24): the mechanism is built before 2.0.0.
+**Status:** Accepted (Hongwei, 2026-11-24): the mechanism is built before 2.0.0. The testnet launches on the `lib-v4`
+line instead ([RL014](#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off)): the mechanism is built before
+that launch.
 **Decision:** From the network that launches on 2.0.0 on — the testnet
 ([RL010](#rl010--the-testnet-is-live-the-freeze-starts-at-its-launch)) — every release reads and verifies every block
 that network, and every later one, made, with the rules it was made under. A consensus change ships in a release that knows both rules and switches on at
@@ -113,7 +115,8 @@ pushes the candidate and release tags, reviews backport PRs and records the go /
 | **testnet** | Users trying the chain before the real thing; operators practising; the soak | Candidates first, then releases | Rarely: only at a critical failure ([RL010](#rl010--the-testnet-is-live-the-freeze-starts-at-its-launch)) | Worthless, handed out by hand ([RL012](#rl012--testnet-tokens-by-hand-from-an-onboarding-account)) |
 | **mainnet** | The real chain | Releases only, after the testnet ran them | Never (re-genesis is an emergency) | Real |
 
-The testnet launches on 2.0.0 and runs for a noticeable time before mainnet: mainnet launches only when the go-ahead
+The testnet launches on 2.0.0 (the `lib-v4` line since
+[RL014](#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off)) and runs for a noticeable time before mainnet: mainnet launches only when the go-ahead
 criteria hold ([RL011](#rl011--mainnet-launches-when-the-testnet-met-its-go-ahead-criteria)), on the release of that
 day, with a genesis and keys of its own. Every release reaches the testnet before mainnet. Where the networks run is
 infrastructure's (Leo's): the devnet apart from the two public networks.
@@ -133,7 +136,8 @@ first, testnet beside it later (the upgrade path first tried on real value).
 ## RL010 — The testnet is live: the freeze starts at its launch
 
 **Date:** 2026-11-27
-**Status:** Accepted (Hongwei, 2026-11-27).
+**Status:** Accepted (Hongwei, 2026-11-27). It launches on the `lib-v4` line, not 2.0.0
+([RL014](#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off)).
 **Decision:** The testnet is the first live network: from its launch on 2.0.0 the chain format is frozen (RL006), a
 consensus change switches on at a signed epoch, and every release reads every block it made. It is reset only at a
 critical failure the network cannot otherwise survive (keys lost or stolen with no recovery, a consensus failure with
@@ -192,3 +196,25 @@ product candidate: images and a release issue for an API change. And a product r
 (protocol, activation epochs, operator notes), which a library version does not describe.
 **Alternatives:** One version line (library users wait for product releases, every library change forces one); a
 repo for the library (it shares its code and tests with the nodes, and a repo is born only for a second user).
+
+## RL014 — The testnet launches on the lib-v4 line, programs off
+
+**Date:** 2026-12-16
+**Status:** Accepted (Hongwei, 2026-12-16). Replaces "on 2.0.0" in RL006, RL009 and RL010; the rest of them stands.
+**Decision:**
+- **The testnet launches on the `lib-v4` line** (block header 11, account 6, genesis meta 17, state export 5;
+  [RELEASE.md § Formats by library version](../../docs/ops/RELEASE.md#formats-by-library-version)), with no program
+  switched on. Its chain formats are frozen from its launch (RL006, RL010). The product release it launches on is
+  numbered later, by the release owner, above 2.0.0; `release/2.0` (block 10) gets no testnet. The devnet starts afresh now on the current `lib-v4`, programs off.
+- **Programs are switched on, on any public network, only once the program phases are finished and their formats
+  settled** ([projects/programs PHASES](../programs/PHASES.md)): pg8, a `T_CONFIG` at an epoch after every node runs a
+  library that has them. Switching them on needs no new genesis.
+- **Once a program is on, its formats change only as a consensus change:** a release reads both versions, and the new
+  one is written from an epoch the genesis quorum signs (RL006). A format changed in place would leave the network's
+  recorded calls unverifiable on replay, its program accounts' storage misread and signed statements refused.
+**Rationale:** 2.0.0's candidates are block 10, which the current library does not read (a format change is a new
+genesis); a testnet launched on them would need a re-genesis before its first upgrade. The remaining program phases
+change program formats only, not the chain's, so the testnet can launch before them and switch programs on later by
+config alone.
+**Alternatives:** Launch on 2.0.0 (block 10: the testnet would start on a line nothing builds on); wait for the
+programs (a launch held on work that does not touch the chain's formats).

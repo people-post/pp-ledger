@@ -19,15 +19,15 @@ Order of work only; status in [CURRENT_STATE.md](CURRENT_STATE.md).
       `/metrics` as `pp_ledger_build_info`; [NODE_METRICS.md](../../docs/contracts/NODE_METRICS.md#build-identity)), so
       operators and the mixed-version tests see who runs what
 - [ ] Frozen chains: a chain made by each release (blocks, a checkpoint, the node files) kept in the repo; every later
-      release loads, replays and verifies it in ctest. The first is made by 2.0.0's candidate
+      release loads, replays and verifies it in ctest. The first is made by the testnet launch release's candidate
 - [ ] Mixed versions: a smoke with the last release's image and the candidate's binaries in one network (relay and
       miners new, beacon old, and the reverse); in the release issue's list from 2.1 on
 
 ## R3 — Rule activation
 
 Its own project (design first): a signed record naming new rules and their epoch, nodes that refuse to pass an
-activation they do not know, replay by each block's rules, and the smokes. Before 2.0.0, which the testnet launches
-on ([RL006](DECISIONS.md#rl006--a-live-chain-is-read-forever-rules-change-at-a-signed-epoch),
+activation they do not know, replay by each block's rules, and the smokes. Before the testnet launches, on the `lib-v4` line
+([RL014](DECISIONS.md#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off), [RL006](DECISIONS.md#rl006--a-live-chain-is-read-forever-rules-change-at-a-signed-epoch),
 [RL010](DECISIONS.md#rl010--the-testnet-is-live-the-freeze-starts-at-its-launch)).
 
 ## R4 — Testnet launch
@@ -36,13 +36,18 @@ The networks: [RL009](DECISIONS.md#rl009--three-networks-devnet-testnet-then-mai
 
 - [ ] Runbook `docs/ops/NETWORK_LAUNCH.md`: the genesis key ceremony and its holders, `init-config.json`, the beacon's
       init, the first relays and miners, publishing the network id and genesis block hash; the same for both networks
-- [ ] Rehearsed on the devnet, from the 2.0.0 candidate
+- [ ] Rehearsed on the devnet, from the launch release's candidate
 - [ ] Hosting of the devnet and the public networks: infrastructure's (Leo), in a private repository
 - [ ] The testnet's onboarding account and how users ask for tokens
       ([RL012](DECISIONS.md#rl012--testnet-tokens-by-hand-from-an-onboarding-account))
 - [ ] The testnet's network card published; the apps and hosts pin it
 
 ## R5 — 2.0.0
+
+The release the testnet launches on. It is on the `lib-v4` line, numbered later by the release owner
+([RL014](DECISIONS.md#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off)): `release/2.0` and its
+candidates are block 10, which the `lib-v4` line does not read, so `release/2.0` gets no testnet. The number sorts
+above 2.0.0 (a host following the newest candidate image would otherwise take a 2.0.0 candidate).
 
 - [x] Miner producer keys: a miner host holds a producer key its account certifies, not the account's keys
       ([WIRE_SCHEMA § Miner producer keys](../../docs/contracts/WIRE_SCHEMA.md#miner-producer-keys))

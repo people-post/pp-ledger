@@ -49,7 +49,8 @@ What pp-ledger adds:
 
 Today a format change means a new network ([WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md): "no backward
 compatibility with earlier block versions"; [RE_GENESIS](../../docs/ops/RE_GENESIS.md)). That holds until the testnet
-launches on 2.0.0 ([RL010](DECISIONS.md#rl010--the-testnet-is-live-the-freeze-starts-at-its-launch)). From then, for it
+launches on the `lib-v4` line ([RL010](DECISIONS.md#rl010--the-testnet-is-live-the-freeze-starts-at-its-launch),
+[RL014](DECISIONS.md#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off)). From then, for it
 and for mainnet after it:
 - **Every block stays readable.** A node that joins from genesis replays every block with the rules it was made under,
   so each release keeps every earlier block and record version's reading and validation.
@@ -68,7 +69,8 @@ release's.
 ## Networks
 
 Three ([RL009](DECISIONS.md#rl009--three-networks-devnet-testnet-then-mainnet-long-after)): a **devnet** for us, reset at
-will, on dev images; a **testnet** for users and operators, launched first, on 2.0.0, and live from then on
+will, on dev images; a **testnet** for users and operators, launched first, on the `lib-v4` line with programs off
+([RL014](DECISIONS.md#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off)), and live from then on
 ([RL010](DECISIONS.md#rl010--the-testnet-is-live-the-freeze-starts-at-its-launch): the freeze, rule activation,
 a reset only at a critical failure); **mainnet**, launched after a long testnet run, once its go-ahead criteria hold
 ([RL011](DECISIONS.md#rl011--mainnet-launches-when-the-testnet-met-its-go-ahead-criteria)). Every release runs on the
