@@ -95,7 +95,7 @@ commit.
 
 Until a network runs on a release, the chain format may change freely (today's rule:
 [WIRE_SCHEMA.md](../contracts/WIRE_SCHEMA.md) — no backward compatibility, a new network). From the testnet's launch on
-2.0.0 on, for it and for mainnet after it
+the `lib-v4` line on ([§ Networks and formats](#networks-and-formats)), for it and for mainnet after it
 ([RL006](../../projects/release/DECISIONS.md#rl006--a-live-chain-is-read-forever-rules-change-at-a-signed-epoch),
 [RL010](../../projects/release/DECISIONS.md#rl010--the-testnet-is-live-the-freeze-starts-at-its-launch)):
 
@@ -153,13 +153,31 @@ differs.
 `lib-v4.1.0` changed the genesis meta in a minor: a genesis written by `lib-v4.0.0` is not read by `lib-v4.1.0` on
 (no network was made on it). From here on a stored or wire format changes only with a library major (`lib-vX.0.0`).
 
+### Networks and formats
+
+Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off)):
+
+- **The testnet launches on the `lib-v4` line** (the last row above), with no program switched on, and its chain
+  formats are frozen from then: a later release reads every block it made, and a consensus change switches on at a
+  signed epoch ([§ What a release may change](#what-a-release-may-change)). The product release it launches on is
+  numbered later; `release/2.0` (block 10) gets no testnet. Its number sorts above 2.0.0: a host that follows the newest
+  candidate image would otherwise take a 2.0.0 candidate, which is block 10 (or the hosts pin the image). The devnet
+  starts afresh on the current `lib-v4`, programs off.
+- **Programs are switched on, on any public network, only once the program phases are finished and their formats
+  settled** ([projects/programs PHASES](../../projects/programs/PHASES.md)). The phases left change program formats
+  only, not the chain's, so switching programs on needs no new genesis: every node first runs a library that has them
+  (a node refuses a config naming a program it does not have), then a `T_CONFIG` switches them on at an epoch.
+- **Once a program is on, its formats change only as a consensus change:** the release reads both versions, and the
+  new one is written from a signed epoch. Changed in place, a network's recorded calls would no longer verify on
+  replay, its program accounts' storage would be misread, and statements signed in the old form refused.
+
 Networks ([RL009](../../projects/release/DECISIONS.md#rl009--three-networks-devnet-testnet-then-mainnet-long-after)):
 the public ones. Every release runs on the testnet before mainnet. (The devnet is ours: dev images, reset at will, not
 listed.)
 
 | Network | Network id | Genesis block hash | Runs | Launched |
 |---------|------------|--------------------|------|----------|
-| testnet | | | | Not yet: on 2.0.0 ([projects/release PHASES § R4](../../projects/release/PHASES.md#r4--testnet-launch)) |
+| testnet | | | | Not yet: on the `lib-v4` line, programs off ([§ Networks and formats](#networks-and-formats); [projects/release PHASES § R4](../../projects/release/PHASES.md#r4--testnet-launch)) |
 | mainnet | | | | Not yet: after the testnet's run ([§ R6](../../projects/release/PHASES.md#r6--soak-then-mainnet)) |
 
 ## Release branches and backports
