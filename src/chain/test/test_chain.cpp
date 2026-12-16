@@ -2675,6 +2675,11 @@ TEST_F(ChainComposeTest, TransfersToAnAccountComeFromFinalBlocks) {
   EXPECT_TRUE(waiting.transfers.empty());
   EXPECT_EQ(waiting.nextHeight, 2u) << "the same place, until block 2 is final";
   EXPECT_EQ(waiting.lastHash, block1.hash);
+  auto start = read(AccountBuffer::ID_FEE, first.finalizedHeight + 1);
+  EXPECT_TRUE(start.transfers.empty()) << "a reader starting at the final height reads nothing yet";
+  EXPECT_EQ(start.finalizedHeight, 1u);
+  EXPECT_EQ(start.nextHeight, 2u);
+  EXPECT_EQ(start.lastHash, block1.hash) << "its cursor from the first read";
 
   producer.setClockOverride(block2.block.finalAt);
   auto next = read(AccountBuffer::ID_FEE, first.nextHeight, first.lastHash);

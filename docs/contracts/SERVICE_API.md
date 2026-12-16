@@ -88,7 +88,9 @@ above, read first.
 The transfers to account `id` in **final** blocks from `from` on: what a service reads to count what it was paid
 ([WIRE_SCHEMA.md § Transfers to an account](WIRE_SCHEMA.md#transfers-to-an-account)). One page of at most 1,000
 blocks; read again from `nextHeight` with `after` set to `lastHash`. `after` (hex) is the hash of block `from - 1` as
-the service holds it; leave it out only on a first read.
+the service holds it; leave it out only on a first read. To count only from now on, read `status` and start at its
+`finalizedHeight + 1`: the first page is empty and its `nextHeight` and `lastHash` are the cursor. `from` may be at
+most the relay's tip + 1.
 
 | Field | Meaning |
 |-------|---------|
