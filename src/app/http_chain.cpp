@@ -106,8 +106,7 @@ Object blockJson(const pp::ledger::Ledger::ChainNode& node) {
   std::vector<Value> ended;
   for (size_t i = 0; i < b.records.size(); ++i) {
     const auto& record = b.records[i];
-    auto transfer = [&](const char* type, uint64_t tokenId, uint64_t from, uint64_t to, uint64_t amount, uint64_t fee,
-                        const std::string& meta) {
+    auto transfer = [&](const char* type, uint64_t tokenId, uint64_t from, uint64_t to, uint64_t amount, uint64_t fee) {
       Object t;
       t.set("index", dec(static_cast<uint64_t>(i)));
       t.set("type", std::string(type));
@@ -116,18 +115,17 @@ Object blockJson(const pp::ledger::Ledger::ChainNode& node) {
       t.set("to", dec(to));
       t.set("amount", dec(amount));
       t.set("fee", dec(fee));
-      t.set("meta", hex(meta));
       transfers.emplace_back(std::make_shared<Object>(t));
     };
     if (record.type == pp::ledger::Ledger::T_DEFAULT) {
       if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxDefault>(record.data)) {
         const auto& d = tx.value();
-        transfer("transfer", d.tokenId, d.fromWalletId, d.toWalletId, d.amount, d.fee, d.meta);
+        transfer("transfer", d.tokenId, d.fromWalletId, d.toWalletId, d.amount, d.fee);
       }
     } else if (record.type == pp::ledger::Ledger::T_NEW_USER) {
       if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxNewUser>(record.data)) {
         const auto& d = tx.value();
-        transfer("new-account", 0, d.fromWalletId, d.toWalletId, d.amount, d.fee, d.meta);
+        transfer("new-account", 0, d.fromWalletId, d.toWalletId, d.amount, d.fee);
       }
     } else if (record.type == pp::ledger::Ledger::T_END_USER) {
       if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxEndUser>(record.data)) {

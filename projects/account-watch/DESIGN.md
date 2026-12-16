@@ -19,9 +19,11 @@ Transfers to one account in final blocks, from a height on, a page at a time ([A
   and where to read next;
 - when the reader's last block is not the node's, the node answers `rewound` and reads nothing.
 
+Every transfer listed moved its amount: a block applies whole or is refused, so no record in a block failed.
+
 ## Around it
 
-- pp-http's `/api/chain/accounts/{id}/transfers` serves the same page as JSON, and the transfers of
-  `/api/chain/blocks` gain their `meta` ([AW002](DECISIONS.md#aw002--pp-http-serves-it-and-block-transfers-show-meta)).
+- pp-http's `/api/chain/accounts/{id}/transfers` serves the same page as JSON; `/api/chain/blocks` stays as it is
+  ([AW002](DECISIONS.md#aw002--pp-http-serves-it-apichainblocks-stays-as-it-is)).
 - `pp-client op transfer --meta` writes a transfer that carries a reference, and `pp-client transfers-to` reads a
   page from a shell ([AW003](DECISIONS.md#aw003--the-shell-paths)).

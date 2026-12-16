@@ -893,13 +893,17 @@ finalizedHeight ‖ bool rewound ‖ transfers ‖ u64 nextHeight ‖ Bytes last
 - **Which records:** a `T_DEFAULT` whose `toWalletId` is the account (any token), and the `T_NEW_USER` that opened it,
   in block order, then record order. `(height, index)` names a transfer: `index` is the record's position in its
   block. `meta` is the record's, as its sender signed it.
+- **Each moved its amount:** a block applies whole or is refused — a record that fails (balance, fee, window,
+  duplicate id, an ended or missing account) fails its block, and `stateRoot` commits to the result — so every listed
+  transfer moved `amount` from `fromAccountId` to the account and paid its `fee`.
 - **Final only:** blocks `[fromHeight, finalizedHeight]`, at most 1,000 (`kMaxTransfersToBlocks`) and a block's worth
   of bytes a reply, whole blocks. `nextHeight` is the next block to read and `lastHash` the hash of block
   `nextHeight - 1`: the next request's `fromHeight` and `afterHash`. With nothing final at or above `fromHeight`, the
   reply is empty and `nextHeight` is `fromHeight`.
 - **The chain:** `networkId` and `genesisHash` (block 0's hash; empty when the node holds the chain from a
-  checkpoint) name the chain read. When the node's block `fromHeight - 1` is not the one `afterHash` names, the reply
-  is `rewound` and reads nothing: the reader's chain and the node's differ below where it reads.
+  checkpoint, as a miner may and a relay never does) name the chain read. When the node's block `fromHeight - 1` is
+  not the one `afterHash` names, the reply is `rewound` and reads nothing: the reader's chain and the node's differ
+  below where it reads.
 - **Refused** for a block the node does not hold (before its first, or above its tip), and for `afterHash` with
   `fromHeight` 0.
 

@@ -29,16 +29,18 @@ one account in final blocks from a height on, at most 1,000 blocks and a block's
 - Read through `BLOCK_GET` block by block: a request a block, and no `meta` without decoding records in the reader.
 - Include blocks above the final height, marked: every reader would then need the rewind logic.
 
-## AW002 — pp-http serves it, and block transfers show `meta`
+## AW002 — pp-http serves it; `/api/chain/blocks` stays as it is
 
 **Date:** 2026-12-16
 **Status:** Proposed
 **Decision:** `GET /api/chain/accounts/{id}/transfers?from=&after=` returns the page as JSON: hashes and `meta` in
-hex, numbers as decimal strings, `null` where there is none. The transfers of `/api/chain/blocks` gain a `meta` field
-in hex ([SERVICE_API.md](../../docs/contracts/SERVICE_API.md)).
-**Rationale:** Anything over HTTP is a pp-http route over a node request; nodes never serve HTTP. Adding a field is
-within SERVICE_API's compatibility rule.
-**Alternatives:** `meta` as text: it is bytes, and a reference compares byte for byte.
+hex, numbers as decimal strings, `null` where there is none ([SERVICE_API.md](../../docs/contracts/SERVICE_API.md)).
+`/api/chain/blocks` does not gain `meta`.
+**Rationale:** Anything over HTTP is a pp-http route over a node request; nodes never serve HTTP. A reader that needs
+`meta` reads the account route. On the blocks route, `meta` (up to the network's limit, twice that in hex) on every
+transfer of up to 100 blocks would grow a released route's reply with nothing needing it.
+**Alternatives:** `meta` as text: it is bytes, and a reference compares byte for byte. `meta` in `/api/chain/blocks`
+too (the first draft): left out, as above.
 
 ## AW003 — The shell paths
 

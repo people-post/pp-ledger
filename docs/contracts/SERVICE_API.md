@@ -76,7 +76,7 @@ above, read first.
 | `height`, `hash`, `previousHash` | The block, and the one it links to |
 | `slot`, `timestamp` | Its slot, and its seal time (Unix seconds, just after the slot ends) |
 | `finalAt` | Unix seconds from which it is final |
-| `transfers` | `{index, type ("transfer" or "new-account"), tokenId, from, to, amount, fee, meta}` in record order; `index` is the record's position in the block; `meta` is the record's, hex |
+| `transfers` | `{index, type ("transfer" or "new-account"), tokenId, from, to, amount, fee}` in record order; `index` is the record's position in the block |
 | `ended` | `{index, account}`: accounts ended in it |
 
 ### `GET /api/chain/accounts/{id}`
@@ -92,14 +92,15 @@ the service holds it; leave it out only on a first read.
 
 | Field | Meaning |
 |-------|---------|
-| `networkId`, `genesisHash` | The chain the relay follows; check both against the network's announcement on every page (`genesisHash` `null`: the relay does not hold block 0, so follow nothing from it) |
+| `networkId`, `genesisHash` | The chain the relay follows; check both against the network's announcement on every page (`genesisHash` `null`: the node does not hold block 0 — a miner started from a checkpoint; a relay always holds it — so follow nothing from it) |
 | `finalizedHeight` | The highest final block; `null` before any (then nothing is read) |
 | `rewound` | `true`: the relay's block `from - 1` is not `after`. Nothing is read: walk back, and stop crediting for a person to look if it is at or below a height you took as final (§ Following the chain) |
 | `transfers` | `{height, index, type, tokenId, from, amount, fee, meta}`, block by block in record order: each `T_DEFAULT` to the account (any token) and the `T_NEW_USER` that opened it. `(height, index)` names a transfer; count each once. `meta` is hex, as its sender signed it |
 | `nextHeight`, `lastHash` | The next block to read, and the hash of the one before it (`null` at 0): the next page's `from` and `after` |
 
-Nothing above `finalizedHeight` is read, so a transfer listed here is final; the stop signs of § Following the chain
-still hold (read `status` beside it).
+Nothing above `finalizedHeight` is read, so a transfer listed here is final, and it moved its amount: a block holds
+no record that failed (§ Transfers to an account). The stop signs of § Following the chain still hold (read `status`
+beside it). A transfer's `meta` is listed here only, not in `/api/chain/blocks`.
 
 ## Compatibility
 
