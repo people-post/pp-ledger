@@ -61,7 +61,7 @@ beside it; the client opens one channel per request by the peer's dial key (`Reg
 on its link or after dialing it. None of Amp's internal headers (its `docs/HOST_API.md`) is
 included (`scripts/check/check_includes.sh`).
 
-**Ownership:** Amp supplies L1–L3 transport only (`LedgerRpcChannelPolicy` lives in this repo). Chain tip/range sync, checkpoints, and RPC codecs stay in pp-ledger — do not push ledger sync or BitTorrent-style piece swarm into Amp. See [pp-cpp-amp OWNERSHIP](https://github.com/people-post/pp-cpp-amp/blob/main/docs/OWNERSHIP.md).
+**Ownership:** Amp supplies L1–L3 transport only (`LedgerRpcChannelPolicy` lives in this repo). Chain tip/range sync, checkpoints, and RPC codecs stay in pp-ledger — do not push ledger sync or BitTorrent-style piece swarm into Amp. See [pp-cpp-amp OWNERSHIP](https://github.com/people-post/pp-cpp-amp/blob/main/docs/architecture/OWNERSHIP.md).
 
 ## Modules (pp-ledger)
 
@@ -169,6 +169,6 @@ pp-client -b -H '/ip4/127.0.0.1/udp/8517/adp/2/p2p/...' status
 ## Related
 
 - [LEDGER_TOPOLOGY.md](../architecture/LEDGER_TOPOLOGY.md) — network topology (uniform upstream, realization, sync)
-- pp-cpp-amp [KEEPALIVE.md](https://github.com/people-post/pp-cpp-amp/blob/main/docs/KEEPALIVE.md) — NAT link maintenance (v0.1.2+)
+- pp-cpp-amp [KEEPALIVE.md](https://github.com/people-post/pp-cpp-amp/blob/main/docs/architecture/KEEPALIVE.md) — NAT link maintenance (v0.1.2+)
 - pp-cpp-amp `MemoryDatagramIo::SetReorderWindow` — in-process datagram reorder (v0.1.3+)
 - Fleet integration (a ledger role on a host, a client app's): deferred to WS3+

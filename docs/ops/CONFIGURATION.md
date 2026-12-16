@@ -325,7 +325,7 @@ whether the buffer is large enough.
 ## `ampBudgets` (any role)
 
 What a stranger or a peer may make the node do: pp-cpp-amp's budgets (`PeerLinkBudgets`, its
-[TUNING.md § Budgets](https://github.com/people-post/pp-cpp-amp/blob/main/docs/TUNING.md#budgets-peerlinkconfigbudgets)).
+[TUNING.md § Budgets](https://github.com/people-post/pp-cpp-amp/blob/main/docs/ops/TUNING.md#budgets-peerlinkconfigbudgets)).
 Amp v8 turns them on everywhere; a standalone node runs a **serving node's** values — those a
 host gives a node serving many, which a hosted ledger runs under — so a standalone node and a
 hosted one behave alike. An object; each key absent keeps
