@@ -26,10 +26,15 @@
 # checkout there is fetched at its tag. Never in a packaged build (a release compiles its pinned tags). A local source
 # (PP_SIBLINGS_DIR, *_SOURCE_DIR) is the top-level build's choice: a list cannot set one.
 #
+# Fetch cache (pp-specs cpp-source-layout CS021): a machine keeps one mirror of each repository it fetches, in
+# PP_FETCH_CACHE (default: the user's cache folder, pp-fetch/; empty turns it off). A pin is cloned from the mirror, and
+# the network is used only to create a mirror or to fetch a tag it does not have yet. A packaged build may use it: a pin
+# is a tag, and the mirror holds the same commits.
+#
 # Several repositories in one build each carry a copy. Only the newest loaded defines the functions (PP_FETCH_PIN_REV);
 # raise it with every change here.
 
-set(_pp_fetch_pin_rev 2)
+set(_pp_fetch_pin_rev 3)
 get_property(_pp_fetch_pin_loaded GLOBAL PROPERTY PP_FETCH_PIN_REV)
 if(_pp_fetch_pin_loaded AND NOT _pp_fetch_pin_loaded LESS _pp_fetch_pin_rev)
   return()
@@ -58,6 +63,74 @@ endfunction()
 
 set(PP_SIBLINGS_DIR "" CACHE PATH
   "Sibling mode: build every pinned library from <dir>/<repo> instead of its tag (relative to the top-level source directory, e.g. ..)")
+
+# The default fetch cache: the user's cache folder (XDG_CACHE_HOME or ~/.cache; ~/Library/Caches; %LOCALAPPDATA%).
+function(_pp_fetch_cache_default out)
+  set(_base "")
+  if(WIN32 AND DEFINED ENV{LOCALAPPDATA})
+    set(_base "$ENV{LOCALAPPDATA}")
+  elseif(CMAKE_HOST_APPLE AND DEFINED ENV{HOME})
+    set(_base "$ENV{HOME}/Library/Caches")
+  elseif(DEFINED ENV{XDG_CACHE_HOME} AND NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+    set(_base "$ENV{XDG_CACHE_HOME}")
+  elseif(DEFINED ENV{HOME})
+    set(_base "$ENV{HOME}/.cache")
+  endif()
+  if(_base)
+    file(TO_CMAKE_PATH "${_base}/pp-fetch" _base)
+  endif()
+  set(${out} "${_base}" PARENT_SCOPE)
+endfunction()
+_pp_fetch_cache_default(_pp_fetch_cache_default_dir)
+set(PP_FETCH_CACHE "${_pp_fetch_cache_default_dir}" CACHE PATH
+  "One mirror per pinned repository on this machine, pins cloned from it (empty: off)")
+
+# The mirror of `repository` holding `tag`, made or brought up to date in PP_FETCH_CACHE; empty when the cache is off or
+# cannot be used (the pin is then fetched from `repository` itself).
+function(_pp_fetch_cache_mirror repository tag out)
+  set(${out} "" PARENT_SCOPE)
+  if(NOT PP_FETCH_CACHE)
+    return()
+  endif()
+  find_package(Git QUIET)
+  if(NOT GIT_FOUND)
+    return()
+  endif()
+  string(REGEX REPLACE "^[a-zA-Z]+://" "" _name "${repository}")
+  string(REGEX REPLACE "[^A-Za-z0-9._-]" "_" _name "${_name}")
+  set(_mirror "${PP_FETCH_CACHE}/${_name}")
+  file(MAKE_DIRECTORY "${PP_FETCH_CACHE}")
+  # One configure at a time touches a mirror (parallel builds of other worktrees share it).
+  file(LOCK "${_mirror}.lock" GUARD FUNCTION TIMEOUT 600 RESULT_VARIABLE _locked)
+  if(NOT _locked STREQUAL "0")
+    message(WARNING "PpFetchPin: cannot lock ${_mirror}.lock (${_locked}); fetching ${repository} directly")
+    return()
+  endif()
+  if(NOT EXISTS "${_mirror}/HEAD")
+    message(STATUS "PpFetchPin: mirroring ${repository} into ${_mirror}")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -c core.autocrlf=false clone --quiet --mirror "${repository}" "${_mirror}"
+                    RESULT_VARIABLE _rc ERROR_VARIABLE _err)
+    if(NOT _rc EQUAL 0)
+      file(REMOVE_RECURSE "${_mirror}")
+      message(WARNING "PpFetchPin: cannot mirror ${repository} (${_err}); fetching it directly")
+      return()
+    endif()
+  endif()
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${_mirror}" rev-parse -q --verify "refs/tags/${tag}^{commit}"
+                  RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
+  if(NOT _rc EQUAL 0)
+    message(STATUS "PpFetchPin: fetching ${tag} into the mirror of ${repository}")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${_mirror}" fetch --quiet --prune --tags origin
+                    RESULT_VARIABLE _rc ERROR_VARIABLE _err)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${_mirror}" rev-parse -q --verify "refs/tags/${tag}^{commit}"
+                    RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
+    if(NOT _rc EQUAL 0)
+      message(WARNING "PpFetchPin: the mirror of ${repository} has no tag ${tag} (${_err}); fetching it directly")
+      return()
+    endif()
+  endif()
+  set(${out} "${_mirror}" PARENT_SCOPE)
+endfunction()
 
 # PP_CPP_COMMON for pp-cpp-common: the prefix of a pin's cache variables.
 function(pp_pin_prefix name out)
@@ -230,9 +303,16 @@ function(_pp_pin_source name files_only out)
     endif()
     # A subdir that does not exist keeps MakeAvailable from adding the repo's root CMakeLists.txt: it only fetches,
     # and pp_pin_make_available adds the library itself.
+    # From this machine's mirror when there is one (CS021), else from the repository.
+    _pp_fetch_cache_mirror("${${_p}_GIT_REPOSITORY}" "${_tag}" _mirror)
+    if(_mirror)
+      set(_from "${_mirror}")
+    else()
+      set(_from "${${_p}_GIT_REPOSITORY}")
+    endif()
     FetchContent_Declare(
       ${_fc}
-      GIT_REPOSITORY ${${_p}_GIT_REPOSITORY}
+      GIT_REPOSITORY ${_from}
       GIT_TAG ${_tag}
       ${_git_config}
       SOURCE_SUBDIR pp-fetch-only

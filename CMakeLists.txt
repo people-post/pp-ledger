@@ -32,8 +32,11 @@ include(PpLedgerDeps)
 if(PP_LEDGER_BUILD_TESTS)
   enable_testing()
   # googletest is pp-cpp-third-party's (CS020); a build that already has one keeps it (CS015).
+  # Its googletest module alone (pp-cpp-third-party v1.1.0+): another module may have fetched the repository already.
   if(NOT TARGET GTest::gtest)
-    pp_pin_make_available(pp-cpp-third-party)
+    pp_pin_make_available(pp-cpp-third-party FILES_ONLY)
+    pp_pin_source_dir(pp-cpp-third-party _pp_ledger_third_party)
+    include("${_pp_ledger_third_party}/cmake/PpThirdPartyGoogletest.cmake")
   endif()
 endif()
 
