@@ -27,6 +27,8 @@ jobs:
         run: ./scripts/check/check_dashboard.sh
       - name: PpFetchPin is pp-cpp-common's (at the pin)
         run: ./scripts/check/check_common_cmake_copies.sh
+      - name: Third-party notices (UPSTREAM.json; pp-specs cpp-source-layout CS023)
+        run: python3 scripts/check/check_third_party_notices.py
 
   # What a change needs built: docs alone build nothing (format still runs); a draft PR to main, or a PR to
   # main that changes nothing a platform could build differently (scripts, deploy files, other workflows), builds on
