@@ -87,6 +87,8 @@ Whatever clients send, the work that makes blocks is not held up behind it:
   block validates in tens of milliseconds whatever the window.
 - **Wallet history** (`TX_GET_BY_WALLET`) scans at most 32 blocks a request: its cost does not grow
   with the chain.
+- **Transfers to an account** (`TX_TO_ACCOUNT`) and **producer statistics** (`PRODUCER_STATS`) read at most 1,000
+  blocks a request, on the low-priority lane: a reader catching up pages, and the node's chain work goes first.
 
 ## Starting and restarting
 

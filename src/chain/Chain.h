@@ -364,6 +364,11 @@ public:
    */
   Roe<Client::ProducerStatsResponse> producerStats(uint64_t fromBlockId, uint64_t toBlockId) const;
   /**
+   * Transfers to `request.accountId` in final blocks from `request.fromHeight` on, at most
+   * Client::kMaxTransfersToBlocks blocks and a block's worth of bytes (projects/account-watch AW001).
+   */
+  Roe<Client::TransfersToResponse> transfersTo(const Client::TransfersToRequest& request) const;
+  /**
    * Account `accountId` (or its absence) in the tip block's state root, with its Merkle path
    * (WIRE_SCHEMA § Account proofs). Refused while the account state is ahead of the tip (a block
    * being sealed): ask again.

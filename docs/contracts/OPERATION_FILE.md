@@ -176,9 +176,9 @@ Two files carry what the proofs are built from:
 
 | Command | Does | Node |
 |---------|------|------|
-| `op transfer --from A --to B --amount N -f FEE -o FILE` | A transfer from A | When not given `--network-id` and `--signer-key` |
+| `op transfer --from A --to B --amount N [--token T] [--meta TEXT] -f FEE -o FILE` | A transfer from A (of token T; default 0, the native token), carrying TEXT as its `meta` when given (a payment's reference) | When not given `--network-id` and `--signer-key` |
 | `op mint --amount N -f FEE -o FILE` | A mint (genesis → reserve) | Same |
-| `op new-account --from A --id ID --account-key K… --amount N [--domain NAME] -f FEE -o FILE` | A new account, funded by A; an issued one may carry its domain (from the registrar) | Same |
+| `op new-account --from A --id ID --account-key K… [--account-min-signatures N] --amount N [--domain NAME] -f FEE -o FILE` | A new account, funded by A, that N of its keys sign for (default 1); an issued one may carry its domain (from the registrar) | Same |
 | `op assign-domain --account A --domain NAME -f FEE -o FILE` | Issued account A's domain (4–7 letters, once), signed by the registrar | Same |
 | `op miner-producer-key --account A (--producer-key K \| --clear) -f FEE -o FILE` | A's miner producer key: the one key A's miner host signs blocks and sign-ins with; `--clear`: A's keys sign again | Same |
 | `op update-keys --account A --new-key K… [--new-min-signatures N] -f FEE -o FILE` | A's keys and threshold replaced (default: all new keys); the rest of A's meta as the node has it | Always |
@@ -189,7 +189,7 @@ Two files carry what the proofs are built from:
 | `op wrap TX-FILE -o FILE` | An operation of a record made by `mk-beacon-cert`, `mk-recovery`, `mk-tx`, … (its signatures dropped) | Same; a recovery always needs `--signer-key` |
 | `op show FILE` | What it does, its deadline, who signed (key fingerprints), whether complete | No |
 | `op sign FILE -k KEY [-o OUT]` | Add a signature (replaces FILE unless `-o`) | No |
-| `op merge FILE… -o OUT` | Merge signed copies | No |
+| `op merge FILE… -o OUT [--force]` | Merge signed copies (`--force` replaces OUT) | No |
 | `op programs-on --program NAME\|ID… -o FILE` | A config update switching programs on (`series`, `bond`, `challenge`, `distribution` or an id), the rest of the config as the node has it, signed by the admin keys | Always |
 | `op submit FILE` | Submit a complete operation (`-b --host <relay or beacon>`); a batch transfer by transfer, reporting any refused; not a genesis (§ Genesis); a `program-call` only when the account runs the program the file names | Yes |
 

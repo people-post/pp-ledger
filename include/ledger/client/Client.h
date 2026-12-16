@@ -116,6 +116,14 @@ public:
    * pool (TxPool). Relays pass it through.
    */
   static constexpr const uint32_t T_REQ_TX_PULL = 3005;
+  /**
+   * Transfers to one account in final blocks, from a height on (projects/account-watch AW001):
+   * payload binaryPack(TransfersToRequest), reply binaryPack(TransfersToResponse). At most
+   * kMaxTransfersToBlocks blocks a reply: page with nextHeight.
+   */
+  static constexpr const uint32_t T_REQ_TX_TO_ACCOUNT = 3006;
+  /** Small enough that one page is a short item on the role thread (blocks are read and decoded). */
+  static constexpr const uint64_t kMaxTransfersToBlocks = 1000;
 
   /** A request type's name for logs and metric labels ("block_get"); "type_<n>" for one unknown. */
   static std::string requestTypeName(uint32_t type);
@@ -699,6 +707,75 @@ public:
     }
   };
 
+  /** T_REQ_TX_TO_ACCOUNT (account-watch AW001). */
+  struct TransfersToRequest {
+    static constexpr const uint32_t VERSION = 1;
+
+    uint32_t version{VERSION};
+    uint64_t accountId{0};
+    /** The first block to read. */
+    uint64_t fromHeight{0};
+    /**
+     * The hash (32 raw bytes) of block fromHeight - 1 as the reader holds it, so a node whose chain
+     * differs there says so (`rewound`); empty: no check (a first read).
+     */
+    std::string afterHash;
+
+    template <typename Archive>
+    void serialize(Archive& ar) {
+      ar & version & accountId & fromHeight & afterHash;
+    }
+  };
+
+  /** One transfer to the account: a T_DEFAULT, or the T_NEW_USER that opened it. */
+  struct TransferTo {
+    /** Its block, and its record's position in the block: together they name it. */
+    uint64_t height{0};
+    uint64_t index{0};
+    /** Ledger::T_DEFAULT or Ledger::T_NEW_USER. */
+    uint16_t type{0};
+    uint64_t tokenId{0};
+    uint64_t fromAccountId{0};
+    uint64_t amount{0};
+    uint64_t fee{0};
+    /** The transfer's `meta`, as signed. */
+    std::string meta;
+
+    template <typename Archive>
+    void serialize(Archive& ar) {
+      ar & height & index & type & tokenId & fromAccountId & amount & fee & meta;
+    }
+  };
+
+  struct TransfersToResponse {
+    static constexpr const uint32_t VERSION = 1;
+
+    uint32_t version{VERSION};
+    /** The chain the node follows: its network id and block 0's hash (32 raw bytes; empty when not held). */
+    std::string networkId;
+    std::string genesisHash;
+    /** The highest final block here; none when none is (then nothing is read). */
+    bool hasFinalized{false};
+    uint64_t finalizedHeight{0};
+    /** The node's block fromHeight - 1 is not the one `afterHash` names: nothing read; go back. */
+    bool rewound{false};
+    /** In block order, then record order. */
+    std::vector<TransferTo> transfers;
+    /** The next block to read: past the last one read (fromHeight when none was). */
+    uint64_t nextHeight{0};
+    /** The hash of block nextHeight - 1 (empty when nextHeight is 0): the next request's afterHash. */
+    std::string lastHash;
+
+    template <typename Archive>
+    void serialize(Archive& ar) {
+      ar & version & networkId & genesisHash & hasFinalized & finalizedHeight & rewound & transfers & nextHeight &
+          lastHash;
+    }
+
+    /** For printing: hashes and each `meta` in hex, heights and amounts as numbers for JSON. */
+    Meta ltsToMeta() const;
+  };
+
   struct TxGetByIndexRequest {
     uint64_t txIndex{0};
 
@@ -767,6 +844,8 @@ public:
   Roe<DomainProof> fetchDomainProof(const std::string& domain);
   /** T_REQ_PRODUCER_STATS: one page (capped at kMaxProducerStatsBlocks). */
   Roe<ProducerStatsResponse> fetchProducerStats(const ProducerStatsRequest& request);
+  /** T_REQ_TX_TO_ACCOUNT: one page of transfers to an account in final blocks (account-watch AW001). */
+  Roe<TransfersToResponse> fetchTransfersTo(const TransfersToRequest& request);
   Roe<Ledger::Record> fetchTransactionByIndex(const TxGetByIndexRequest& request);
 
   Roe<void> addTransaction(const Ledger::Record& record);

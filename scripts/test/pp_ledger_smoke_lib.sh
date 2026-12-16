@@ -1319,6 +1319,20 @@ run_batch_scenario() {
     die "L-SMOKE-BATCH: producers do not add up (total ${total:-?}, listed ${listed:-?}): $json"
   grep -q '"fees":[1-9]' <<<"$json" || die "L-SMOKE-BATCH: no fees counted: $json"
   echo -e "${GREEN}✓ Producers: ${total} blocks, each counted to its producer${NC}"
+
+  # Transfers to carol from final blocks (projects/account-watch AW001), through the relay: the chain
+  # names itself, and nothing above the final height is read (the bound is an hour at least).
+  local genesis watch
+  genesis=$(run_pp_client -b --host "$(relay_multiaddr)" block 0 2>/dev/null | tr -d ' \n' |
+    sed -n 's/^{"hash":"0x\([0-9a-f]*\)".*/\1/p')
+  watch=$(run_pp_client -b --host "$(relay_multiaddr)" transfers-to --account "$carol" 2>/dev/null | tr -d ' \n') ||
+    die "L-SMOKE-WATCH: pp-client transfers-to failed"
+  grep -q "\"networkId\":\"${SMOKE_NETWORK_ID}\"" <<<"$watch" || die "L-SMOKE-WATCH: not the network's id: $watch"
+  [[ -n "$genesis" ]] && grep -q "\"genesisHash\":\"${genesis}\"" <<<"$watch" ||
+    die "L-SMOKE-WATCH: not block 0's hash (${genesis:-?}): $watch"
+  grep -q '"rewound":false' <<<"$watch" || die "L-SMOKE-WATCH: rewound on a first read: $watch"
+  grep -q '"transfers":\[\]' <<<"$watch" || die "L-SMOKE-WATCH: a transfer read before it is final: $watch"
+  echo -e "${GREEN}✓ Watch: transfers to ${carol} read from final blocks only, with the chain's id and genesis${NC}"
 }
 
 # A wallet's verified read (WIRE_SCHEMA § Account proofs): carol's account proven from block 0's

@@ -63,6 +63,8 @@ public:
   Roe<Client::DomainProof> domainProof(const std::string& domain) const;
   /** Chain::producerStats. */
   Roe<Client::ProducerStatsResponse> producerStats(uint64_t fromBlockId, uint64_t toBlockId) const;
+  /** TX_TO_ACCOUNT (Chain::transfersTo). */
+  Roe<Client::TransfersToResponse> transfersTo(const Client::TransfersToRequest& request) const;
   /** Find transaction by global chain index (0-based). */
   Roe<Ledger::Record> findTransactionByIndex(uint64_t txIndex) const;
 

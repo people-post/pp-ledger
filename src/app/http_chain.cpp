@@ -106,7 +106,8 @@ Object blockJson(const pp::ledger::Ledger::ChainNode& node) {
   std::vector<Value> ended;
   for (size_t i = 0; i < b.records.size(); ++i) {
     const auto& record = b.records[i];
-    auto transfer = [&](const char* type, uint64_t tokenId, uint64_t from, uint64_t to, uint64_t amount, uint64_t fee) {
+    auto transfer = [&](const char* type, uint64_t tokenId, uint64_t from, uint64_t to, uint64_t amount, uint64_t fee,
+                        const std::string& meta) {
       Object t;
       t.set("index", dec(static_cast<uint64_t>(i)));
       t.set("type", std::string(type));
@@ -115,17 +116,18 @@ Object blockJson(const pp::ledger::Ledger::ChainNode& node) {
       t.set("to", dec(to));
       t.set("amount", dec(amount));
       t.set("fee", dec(fee));
+      t.set("meta", hex(meta));
       transfers.emplace_back(std::make_shared<Object>(t));
     };
     if (record.type == pp::ledger::Ledger::T_DEFAULT) {
       if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxDefault>(record.data)) {
         const auto& d = tx.value();
-        transfer("transfer", d.tokenId, d.fromWalletId, d.toWalletId, d.amount, d.fee);
+        transfer("transfer", d.tokenId, d.fromWalletId, d.toWalletId, d.amount, d.fee, d.meta);
       }
     } else if (record.type == pp::ledger::Ledger::T_NEW_USER) {
       if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxNewUser>(record.data)) {
         const auto& d = tx.value();
-        transfer("new-account", 0, d.fromWalletId, d.toWalletId, d.amount, d.fee);
+        transfer("new-account", 0, d.fromWalletId, d.toWalletId, d.amount, d.fee, d.meta);
       }
     } else if (record.type == pp::ledger::Ledger::T_END_USER) {
       if (auto tx = pp::ledger::utl::binaryUnpack<pp::ledger::Ledger::TxEndUser>(record.data)) {
@@ -181,6 +183,56 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     Object o;
     o.set("status", statusJson(state.value()));
     o.set("blocks", pp::common::makeArray(std::move(blocks)));
+    sendJson(res, o);
+  });
+
+  // Transfers to an account in final blocks from a height on (projects/account-watch AW002): one page.
+  svr.Get(R"(/api/chain/accounts/(\d+)/transfers)", [&node](const httplib::Request& req, httplib::Response& res) {
+    auto id = parseU64(req.matches[1]);
+    auto from = parseU64(req.get_param_value("from"));
+    const std::string after = req.get_param_value("after");
+    std::string afterRaw;
+    if (!after.empty()) {
+      auto decoded = pp::ledger::utl::hexDecode(after);
+      if (decoded.size() != 32) {
+        return sendError(res, 400, "after: the hex of a block hash");
+      }
+      afterRaw = decoded;
+    }
+    if (!id || !from) {
+      return sendError(res, 400, "An account id; from: a height");
+    }
+    pp::ledger::Client::TransfersToRequest request;
+    request.accountId = *id;
+    request.fromHeight = *from;
+    request.afterHash = afterRaw;
+    std::lock_guard lock(calls);
+    auto page = node.fetchTransfersTo(request);
+    if (!page) {
+      return sendError(res, 502, page.error().message);
+    }
+    const auto& p = page.value();
+    std::vector<Value> transfers;
+    for (const auto& t : p.transfers) {
+      Object o;
+      o.set("height", dec(t.height));
+      o.set("index", dec(t.index));
+      o.set("type", std::string(t.type == pp::ledger::Ledger::T_NEW_USER ? "new-account" : "transfer"));
+      o.set("tokenId", dec(t.tokenId));
+      o.set("from", dec(t.fromAccountId));
+      o.set("amount", dec(t.amount));
+      o.set("fee", dec(t.fee));
+      o.set("meta", hex(t.meta));
+      transfers.emplace_back(std::make_shared<Object>(o));
+    }
+    Object o;
+    o.set("networkId", p.networkId);
+    o.set("genesisHash", p.genesisHash.empty() ? Value(pp::common::Null{}) : Value(hex(p.genesisHash)));
+    o.set("finalizedHeight", p.hasFinalized ? Value(dec(p.finalizedHeight)) : Value(pp::common::Null{}));
+    o.set("rewound", p.rewound);
+    o.set("transfers", pp::common::makeArray(std::move(transfers)));
+    o.set("nextHeight", dec(p.nextHeight));
+    o.set("lastHash", p.lastHash.empty() ? Value(pp::common::Null{}) : Value(hex(p.lastHash)));
     sendJson(res, o);
   });
 
