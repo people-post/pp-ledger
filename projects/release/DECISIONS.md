@@ -191,6 +191,11 @@ Consumers pin `lib-v*` tags: their `main` any, their release branches only one w
 contains (`git merge-base --is-ancestor lib-vA.B.C vX.Y.Z`; their CI checks it). When a product release changes the
 library, its commit also gets a `lib-v*` tag, so a tested pin always exists. The release workflow triggers on `v*`
 only, which `lib-v*` does not match; a ruleset keeps `lib-v*` tags from being moved or deleted.
+Amended 2026-12-17 (Hongwei): consumers pin `lib-v*` tags on `main` and on release branches alike, any of them. A
+library tag is the library's release: cut on a `main` whose checks passed, semver on the API. On a release branch a
+pp-ledger pin is a `lib-v*` tag, never a candidate, a dev tag, a branch or a commit; the consumer's CI checks the tag's
+form, not its ancestry. A product release is about the network and its operators; a consumer's own candidates test
+what the consumer ships. "Only one a released `vX.Y.Z` contains" is withdrawn.
 **Rationale:** A consumer needing a library change (the `pp::ledger` namespace, 2026-12-03) had to wait for, or cut, a
 product candidate: images and a release issue for an API change. And a product release is about the network
 (protocol, activation epochs, operator notes), which a library version does not describe.

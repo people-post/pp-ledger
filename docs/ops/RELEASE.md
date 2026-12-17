@@ -59,9 +59,9 @@ that PR passed, tag its merge commit (annotated): `git tag -a lib-vX.Y.Z <merge 
 && git push origin lib-vX.Y.Z`. A ruleset keeps `lib-v*` tags from being moved or deleted.
 
 **Pins** ([RL013](../../projects/release/DECISIONS.md#rl013--the-library-has-its-own-tags-lib-vxyz-consumers-pin-those)):
-a consumer's `main` pins any `lib-v*` tag; its release branches pin only one whose commit a released
-`vX.Y.Z` contains (`git merge-base --is-ancestor lib-vA.B.C vX.Y.Z`), which its CI checks. When a release changes the
-library, its commit gets a `lib-v*` tag too.
+a consumer pins `lib-v*` tags, any of them, on its `main` and its release branches alike (amended 2026-12-17). On a
+release branch the pin is a `lib-v*` tag, never a candidate, a dev tag, a branch or a commit; the consumer's CI checks
+that form. When a release changes the library, its commit gets a `lib-v*` tag too.
 
 ## Maintainer flow
 

@@ -73,8 +73,8 @@ one required check is `required`. `.clang-tidy` is there for a local `clang-tidy
 - **Formats:** what WIRE_SCHEMA, LEDGER_STORAGE and the other `docs/contracts/` describe is the chain's history. A
   released format changes only by a new version of itself, and a network's config must keep validating.
 - **Two kinds of tags.** `vX.Y.Z` is a product release, cut from `release/X.Y` by the maintainers. `lib-vX.Y.Z` is a
-  library pin, tagged on `main` on the merge commit of a green pull request. Library consumers pin `lib-v*`; a
-  `release/*` branch pins only a library a release contains ([RELEASE.md](docs/ops/RELEASE.md)).
+  library pin, tagged on `main` on the merge commit of a green pull request. Library consumers pin `lib-v*` tags,
+  on `main` and `release/*` alike, never a candidate, branch or commit ([RELEASE.md](docs/ops/RELEASE.md)).
 - **Every compiler is strict.** Warnings are errors everywhere, and Apple clang and MSVC refuse things GCC accepts
   (an unused private field, POSIX names such as `getpid`).
 - **A `Roe` holds its value.** A reference bound to `getAccount(id).value()` dangles once the temporary `Roe` goes;
