@@ -130,7 +130,8 @@ What each release writes and reads. A row changes in the PR that changes the for
 
 **On main since 2.0** (the next minor's column when it is cut): block header 11, genesis meta 17, account 6 (account
 leaf v4), state export 5: the [program slot](../contracts/WIRE_SCHEMA.md#programs-records-24-and-25). Neither a
-ledger nor a state export made by 2.0 is read by it: a network on the next release starts afresh.
+ledger nor a state export made by 2.0 is read by it: a network on the next release starts afresh. New since 2.0: the
+network card, version 1 ([NETWORK_CARD](../contracts/NETWORK_CARD.md)), written and read by the library.
 
 ### Formats by library version
 

@@ -2,6 +2,7 @@
 add_library(pp_client STATIC
     Client.cpp
     AccountAttachment.cpp
+    NetworkCard.cpp
     HealthMetrics.cpp
     LoadGenerator.cpp
     AmpLedgerTransport.cpp
@@ -17,3 +18,7 @@ target_link_libraries(pp_client PUBLIC
     pp_network
     pp_ledger_amp
 )
+
+if(PP_LEDGER_BUILD_TESTS)
+  add_subdirectory(test)
+endif()
