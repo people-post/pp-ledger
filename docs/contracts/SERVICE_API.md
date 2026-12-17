@@ -51,8 +51,9 @@ not list them yet.
 ## Routes
 
 JSON. **Heights, ids, amounts and times are decimal strings** (64-bit values do not survive a JSON
-number). Errors are `{"error": "<message>"}`: `400` for a bad request, `502` when the relay does not
-answer, `404` for an account it does not hold. Hashes are lowercase hex.
+number). Errors are `{"error": "<message>"}`: `400` for a bad request, `404` only when the relay answered
+that it holds no such account (`Client::E_ACCOUNT_NOT_FOUND`), `503` when it was busy (with `Retry-After` when it said
+when), and `502` when it did not answer. Hashes are lowercase hex.
 
 ### `GET /api/chain/status`
 
@@ -90,7 +91,8 @@ The transfers to account `id` in **final** blocks from `from` on: what a service
 blocks; read again from `nextHeight` with `after` set to `lastHash`. `after` (hex) is the hash of block `from - 1` as
 the service holds it; leave it out only on a first read. To count only from now on, read `status` and start at its
 `finalizedHeight + 1`: the first page is empty and its `nextHeight` and `lastHash` are the cursor. `from` may be at
-most the relay's tip + 1.
+most the relay's tip + 1. An account the relay does not hold is not an error here: its pages are empty (an account that
+ended keeps the transfers it had); `GET /api/chain/accounts/{id}` tells whether it exists.
 
 | Field | Meaning |
 |-------|---------|

@@ -541,7 +541,8 @@ static void handleAccountGet(const httplib::Request& req, httplib::Response& res
   uint64_t accountId = std::stoull(req.matches[1].str());
   auto r = beaconClient.fetchUserAccount(accountId);
   if (!r) {
-    setJsonError(res, 502, r.error().message);
+    // 404 only when the node answered that it holds no such account; it may have failed to answer.
+    setJsonError(res, r.error().code == pp::ledger::Client::E_ACCOUNT_NOT_FOUND ? 404 : 502, r.error().message);
     return;
   }
   res.set_content(pp::common::io::metaToJsonString(r.value().ltsToMeta()), "application/json");

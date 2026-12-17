@@ -2343,7 +2343,11 @@ check_chain_feed() {
   next=$(chain_field /api/chain/status nextBlockId)
   feed=$(chain_get "/api/chain/blocks?from=1&limit=100" | tr -d ' \n')
   [[ "$feed" == *"\"to\":\"${bob}\",\"amount\":\""* ]] || die "chain API: no transfer to bob in blocks 1.. (next ${next})"
-  echo -e "${GREEN}✓ Chain API: bob's balance ${ours} matches the node; his transfers are in the feed${NC}"
+  # An account nobody made: 404, the relay's answer, not a 502 for a relay that did not answer (#223).
+  local nobody=$(((1 << 30) + 999999)) code
+  code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${HTTP_PORT}/api/chain/accounts/${nobody}")
+  [[ "$code" == "404" ]] || die "chain API: account ${nobody} (none) answered ${code}, not 404"
+  echo -e "${GREEN}✓ Chain API: bob's balance ${ours} matches the node; his transfers are in the feed; no account is 404${NC}"
 }
 
 # After a takeover: the relay follows generation 2 past the cutover, and the feed links across it.

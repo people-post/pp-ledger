@@ -143,6 +143,13 @@ public:
   static constexpr const uint16_t E_EXPIRED = 14;
   /** Whether `code` is one of the codes above. */
   static bool isOverloadCode(int32_t code) { return code >= E_BUSY && code <= E_EXPIRED; }
+  /**
+   * ACCOUNT_GET: the node answered, and its state holds no such account. Not a failure to reach it:
+   * a node that did not answer gives a transport or overload code instead.
+   */
+  static constexpr const uint16_t E_ACCOUNT_NOT_FOUND = 20;
+  /** Whether a node's `code` reaches the caller as itself; any other code is E_SERVER_ERROR. */
+  static bool isNamedCode(int32_t code) { return isOverloadCode(code) || code == E_ACCOUNT_NOT_FOUND; }
 
   // Error codes
   static constexpr const uint16_t E_NOT_CONNECTED = 1;
@@ -836,6 +843,7 @@ public:
   Roe<AuthorityProof> fetchAuthorityProof(uint64_t upToBlockId);
   /** CONFIG_GET: the genesis meta in force at the node's tip (Chain::genesisMetaInForce). */
   Roe<GenesisAccountMeta> fetchGenesisMeta();
+  /** E_ACCOUNT_NOT_FOUND when the node holds no such account; any other error is a failed call. */
   Roe<UserAccount> fetchUserAccount(const uint64_t accountId);
   Roe<TxGetByWalletResponse> fetchTransactionsByWallet(const TxGetByWalletRequest& request);
   /** T_REQ_ACCOUNT_PROOF: account `accountId` in the node's tip state, with its Merkle path. */

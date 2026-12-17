@@ -136,6 +136,55 @@ TEST(OverloadTest, TheClientCarriesWhetherTheRequestMayHaveArrived) {
   EXPECT_FALSE(Client::timedOut(server));
 }
 
+// A node that answered "no such account" is told apart from one that did not answer (pp-ledger #223):
+// the code reaches the caller as itself; a node's other errors stay E_SERVER_ERROR.
+TEST(OverloadTest, AMissingAccountIsNamedAndAFailedCallIsNot) {
+  ScriptedNode missing;
+  missing.replies = {reply(Client::E_ACCOUNT_NOT_FOUND, "Failed to get account: Account not found: 7")};
+  Client client;
+  client.setTransport(missing.transport());
+  auto account = client.fetchUserAccount(7);
+  ASSERT_FALSE(account);
+  EXPECT_EQ(account.error().code, Client::E_ACCOUNT_NOT_FOUND);
+  EXPECT_FALSE(Client::isRetryable(account.error()));
+
+  ScriptedNode refused;
+  refused.replies = {reply(1, "Failed to get account: Ledger read failed")};
+  client.setTransport(refused.transport());
+  account = client.fetchUserAccount(7);
+  ASSERT_FALSE(account);
+  EXPECT_EQ(account.error().code, Client::E_SERVER_ERROR);
+
+  for (const auto delivery : {RequestDelivery::NotSent, RequestDelivery::TimedOut}) {
+    client.setTransport(std::make_unique<FailingTransport>(delivery));
+    account = client.fetchUserAccount(7);
+    ASSERT_FALSE(account);
+    EXPECT_NE(account.error().code, Client::E_ACCOUNT_NOT_FOUND) << "no answer is not an answer";
+  }
+}
+
+/** Reaches Server::replyWith (static, protected): what every handler's result goes through. */
+struct ReplyProbe : Server {
+  using Server::replyWith;
+};
+
+// The server sends the code only for a handler's E_ACCOUNT_NOT_FOUND; a chain code that happens to
+// equal a client code (10 to 14, 20) is not passed on as one.
+TEST(OverloadTest, OnlyANotFoundAnswerCarriesItsCode) {
+  for (const auto& [code, wire] :
+       std::vector<std::pair<int32_t, uint16_t>>{{Server::E_ACCOUNT_NOT_FOUND, Client::E_ACCOUNT_NOT_FOUND},
+                                                 {Server::E_REQUEST, 1},
+                                                 {Client::E_BUSY, 1},
+                                                 {Client::E_ACCOUNT_NOT_FOUND, 1}}) {
+    std::string sent;
+    ReplyProbe::replyWith([&sent](std::string body) { sent = std::move(body); },
+                          Service::Roe<std::string>(Service::Error(code, "no")));
+    auto response = utl::binaryUnpack<Client::Response>(sent);
+    ASSERT_TRUE(response);
+    EXPECT_EQ(response.value().errorCode, wire) << "handler code " << code;
+  }
+}
+
 // LR007: one retry policy — the same bytes again after an overload code, until taken.
 TEST(OverloadTest, SubmitSendsTheSameBytesAgainUntilTaken) {
   ScriptedNode node;

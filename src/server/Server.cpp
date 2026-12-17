@@ -7,6 +7,7 @@
 #include "amp/link/AdpMultiaddr.h"
 #include "ledger/network/LedgerRpcProtocol.h"
 #include "ledger/chain/ConfigPolicy.h"
+#include "ledger/chain/ErrorCodes.h"
 #include "common/io/Json.h"
 #include "generated/BuildInfo.h"
 
@@ -675,7 +676,8 @@ void Server::handleChainReads() {
     }
     auto account = core().getAccount(accountId.value());
     if (!account) {
-      return Error(E_REQUEST, "Failed to get account: " + account.error().message);
+      const bool notFound = account.error().code == chain_err::E_ACCOUNT_NOT_FOUND;
+      return Error(notFound ? E_ACCOUNT_NOT_FOUND : E_REQUEST, "Failed to get account: " + account.error().message);
     }
     return account.value().ltsToString();
   });

@@ -594,6 +594,8 @@ std::string Client::getErrorMessage(uint16_t errorCode) {
       return "Failed to parse response";
     case E_REQUEST_FAILED:
       return "Request failed";
+    case E_ACCOUNT_NOT_FOUND:
+      return "No such account";
     default:
       return "Unknown error";
   }
@@ -623,7 +625,7 @@ Client::Roe<std::string> Client::parseResponse(const ILedgerTransport::Roe<std::
   }
   const Response& resp = respResult.value();
   if (resp.isError()) {
-    Error error(isOverloadCode(resp.errorCode) ? resp.errorCode : E_SERVER_ERROR, resp.payload);
+    Error error(isNamedCode(resp.errorCode) ? resp.errorCode : E_SERVER_ERROR, resp.payload);
     error.retryAfterMs = resp.retryAfterMs;
     return error;
   }
