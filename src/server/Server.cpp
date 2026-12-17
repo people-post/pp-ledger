@@ -740,7 +740,7 @@ void Server::handleChainReads() {
     if (!req) {
       return Error(E_REQUEST, "Failed to deserialize request: " + req.error().message);
     }
-    if (req.value().version != Client::TransfersToRequest::VERSION) {
+    if (req.value().version < 1 || req.value().version > Client::TransfersToRequest::VERSION) {
       return Error(E_REQUEST, "Transfers to an account: a request of version " + std::to_string(req.value().version) +
                                   ", update needed");
     }

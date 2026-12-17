@@ -40,6 +40,11 @@ constexpr int32_t E_TX_VALIDATION_TIMESPAN = 67;
 constexpr int32_t E_TX_TIME_OUTSIDE_WINDOW = 68;
 /** A program refused a creation or a call failed (projects/programs): nothing of it is kept. */
 constexpr int32_t E_TX_PROGRAM = 69;
+/**
+ * The account used this idempotent id in a transaction the chain holds, in the window: the same
+ * transaction sent again, already done (sent to a client as Client::E_DUPLICATE_ID).
+ */
+constexpr int32_t E_TX_DUPLICATE_ID = 70;
 
 constexpr int32_t E_LEDGER_WRITE = 80;
 constexpr int32_t E_LEDGER_READ = 81;

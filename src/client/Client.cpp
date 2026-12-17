@@ -532,6 +532,10 @@ Meta Client::TransfersToResponse::ltsToMeta() const {
     m.setUIntForJson("amount", t.amount);
     m.setUIntForJson("fee", t.fee);
     m.set("meta", utl::hexEncode(t.meta));
+    if (version >= 2) {
+      m.set("finalAt", t.finalAt);
+      m.set("final", hasFinalized && t.height <= finalizedHeight);
+    }
     list.push_back(std::make_shared<Meta>(std::move(m)));
   }
   Meta j;
@@ -925,8 +929,12 @@ Client::Roe<Client::ProducerStatsResponse> Client::fetchProducerStats(const Prod
 }
 
 Client::Roe<Client::TransfersToResponse> Client::fetchTransfersTo(const TransfersToRequest& request) {
-  log().debug << "Requesting transfers to " << request.accountId << " from block " << request.fromHeight;
-  auto result = sendRequest(T_REQ_TX_TO_ACCOUNT, utl::binaryPack(request), dataTimeout());
+  log().debug << "Requesting transfers to " << request.accountId << " from block " << request.fromHeight
+              << (request.throughTip ? " through the tip" : "");
+  // Version 1 unless the tail is asked for: a final-only reader still reads from a node before version 2.
+  TransfersToRequest sent = request;
+  sent.version = request.throughTip ? 2 : 1;
+  auto result = sendRequest(T_REQ_TX_TO_ACCOUNT, utl::binaryPack(sent), dataTimeout());
   if (!result) {
     return result.error();
   }
@@ -934,9 +942,15 @@ Client::Roe<Client::TransfersToResponse> Client::fetchTransfersTo(const Transfer
   if (!response) {
     return Error(E_INVALID_RESPONSE, "Failed to unpack transfers to an account: " + response.error().message);
   }
-  if (response.value().version != TransfersToResponse::VERSION) {
+  if (response.value().version != sent.version) {
     return Error(E_INVALID_RESPONSE, "Transfers to an account: a reply of version " +
-                                         std::to_string(response.value().version) + ", update needed");
+                                         std::to_string(response.value().version) + " to a request of version " +
+                                         std::to_string(sent.version));
+  }
+  if (response.value().finalAtsMismatch ||
+      std::any_of(response.value().transfers.begin(), response.value().transfers.end(),
+                  [&sent](const TransferTo& t) { return sent.version >= 2 && t.finalAt <= 0; })) {
+    return Error(E_INVALID_RESPONSE, "Transfers to an account: a transfer without its block's final time");
   }
   return response.value();
 }

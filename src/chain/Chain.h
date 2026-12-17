@@ -85,6 +85,7 @@ public:
   constexpr static int32_t E_TX_TYPE = chain_err::E_TX_TYPE;
   constexpr static int32_t E_TX_TRANSFER = chain_err::E_TX_TRANSFER;
   constexpr static int32_t E_TX_IDEMPOTENCY = chain_err::E_TX_IDEMPOTENCY;
+  constexpr static int32_t E_TX_DUPLICATE_ID = chain_err::E_TX_DUPLICATE_ID;
   constexpr static int32_t E_TX_VALIDATION_TIMESPAN = chain_err::E_TX_VALIDATION_TIMESPAN;
   constexpr static int32_t E_TX_TIME_OUTSIDE_WINDOW = chain_err::E_TX_TIME_OUTSIDE_WINDOW;
 
@@ -365,7 +366,9 @@ public:
   Roe<Client::ProducerStatsResponse> producerStats(uint64_t fromBlockId, uint64_t toBlockId) const;
   /**
    * Transfers to `request.accountId` in final blocks from `request.fromHeight` on, at most
-   * Client::kMaxTransfersToBlocks blocks and a block's worth of bytes (projects/account-watch AW001).
+   * Client::kMaxTransfersToBlocks blocks and a block's worth of bytes (projects/account-watch AW001);
+   * with `request.throughTip` (version 2, AW004) up to the tip, each with its block's finalAt. The
+   * reply is in the request's version.
    */
   Roe<Client::TransfersToResponse> transfersTo(const Client::TransfersToRequest& request) const;
   /**

@@ -117,8 +117,9 @@ public:
    */
   static constexpr const uint32_t T_REQ_TX_PULL = 3005;
   /**
-   * Transfers to one account in final blocks, from a height on (projects/account-watch AW001):
-   * payload binaryPack(TransfersToRequest), reply binaryPack(TransfersToResponse). At most
+   * Transfers to one account in final blocks, from a height on (projects/account-watch AW001), or up
+   * to the tip with each block's final time (version 2, `throughTip`, AW004): payload
+   * binaryPack(TransfersToRequest), reply binaryPack(TransfersToResponse). At most
    * kMaxTransfersToBlocks blocks a reply: page with nextHeight.
    */
   static constexpr const uint32_t T_REQ_TX_TO_ACCOUNT = 3006;
@@ -148,8 +149,15 @@ public:
    * a node that did not answer gives a transport or overload code instead.
    */
   static constexpr const uint16_t E_ACCOUNT_NOT_FOUND = 20;
+  /**
+   * TX_ADD: the chain holds a transaction of this account with the same idempotent id in its window
+   * already. The same transaction sent again lands here once it is in a block: it was done, once.
+   */
+  static constexpr const uint16_t E_DUPLICATE_ID = 21;
   /** Whether a node's `code` reaches the caller as itself; any other code is E_SERVER_ERROR. */
-  static bool isNamedCode(int32_t code) { return isOverloadCode(code) || code == E_ACCOUNT_NOT_FOUND; }
+  static bool isNamedCode(int32_t code) {
+    return isOverloadCode(code) || code == E_ACCOUNT_NOT_FOUND || code == E_DUPLICATE_ID;
+  }
 
   // Error codes
   static constexpr const uint16_t E_NOT_CONNECTED = 1;
@@ -714,9 +722,13 @@ public:
     }
   };
 
-  /** T_REQ_TX_TO_ACCOUNT (account-watch AW001). */
+  /**
+   * T_REQ_TX_TO_ACCOUNT (account-watch AW001). Version 2 (AW004) adds `throughTip`; a node answers in
+   * the request's version, and fetchTransfersTo sends version 1 unless `throughTip` is set, so a
+   * final-only reader still reads from a node before version 2.
+   */
   struct TransfersToRequest {
-    static constexpr const uint32_t VERSION = 1;
+    static constexpr const uint32_t VERSION = 2;
 
     uint32_t version{VERSION};
     uint64_t accountId{0};
@@ -727,10 +739,18 @@ public:
      * differs there says so (`rewound`); empty: no check (a first read).
      */
     std::string afterHash;
+    /**
+     * Version 2: read past the final height up to the tip; each transfer carries its block's `finalAt`.
+     * Blocks above the final height may still be dropped by a rewind (AW004).
+     */
+    bool throughTip{false};
 
     template <typename Archive>
     void serialize(Archive& ar) {
       ar & version & accountId & fromHeight & afterHash;
+      if (version >= 2) {
+        ar & throughTip;
+      }
     }
   };
 
@@ -747,6 +767,12 @@ public:
     uint64_t fee{0};
     /** The transfer's `meta`, as signed. */
     std::string meta;
+    /**
+     * Version 2: Unix seconds from which its block is final (the header's `finalAt`); final now when
+     * `height` is at or below the reply's finalizedHeight. 0 in a version 1 reply. On the wire it
+     * follows the rows (TransfersToResponse), so a row is the same in both versions.
+     */
+    int64_t finalAt{0};
 
     template <typename Archive>
     void serialize(Archive& ar) {
@@ -755,7 +781,7 @@ public:
   };
 
   struct TransfersToResponse {
-    static constexpr const uint32_t VERSION = 1;
+    static constexpr const uint32_t VERSION = 2;
 
     uint32_t version{VERSION};
     /** The chain the node follows: its network id and block 0's hash (32 raw bytes; empty when not held). */
@@ -777,7 +803,25 @@ public:
     void serialize(Archive& ar) {
       ar & version & networkId & genesisHash & hasFinalized & finalizedHeight & rewound & transfers & nextHeight &
           lastHash;
+      if (version >= 2) {
+        // Each transfer's finalAt, in their order: a list as long as `transfers` (fetchTransfersTo checks).
+        std::vector<int64_t> finalAts;
+        finalAts.reserve(transfers.size());
+        for (const auto& t : transfers) {
+          finalAts.push_back(t.finalAt);
+        }
+        ar & finalAts;
+        if (finalAts.size() == transfers.size()) {
+          for (size_t i = 0; i < transfers.size(); ++i) {
+            transfers[i].finalAt = finalAts[i];
+          }
+        } else {
+          finalAtsMismatch = true;
+        }
+      }
     }
+    /** Not on the wire: a version 2 reply whose finalAt list is not one per transfer (malformed). */
+    bool finalAtsMismatch{false};
 
     /** For printing: hashes and each `meta` in hex, heights and amounts as numbers for JSON. */
     Meta ltsToMeta() const;
@@ -852,7 +896,11 @@ public:
   Roe<DomainProof> fetchDomainProof(const std::string& domain);
   /** T_REQ_PRODUCER_STATS: one page (capped at kMaxProducerStatsBlocks). */
   Roe<ProducerStatsResponse> fetchProducerStats(const ProducerStatsRequest& request);
-  /** T_REQ_TX_TO_ACCOUNT: one page of transfers to an account in final blocks (account-watch AW001). */
+  /**
+   * T_REQ_TX_TO_ACCOUNT: one page of transfers to an account in final blocks (account-watch AW001), or
+   * up to the tip with `request.throughTip` (AW004; a node before version 2 refuses that). Sent as
+   * version 1 unless `throughTip` is set.
+   */
   Roe<TransfersToResponse> fetchTransfersTo(const TransfersToRequest& request);
   Roe<Ledger::Record> fetchTransactionByIndex(const TxGetByIndexRequest& request);
 

@@ -2705,6 +2705,105 @@ TEST_F(ChainComposeTest, TransfersToAnAccountComeFromFinalBlocks) {
   producer.setClockOverride(std::nullopt);
 }
 
+// AW004: through the tip, each transfer carries when its block is final; a block 2 the node no longer
+// holds (dropped by a rewind before it was final; here, the peer's other block 2) shows as `rewound` to
+// the tail's cursor, and the tail read again from the final cursor no longer lists it. A version 1 read
+// is as it was.
+TEST_F(ChainComposeTest, TransfersThroughTheTipCarryWhenEachIsFinal) {
+  auto& producer = harness_.producer;
+  auto& peer = harness_.peer;
+  const std::string reference = "pp-pay/1:AAECAwQFBgcICQoLDA0ODw";
+  Ledger::Record paid = makeReserveTransfer(harness_, 100, 1);
+  {
+    auto tx = utl::binaryUnpack<Ledger::TxDefault>(paid.data).value();
+    tx.meta = reference;
+    paid = makeRecord(Ledger::T_DEFAULT, tx, harness_.reserveKey, harness_.chainConfig.networkId);
+  }
+  const Ledger::ChainNode block1 = makeNextBlockAtSlot(producer, harness_.genesis, 1, {paid});
+  ASSERT_TRUE(producer.addBlock(block1).isOk());
+  auto toPeer = peer.addBlock(block1);
+  ASSERT_TRUE(toPeer.isOk()) << toPeer.error().message;
+  // Block 2 here; the peer holds another block 2 instead.
+  const Ledger::ChainNode dropped = makeNextBlockAtSlot(producer, block1, 5, {makeReserveTransfer(harness_, 7, 2)});
+  ASSERT_TRUE(producer.addBlock(dropped).isOk());
+  const Ledger::ChainNode other = makeNextBlockAtSlot(peer, block1, 6, {makeReserveTransfer(harness_, 9, 3)});
+  auto otherAdded = peer.addBlock(other);
+  ASSERT_TRUE(otherAdded.isOk()) << otherAdded.error().message;
+  ASSERT_NE(other.hash, dropped.hash);
+
+  auto readFrom = [&](Chain& node, uint64_t from, const std::string& after, bool throughTip, uint32_t version = 2) {
+    Client::TransfersToRequest request;
+    request.version = version;
+    request.accountId = AccountBuffer::ID_FEE;
+    request.fromHeight = from;
+    request.afterHash = after;
+    request.throughTip = throughTip;
+    auto page = node.transfersTo(request);
+    EXPECT_TRUE(page.isOk()) << (page.isOk() ? "" : page.error().message);
+    return page.isOk() ? page.value() : Client::TransfersToResponse{};
+  };
+  auto read = [&](uint64_t from, const std::string& after, bool throughTip, uint32_t version = 2) {
+    return readFrom(producer, from, after, throughTip, version);
+  };
+  auto plain = [](const Client::TransfersToResponse& page) {
+    std::vector<Client::TransferTo> out;
+    for (const auto& t : page.transfers) {
+      if (t.type == Ledger::T_DEFAULT) {
+        out.push_back(t);
+      }
+    }
+    return out;
+  };
+
+  producer.setClockOverride(harness_.genesis.block.finalAt - 1);
+  peer.setClockOverride(harness_.genesis.block.finalAt - 1);
+  auto tail = read(0, "", true);
+  EXPECT_EQ(tail.version, 2u);
+  EXPECT_FALSE(tail.hasFinalized) << "nothing final yet";
+  auto rows = plain(tail);
+  ASSERT_EQ(rows.size(), 2u) << "both blocks, final or not";
+  EXPECT_EQ(rows[0].height, 1u);
+  EXPECT_EQ(rows[0].meta, reference);
+  EXPECT_EQ(rows[0].finalAt, block1.block.finalAt);
+  EXPECT_EQ(rows[1].height, 2u);
+  EXPECT_EQ(rows[1].amount, 7u);
+  EXPECT_EQ(rows[1].finalAt, dropped.block.finalAt);
+  EXPECT_GE(rows[1].finalAt, rows[0].finalAt) << "finalAt never falls along the chain";
+  EXPECT_EQ(tail.nextHeight, 3u);
+  EXPECT_EQ(tail.lastHash, dropped.hash);
+  EXPECT_TRUE(read(0, "", false).transfers.empty()) << "final only: nothing yet";
+  EXPECT_TRUE(read(0, "", true, 1).transfers.empty()) << "version 1 has no tail";
+
+  // A node whose block 2 is another (this one's was dropped before it was final).
+  auto moved = readFrom(peer, tail.nextHeight, tail.lastHash, true);
+  EXPECT_TRUE(moved.rewound) << "the tail's cursor names a block 2 that node does not hold";
+  EXPECT_TRUE(moved.transfers.empty());
+  rows = plain(readFrom(peer, 0, "", true)); // again from the final cursor
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_EQ(rows[0].amount, 100u);
+  EXPECT_EQ(rows[1].amount, 9u) << "the dropped transfer is gone";
+  EXPECT_EQ(rows[1].finalAt, other.block.finalAt);
+
+  // Block 1 final: in the tail as final, and to a final-only reader (version 1 as before).
+  producer.setClockOverride(block1.block.finalAt);
+  auto both = read(0, "", true);
+  EXPECT_TRUE(both.hasFinalized);
+  EXPECT_EQ(both.finalizedHeight, 1u);
+  rows = plain(both);
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_LE(rows[0].height, both.finalizedHeight) << "final";
+  EXPECT_GT(rows[1].height, both.finalizedHeight) << "not yet";
+  auto v1 = read(0, "", false, 1);
+  EXPECT_EQ(v1.version, 1u);
+  rows = plain(v1);
+  ASSERT_EQ(rows.size(), 1u);
+  EXPECT_EQ(rows[0].height, 1u);
+  EXPECT_EQ(rows[0].finalAt, 0) << "no final time in version 1";
+  EXPECT_EQ(v1.nextHeight, 2u);
+  producer.setClockOverride(std::nullopt);
+  peer.setClockOverride(std::nullopt);
+}
+
 // FN007: a block's finalAt is checked as its state root is — another value is refused, whatever its
 // hash says.
 // The elected leader is public; only its account's keys make its block. A block for its slot that

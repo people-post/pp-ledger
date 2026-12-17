@@ -523,6 +523,8 @@ Chain::Roe<std::vector<Ledger::Record>> Chain::findTransactionsByWalletId(uint64
 
 Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::TransfersToRequest& request) const {
   Client::TransfersToResponse out;
+  out.version = request.version;
+  const bool throughTip = request.version >= 2 && request.throughTip;
   out.networkId = getNetworkId();
   out.nextHeight = request.fromHeight;
   const auto& ledger = txContext_.ledger;
@@ -562,7 +564,9 @@ Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::Transfe
   } else if (!request.afterHash.empty()) {
     return Error(E_INVALID_ARGUMENT, "A read from block 0 names no block before it");
   }
-  if (!out.hasFinalized || request.fromHeight > out.finalizedHeight) {
+  // Final blocks only, or (AW004) every block up to the tip.
+  const uint64_t last = throughTip ? ledger.getNextBlockId() : (out.hasFinalized ? out.finalizedHeight + 1 : 0);
+  if (request.fromHeight >= last) {
     return out;
   }
   if (request.fromHeight < ledger.getStartingBlockId()) {
@@ -570,8 +574,8 @@ Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::Transfe
                  "This node holds blocks from " + std::to_string(ledger.getStartingBlockId()) + " on");
   }
 
-  // Final blocks only, whole blocks a page, within what one block may take (B034).
-  const uint64_t end = std::min(out.finalizedHeight + 1, request.fromHeight + Client::kMaxTransfersToBlocks);
+  // Whole blocks a page, within what one block may take (B034).
+  const uint64_t end = std::min(last, request.fromHeight + Client::kMaxTransfersToBlocks);
   size_t bytes = 0;
   for (uint64_t height = request.fromHeight; height < end; ++height) {
     auto read = ledger.readBlock(height);
@@ -609,6 +613,7 @@ Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::Transfe
       t.height = height;
       t.index = i;
       t.type = record.type;
+      t.finalAt = out.version >= 2 ? read.value().block.finalAt : 0;
       foundBytes += t.meta.size() + 64;
       found.push_back(std::move(t));
     }
