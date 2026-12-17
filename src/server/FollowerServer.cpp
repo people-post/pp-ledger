@@ -359,6 +359,9 @@ void FollowerServer::replyUpstreamError(const RequestQueue::Reply& reply, const 
   } else if (Client::isTransportError(error.code)) {
     // Never sent, or cut off after the write (a dropped link): busy, as these were always answered.
     reply(packError(Client::E_BUSY, prefix + "Upstream unreachable: " + error.message, kBusyRetryAfterMs));
+  } else if (Client::isNamedCode(error.code)) {
+    // The upstream's named answer (no such account, a duplicate id): passed down as itself.
+    reply(packResponse(static_cast<uint16_t>(error.code), prefix + error.message));
   } else {
     reply(packResponse(1, prefix + error.message));
   }

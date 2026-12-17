@@ -6,8 +6,8 @@ namespace pp::ledger::chain_tx {
 namespace {
 
 Roe<void> duplicate(uint64_t idempotentId, uint64_t fromWalletId) {
-  return TxError(chain_err::E_TX_IDEMPOTENCY, "Duplicate idempotent id: " + std::to_string(idempotentId) +
-                                                  " for wallet: " + std::to_string(fromWalletId));
+  return TxError(chain_err::E_TX_DUPLICATE_ID, "Duplicate idempotent id: " + std::to_string(idempotentId) +
+                                                   " for wallet: " + std::to_string(fromWalletId));
 }
 
 /** checkIdempotency from what `cache` keeps: Ledger::findBlockByTimestamp, then the scan, step for step. */

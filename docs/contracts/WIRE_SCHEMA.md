@@ -879,17 +879,21 @@ before the node's first (a node started at a checkpoint).
 
 ## Transfers to an account
 
-`TX_TO_ACCOUNT` (request 3006; `pp-client transfers-to --account A --from H [--after HASH]`; pp-http
-`/api/chain/accounts/{id}/transfers`, [SERVICE_API.md](SERVICE_API.md); projects/account-watch AW001) reads the
-transfers to one account in **final** blocks, from a height on, for a service that counts what it was paid.
+`TX_TO_ACCOUNT` (request 3006; `pp-client transfers-to --account A --from H [--after HASH] [--through-tip]`; pp-http
+`/api/chain/accounts/{id}/transfers`, [SERVICE_API.md](SERVICE_API.md); projects/account-watch AW001, AW004) reads
+the transfers to one account in **final** blocks, from a height on, for a service that counts what it was paid — or,
+asked to (version 2), up to the tip, each with when its block is final.
 
-Request (`Client::TransfersToRequest`, binary-packed): `u32 version (1) ‖ u64 accountId ‖ u64 fromHeight ‖ Bytes
-afterHash`. `afterHash` is the 32-byte hash of block `fromHeight - 1` as the reader holds it, or empty (a first read,
-no check). Another version is refused.
+Request (`Client::TransfersToRequest`, binary-packed): `u32 version (1 or 2) ‖ u64 accountId ‖ u64 fromHeight ‖ Bytes
+afterHash`, and in version 2 `‖ bool throughTip`. `afterHash` is the 32-byte hash of block `fromHeight - 1` as the
+reader holds it, or empty (a first read, no check). Another version is refused; `Client::fetchTransfersTo` sends
+version 1 unless `throughTip` is set.
 
-Reply (`Client::TransfersToResponse`): `u32 version (1) ‖ Str networkId ‖ Bytes genesisHash ‖ bool hasFinalized ‖ u64
-finalizedHeight ‖ bool rewound ‖ transfers ‖ u64 nextHeight ‖ Bytes lastHash`, each transfer `u64 height ‖ u64 index
-‖ u16 type ‖ u64 tokenId ‖ u64 fromAccountId ‖ u64 amount ‖ u64 fee ‖ Bytes meta`.
+Reply (`Client::TransfersToResponse`), in the request's version: `u32 version ‖ Str networkId ‖ Bytes genesisHash ‖
+bool hasFinalized ‖ u64 finalizedHeight ‖ bool rewound ‖ transfers ‖ u64 nextHeight ‖ Bytes lastHash`, each transfer
+`u64 height ‖ u64 index ‖ u16 type ‖ u64 tokenId ‖ u64 fromAccountId ‖ u64 amount ‖ u64 fee ‖ Bytes meta`; in version
+2 then `‖ i64[] finalAt`, one a transfer in their order (a reply with another count is malformed): its block's
+`finalAt`, the Unix second from which it is final.
 
 - **Which records:** a `T_DEFAULT` whose `toWalletId` is the account (any token), and the `T_NEW_USER` that opened it,
   in block order, then record order. `(height, index)` names a transfer: `index` is the record's position in its
@@ -905,6 +909,12 @@ finalizedHeight ‖ bool rewound ‖ transfers ‖ u64 nextHeight ‖ Bytes last
   checkpoint, as a miner may and a relay never does) name the chain read. When the node's block `fromHeight - 1` is
   not the one `afterHash` names, the reply is `rewound` and reads nothing: the reader's chain and the node's differ
   below where it reads.
+- **Through the tip** (version 2, `throughTip`; AW004): blocks `[fromHeight, tip]` with the same bounds, final or
+  not; a transfer is final when its `height` is at or below `finalizedHeight`. A block above `finalizedHeight` can
+  still be dropped (a rewind above the final height runs on its own, [BEACON_AUTHORITY.md §
+  Rewind](BEACON_AUTHORITY.md#rewind)): a reader keeps this cursor apart from the final one and, on `rewound`, reads
+  the tail again from the final one. A transfer it no longer lists is gone; the same transfer sent again can come
+  back in another block, with a later `finalAt`.
 - **Refused** for a block the node does not hold (before its first, or above its tip), and for `afterHash` with
   `fromHeight` 0.
 

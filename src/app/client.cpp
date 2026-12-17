@@ -1059,14 +1059,18 @@ int main(int argc, char* argv[]) {
 
   auto* transfers_to_cmd = app.add_subcommand(
       "transfers-to",
-      "Transfers to an account in final blocks from a height on, one page (use -b/--beacon or -m/--miner)");
+      "Transfers to an account in final blocks from a height on, one page (use -b/--beacon or -m/--miner); "
+      "--through-tip: up to the tip, each with its block's final time");
   uint64_t transfersToAccount = 0;
   uint64_t transfersToFrom = 0;
   std::string transfersToAfter;
+  bool transfersToThroughTip = false;
   transfers_to_cmd->add_option("--account", transfersToAccount, "The receiving account")->required();
   transfers_to_cmd->add_option("--from", transfersToFrom, "First block to read")->default_val(0);
   transfers_to_cmd->add_option("--after", transfersToAfter,
                                "Hex hash of block --from - 1 as you hold it (the last page's lastHash)");
+  transfers_to_cmd->add_flag("--through-tip", transfersToThroughTip,
+                             "Read past the final height up to the tip (blocks there may still be dropped)");
 
   auto* tx_cmd = app.add_subcommand("transaction", "Get transaction by chain index (use -b/--beacon or -m/--miner)");
   uint64_t tx_index = 0;
@@ -1804,11 +1808,12 @@ int main(int argc, char* argv[]) {
       exitCode = 1;
     }
   }
-  // Transfers to an account in final blocks, one page (projects/account-watch AW001)
+  // Transfers to an account in final blocks, or up to the tip, one page (projects/account-watch AW001, AW004)
   else if (transfers_to_cmd->parsed()) {
     pp::ledger::Client::TransfersToRequest req;
     req.accountId = transfersToAccount;
     req.fromHeight = transfersToFrom;
+    req.throughTip = transfersToThroughTip;
     req.afterHash = transfersToAfter.empty() ? "" : pp::ledger::utl::hexDecode(transfersToAfter);
     auto result = !transfersToAfter.empty() && req.afterHash.size() != 32
                       ? pp::ledger::Client::Roe<pp::ledger::Client::TransfersToResponse>(pp::ledger::Client::Error(

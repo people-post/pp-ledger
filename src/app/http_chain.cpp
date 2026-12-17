@@ -202,11 +202,16 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     sendJson(res, o);
   });
 
-  // Transfers to an account in final blocks from a height on (projects/account-watch AW002): one page.
+  // Transfers to an account in final blocks from a height on (projects/account-watch AW002), or up to the tip with
+  // throughTip=1 (AW004): one page.
   svr.Get(R"(/api/chain/accounts/(\d+)/transfers)", [&node](const httplib::Request& req, httplib::Response& res) {
     auto id = parseU64(req.matches[1]);
     auto from = parseU64(req.get_param_value("from"));
     const std::string after = req.get_param_value("after");
+    const std::string tip = req.get_param_value("throughTip");
+    if (!tip.empty() && tip != "0" && tip != "1") {
+      return sendError(res, 400, "throughTip: 0 or 1");
+    }
     std::string afterRaw;
     if (!after.empty()) {
       auto decoded = pp::ledger::utl::hexDecode(after);
@@ -222,6 +227,7 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     request.accountId = *id;
     request.fromHeight = *from;
     request.afterHash = afterRaw;
+    request.throughTip = tip == "1";
     std::lock_guard lock(calls);
     auto page = node.fetchTransfersTo(request);
     if (!page) {
@@ -239,6 +245,10 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
       o.set("amount", dec(t.amount));
       o.set("fee", dec(t.fee));
       o.set("meta", hex(t.meta));
+      if (request.throughTip) {
+        o.set("finalAt", dec(t.finalAt));
+        o.set("final", p.hasFinalized && t.height <= p.finalizedHeight);
+      }
       transfers.emplace_back(std::make_shared<Object>(o));
     }
     Object o;

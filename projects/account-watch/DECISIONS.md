@@ -3,7 +3,8 @@
 ## AW001 — One read for transfers to an account, final blocks only
 
 **Date:** 2026-12-16
-**Status:** Accepted (Hongwei, 2026-12-16)
+**Status:** Accepted (Hongwei, 2026-12-16); amended by [AW004](#aw004--the-tail-past-the-final-height-opt-in-with-each-blocks-final-time)
+(final blocks stay the default; a reader may ask for the blocks above too)
 **Decision:** A ledger request, `TX_TO_ACCOUNT` (3006), served by every node on the low-priority lane: transfers to
 one account in final blocks from a height on, at most 1,000 blocks and a block's worth of bytes a reply, whole blocks
 ([WIRE_SCHEMA.md § Transfers to an account](../../docs/contracts/WIRE_SCHEMA.md#transfers-to-an-account)).
@@ -27,12 +28,15 @@ one account in final blocks from a height on, at most 1,000 blocks and a block's
 - An index by receiving account: faster for an old account, but more state on every node for one reader's
   convenience. The scan is cheap at today's sizes and can gain an index later behind the same request.
 - Read through `BLOCK_GET` block by block: a request a block, and no `meta` without decoding records in the reader.
-- Include blocks above the final height, marked: every reader would then need the rewind logic.
+- Include blocks above the final height, marked: every reader would then need the rewind logic. Taken later as an
+  opt-in ([AW004](#aw004--the-tail-past-the-final-height-opt-in-with-each-blocks-final-time)): only the reader that
+  asks carries it.
 
 ## AW002 — pp-http serves it; `/api/chain/blocks` stays as it is
 
 **Date:** 2026-12-16
-**Status:** Accepted (Hongwei, 2026-12-16)
+**Status:** Accepted (Hongwei, 2026-12-16); amended by AW004 (`throughTip=1`, and `finalAt` and `final` on each
+transfer then)
 **Decision:** `GET /api/chain/accounts/{id}/transfers?from=&after=` returns the page as JSON: hashes and `meta` in
 hex, numbers as decimal strings, `null` where there is none ([SERVICE_API.md](../../docs/contracts/SERVICE_API.md)).
 `/api/chain/blocks` does not gain `meta`.
@@ -45,7 +49,37 @@ too (the first draft): left out, as above.
 ## AW003 — The shell paths
 
 **Date:** 2026-12-16
-**Status:** Accepted (Hongwei, 2026-12-16)
+**Status:** Accepted (Hongwei, 2026-12-16); amended by AW004 (`transfers-to --through-tip`)
 **Decision:** `pp-client op transfer` takes `--meta TEXT`, as `op batch` already does; `pp-client transfers-to
 --account A [--from H] [--after HASH]` prints one page as JSON.
 **Rationale:** An operator can pay with a reference, and read what an account was paid, without an app.
+
+## AW004 — The tail past the final height: opt-in, with each block's final time
+
+**Date:** 2026-12-17
+**Status:** Accepted (Hongwei, 2026-12-17)
+**Decision:** `TX_TO_ACCOUNT` version 2 adds `throughTip` to the request. With it, the node reads past its final
+height up to its tip, and each transfer carries its block's `finalAt`: the Unix second from which that block is
+final (FN007, in the header). A transfer is final when its height is at or below the reply's final height.
+- Version 1 is unchanged, and a node answers in the request's version. `Client::fetchTransfersTo` sends version 1
+  unless the tail is asked for, so a reader of final blocks still reads from a node built before version 2.
+- On the wire the rows stay version 1's; version 2 appends the final times, one a transfer, after them
+  ([WIRE_SCHEMA.md § Transfers to an account](../../docs/contracts/WIRE_SCHEMA.md#transfers-to-an-account)).
+- pp-http takes `throughTip=1` and adds `finalAt` and `final` to each transfer; `pp-client transfers-to
+  --through-tip`.
+- A reader of the tail keeps two cursors. The final one counts payments, once, as AW001 does. The tail one starts
+  from it, and goes back to it whenever the node answers `rewound`: a block above the final height can be dropped (a
+  rewind whose cutover lies above the final height runs on its own, FN003), and a transfer the tail no longer lists
+  is gone. The same transfer sent again can come back in another block, with a later `finalAt`: a reader keys on what
+  the transfer carries (its `meta`), not on `(height, index)`.
+
+**Rationale:** A payee that lets a payer in once the payment is in a block, until it is final, needs the blocks above
+the final height and when each turns final (pp-specs
+[PAYMENT.md § Admitted before it is final](https://github.com/people-post/pp-specs/blob/main/contracts/relay/PAYMENT.md#admitted-before-it-is-final)).
+`finalAt` is in every header, so the read adds no state and no format. An opt-in keeps AW001's promise to every other
+reader: nothing they read is ever taken back.
+**Alternatives:**
+- A new request for the tail: a second scan with the same bounds and the same `rewound` check.
+- Every reply with the tail: every reader would then carry the rewind logic (AW001's reason).
+- Only the final height and the tip's final time, no time a transfer: the reader would read each block's header to
+  learn when its transfer is final.

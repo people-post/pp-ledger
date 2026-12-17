@@ -163,6 +163,19 @@ TEST(OverloadTest, AMissingAccountIsNamedAndAFailedCallIsNot) {
   }
 }
 
+// The same transaction sent again, once it is in a block: the sender learns it was done, by a code.
+TEST(OverloadTest, ADuplicateIdIsNamedAndNotRetried) {
+  ScriptedNode node;
+  node.replies = {reply(Client::E_DUPLICATE_ID, "Transaction refused: Duplicate idempotent id: 9 for wallet: 4")};
+  Client client;
+  client.setTransport(node.transport());
+  auto sent = client.submitTransaction(someRecord(), 10s);
+  ASSERT_FALSE(sent);
+  EXPECT_EQ(sent.error().code, Client::E_DUPLICATE_ID);
+  EXPECT_FALSE(Client::isRetryable(sent.error()));
+  EXPECT_EQ(node.got.size(), 1u) << "sent once: it is done, not busy";
+}
+
 /** Reaches Server::replyWith (static, protected): what every handler's result goes through. */
 struct ReplyProbe : Server {
   using Server::replyWith;
@@ -170,12 +183,14 @@ struct ReplyProbe : Server {
 
 // The server sends the code only for a handler's E_ACCOUNT_NOT_FOUND; a chain code that happens to
 // equal a client code (10 to 14, 20) is not passed on as one.
-TEST(OverloadTest, OnlyANotFoundAnswerCarriesItsCode) {
+TEST(OverloadTest, OnlyANotFoundOrADuplicateAnswerCarriesItsCode) {
   for (const auto& [code, wire] :
        std::vector<std::pair<int32_t, uint16_t>>{{Server::E_ACCOUNT_NOT_FOUND, Client::E_ACCOUNT_NOT_FOUND},
+                                                 {Server::E_DUPLICATE_ID, Client::E_DUPLICATE_ID},
                                                  {Server::E_REQUEST, 1},
                                                  {Client::E_BUSY, 1},
-                                                 {Client::E_ACCOUNT_NOT_FOUND, 1}}) {
+                                                 {Client::E_ACCOUNT_NOT_FOUND, 1},
+                                                 {Client::E_DUPLICATE_ID, 1}}) {
     std::string sent;
     ReplyProbe::replyWith([&sent](std::string body) { sent = std::move(body); },
                           Service::Roe<std::string>(Service::Error(code, "no")));
@@ -305,6 +320,10 @@ TEST(OverloadTest, ARelayAnswersForItsUpstreamInCodes) {
   auto pool = answer(error(Client::E_POOL_FULL, "Transaction pool full", 4000));
   EXPECT_EQ(pool.errorCode, Client::E_POOL_FULL);
   EXPECT_EQ(pool.retryAfterMs, 4000u);
+  // Named answers pass down as themselves: the transaction is in a block already.
+  auto duplicate = answer(error(Client::E_DUPLICATE_ID, "Transaction refused: Duplicate idempotent id: 9"));
+  EXPECT_EQ(duplicate.errorCode, Client::E_DUPLICATE_ID);
+  EXPECT_NE(duplicate.payload.find("Duplicate idempotent id"), std::string::npos);
   // Refusing: the upstream's own refusal is passed on as such (final).
   auto refused = answer(error(Client::E_SERVER_ERROR, "Transaction refused: Invalid or duplicate signature"));
   EXPECT_FALSE(Client::isOverloadCode(refused.errorCode));

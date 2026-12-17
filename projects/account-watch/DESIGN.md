@@ -19,6 +19,11 @@ Transfers to one account in final blocks, from a height on, a page at a time ([A
   and where to read next;
 - when the reader's last block is not the node's, the node answers `rewound` and reads nothing.
 
+A reader may ask for the blocks above the final height too, each transfer with the time its block is final
+([AW004](DECISIONS.md#aw004--the-tail-past-the-final-height-opt-in-with-each-blocks-final-time)): for a payee that
+lets a payer in once the payment is in a block. Those blocks can still be dropped, so that reader keeps a second
+cursor, for the tail, that goes back to the final one on `rewound`.
+
 Every transfer listed moved its amount: a block applies whole or is refused, so no record in a block failed.
 
 ## Around it

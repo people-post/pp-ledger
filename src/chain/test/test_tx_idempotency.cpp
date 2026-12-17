@@ -78,7 +78,7 @@ protected:
             if (!plain.isOk() && !cached.isOk()) {
               EXPECT_EQ(plain.error().code, cached.error().code);
               EXPECT_EQ(plain.error().message, cached.error().message);
-              duplicates += plain.error().code == chain_err::E_TX_IDEMPOTENCY ? 1 : 0;
+              duplicates += plain.error().code == chain_err::E_TX_DUPLICATE_ID ? 1 : 0;
             }
           }
         }

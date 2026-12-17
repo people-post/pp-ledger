@@ -84,7 +84,7 @@ above, read first.
 
 `{id, balances: {tokenId: amount}}` in the relay's tip state.
 
-### `GET /api/chain/accounts/{id}/transfers?from={height}&after={hash}`
+### `GET /api/chain/accounts/{id}/transfers?from={height}&after={hash}&throughTip={0|1}`
 
 The transfers to account `id` in **final** blocks from `from` on: what a service reads to count what it was paid
 ([WIRE_SCHEMA.md § Transfers to an account](WIRE_SCHEMA.md#transfers-to-an-account)). One page of at most 1,000
@@ -101,10 +101,19 @@ ended keeps the transfers it had); `GET /api/chain/accounts/{id}` tells whether 
 | `rewound` | `true`: the relay's block `from - 1` is not `after`. Nothing is read: walk back, and stop crediting for a person to look if it is at or below a height you took as final (§ Following the chain) |
 | `transfers` | `{height, index, type, tokenId, from, amount, fee, meta}`, block by block in record order: each `T_DEFAULT` to the account (any token) and the `T_NEW_USER` that opened it. `(height, index)` names a transfer; count each once. `meta` is hex, as its sender signed it |
 | `nextHeight`, `lastHash` | The next block to read, and the hash of the one before it (`null` at 0): the next page's `from` and `after` |
+| `finalAt`, `final` (with `throughTip=1`) | On each transfer: when its block is final (Unix seconds), and whether it is now (its height at or below `finalizedHeight`) |
 
 Nothing above `finalizedHeight` is read, so a transfer listed here is final, and it moved its amount: a block holds
 no record that failed (§ Transfers to an account). The stop signs of § Following the chain still hold (read `status`
 beside it). A transfer's `meta` is listed here only, not in `/api/chain/blocks`.
+
+**`throughTip=1`** (projects/account-watch AW004) reads past `finalizedHeight` up to the relay's tip, for a service
+that lets a payer in once the payment is in a block, until it is final (pp-specs
+[PAYMENT.md § Admitted before it is final](https://github.com/people-post/pp-specs/blob/main/contracts/relay/PAYMENT.md#admitted-before-it-is-final)). A
+block above `finalizedHeight` can still be dropped: keep this cursor apart from the final one, count payments only
+from the final one, and on `rewound` read the tail again from the final cursor — a transfer it no longer lists is
+gone. The same transfer sent again can come back in another block with a later `finalAt`: key on its `meta`, not on
+`(height, index)`. A relay built before this answers `502` to it.
 
 ## Compatibility
 

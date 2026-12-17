@@ -1333,6 +1333,14 @@ run_batch_scenario() {
   grep -q '"rewound":false' <<<"$watch" || die "L-SMOKE-WATCH: rewound on a first read: $watch"
   grep -q '"transfers":\[\]' <<<"$watch" || die "L-SMOKE-WATCH: a transfer read before it is final: $watch"
   echo -e "${GREEN}✓ Watch: transfers to ${carol} read from final blocks only, with the chain's id and genesis${NC}"
+  # Through the tip (AW004): the batch's 300 is there, not final yet, with when its block is.
+  watch=$(run_pp_client -b --host "$(relay_multiaddr)" transfers-to --account "$carol" --through-tip 2>/dev/null |
+    tr -d ' \n') || die "L-SMOKE-WATCH: pp-client transfers-to --through-tip failed"
+  local row
+  row=$(grep -o '{[^{}]*"amount":300[,}][^{}]*}\?' <<<"$watch" | head -1 || true)
+  [[ -n "$row" ]] && grep -q '"final":false' <<<"$row" && grep -q '"finalAt":[1-9]' <<<"$row" ||
+    die "L-SMOKE-WATCH: the batch's transfer is not in the tail, not final, with its final time: $watch"
+  echo -e "${GREEN}✓ Watch: through the tip, ${carol}'s 300 is listed, not final yet, with when it will be${NC}"
 }
 
 # A wallet's verified read (WIRE_SCHEMA § Account proofs): carol's account proven from block 0's
@@ -2347,7 +2355,12 @@ check_chain_feed() {
   local nobody=$(((1 << 30) + 999999)) code
   code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${HTTP_PORT}/api/chain/accounts/${nobody}")
   [[ "$code" == "404" ]] || die "chain API: account ${nobody} (none) answered ${code}, not 404"
-  echo -e "${GREEN}✓ Chain API: bob's balance ${ours} matches the node; his transfers are in the feed; no account is 404${NC}"
+  # His transfers through the tip (account-watch AW004): not final yet, each with when its block is.
+  local tail
+  tail=$(chain_get "/api/chain/accounts/${bob}/transfers?from=0&throughTip=1" | tr -d ' \n')
+  grep -q '"finalAt":"[1-9][0-9]*"' <<<"$tail" && grep -q '"final":false' <<<"$tail" ||
+    die "chain API: bob's transfers through the tip carry no final time, or none is pending: $tail"
+  echo -e "${GREEN}✓ Chain API: bob's balance ${ours} matches the node; his transfers are in the feed and the tail; no account is 404${NC}"
 }
 
 # After a takeover: the relay follows generation 2 past the cutover, and the feed links across it.
