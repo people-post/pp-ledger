@@ -42,6 +42,24 @@ void sendError(httplib::Response& res, int status, const std::string& message) {
   sendJson(res, o, status);
 }
 
+/**
+ * A node call that failed: 404 only when the node answered that it holds no such account, 503 when it
+ * was busy (with Retry-After when it said when), 502 when it did not answer (SERVICE_API § Routes).
+ */
+void sendCallError(httplib::Response& res, const pp::ledger::Client::Error& error, const std::string& prefix = "") {
+  using pp::ledger::Client;
+  if (error.code == Client::E_ACCOUNT_NOT_FOUND) {
+    return sendError(res, 404, prefix + error.message);
+  }
+  if (Client::isOverloadCode(error.code)) {
+    if (error.retryAfterMs > 0) {
+      res.set_header("Retry-After", std::to_string((error.retryAfterMs + 999) / 1000));
+    }
+    return sendError(res, 503, prefix + error.message);
+  }
+  sendError(res, 502, prefix + error.message);
+}
+
 std::optional<uint64_t> parseU64(const std::string& s) {
   uint64_t v = 0;
   auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
@@ -150,7 +168,7 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     std::lock_guard lock(calls);
     auto state = node.fetchBeaconState();
     if (!state) {
-      return sendError(res, 502, state.error().message);
+      return sendCallError(res, state.error());
     }
     sendJson(res, statusJson(state.value()));
   });
@@ -166,7 +184,7 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     std::lock_guard lock(calls);
     auto state = node.fetchBeaconState();
     if (!state) {
-      return sendError(res, 502, state.error().message);
+      return sendCallError(res, state.error());
     }
     const uint64_t next = state.value().nextBlockId;
     const uint64_t end = *from >= next ? *from : std::min(next, *from + *limit);
@@ -174,7 +192,7 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     for (uint64_t height = *from; height < end; ++height) {
       auto block = node.fetchBlock(height);
       if (!block) {
-        return sendError(res, 502, "Block " + std::to_string(height) + ": " + block.error().message);
+        return sendCallError(res, block.error(), "Block " + std::to_string(height) + ": ");
       }
       blocks.emplace_back(std::make_shared<Object>(blockJson(block.value())));
     }
@@ -207,7 +225,7 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     std::lock_guard lock(calls);
     auto page = node.fetchTransfersTo(request);
     if (!page) {
-      return sendError(res, 502, page.error().message);
+      return sendCallError(res, page.error());
     }
     const auto& p = page.value();
     std::vector<Value> transfers;
@@ -243,7 +261,7 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     std::lock_guard lock(calls);
     auto account = node.fetchUserAccount(*id);
     if (!account) {
-      return sendError(res, 404, account.error().message);
+      return sendCallError(res, account.error());
     }
     Object balances;
     for (const auto& [token, amount] : account.value().wallet.mBalances) {

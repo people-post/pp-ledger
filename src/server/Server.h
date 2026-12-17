@@ -40,6 +40,8 @@ public:
   static constexpr int32_t E_NETWORK = -2;
   static constexpr int32_t E_ROLE = -3;
   static constexpr int32_t E_REQUEST = -4;
+  /** A handler's answer: no such account. Sent as Client::E_ACCOUNT_NOT_FOUND; every other error as 1. */
+  static constexpr int32_t E_ACCOUNT_NOT_FOUND = -5;
   /** When a busy node asks a client to try again (Client::E_BUSY). */
   static constexpr uint32_t kBusyRetryAfterMs = 1000;
 
@@ -153,7 +155,12 @@ protected:
   /** Pack a handler result (Roe<std::string>) into a response and send it. */
   template <typename R>
   static void replyWith(const RequestQueue::Reply& reply, const R& result) {
-    reply(result ? packResponse(result.value()) : packResponse(1, result.error().message));
+    if (result) {
+      reply(packResponse(result.value()));
+    } else {
+      const bool notFound = result.error().code == E_ACCOUNT_NOT_FOUND;
+      reply(packResponse(notFound ? Client::E_ACCOUNT_NOT_FOUND : 1, result.error().message));
+    }
   }
 
   /**
