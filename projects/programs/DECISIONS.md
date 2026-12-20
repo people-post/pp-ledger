@@ -815,7 +815,7 @@ owner's choice, as before.
 ## PG042 — A bond's owner can't make its slash fail
 
 **Date:** 2026-12-19  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-20)  
 **Decision:** Two rules. (1) A tree is split over at most 10 levels (`distribution::Params::MAX_SHARD_LEVELS`): a
 slash carries at most 2¹⁰ shard nodes, and a series that names a bond commits no tree deeper than the distribution's
 shard depth plus 10 (depth 30 at the default shard of 2²⁰ leaves, which is also what counts where a network sets no
