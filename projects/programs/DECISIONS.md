@@ -841,3 +841,42 @@ so do the holders, where refusing the commitment costs them nothing); on-demand 
 2³⁰ leaves, and a larger change than the gap needs, PG010); the limit as a network parameter (a new version of the
 distribution's parameters for a number nobody needs to tune); the same limit for every series (one that only anchors
 is never split); refusing a bond whose `payTo` is missing at creation (the account can end later).
+
+## PG043 — A set-aside is proven against the base once it can no longer move
+
+**Date:** 2026-12-20  
+**Status:** Proposed  
+**Decision:** What a late item sets aside for an owner (an unanswered late `holds` challenge's lost credits, a late
+leaf fault's shortfall, [PG039](#pg039--each-owned-leaf-lists-the-credits-of-its-period)) is proven against the last
+good commitment `settle` pays over, and only once nothing can move it. Five rules. (1) **The base fixes itself at a
+slot**: the later of the newest kept commitment's slot plus `checkWindowSlots` and the latest deadline of any timely
+challenge the bond opened, which the bond keeps (one `u64` in its state, raised as each timely challenge opens). No
+commitment enters after a slash (a series commits only while its bond is open), no timely challenge can open after
+that slot and none is answered late, so from then on the base is what the bond's own state gives (`badPeriod` and
+`beforeBad`, as [PG038](#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check) built them); a proof or
+`settle` is refused while a timely challenge is still counted open, and anyone closes a past-deadline one as now. (2)
+**Proving**: from that slot, anyone proves a set-aside for an unanswered late challenge or a proven late leaf fault
+against the base, in a new bond method. The bond keeps one record per owned leaf chain (the owner's Account ID and the
+leaf's ids), the largest amount proven for it: two late items on one chain show one loss, not two. (3) **Challenges
+end at the fix**: a challenge through the bond is refused from that slot on. (4) **The window**: `settle` may run at
+that slot when the bond has no unanswered late challenge and no late leaf fault proven; otherwise once two of the
+challenge's answer windows have passed since it, so every late challenge opened before the fix has a whole answer
+window after its deadline to be proven. No new parameter. (5) **Paying**: `settle` pays the set-asides first, from
+what the bond still holds (the prover's shares went at the slash), and only the rest goes to `payTo` or the
+distributions. When the set-asides add up to more than that, each is scaled by the same fraction (rounded down, what
+rounding leaves recycled). Each is claimed as a claimable leaf is, and what is unclaimed when the bond ends is
+recycled. With a vault, the vault's order at `settle` is unchanged.  
+**Rationale:** A set-aside is what the distribution will not pay the owner, so its base can only be the commitment the
+distribution is built over; a proof against an earlier newest kept commitment can be wrong either way. That base is
+fixed by a time the bond can compute, like everything else here that is read rather than stored, so there is no
+"settling" state and no first call anyone must make before owners can prove. The window makes every proof known
+before anything is paid, so the first provers can't take all of a bond too small for them.  
+**Costs accepted:** a late challenge costs only a deposit it gets back, so anyone can make a settlement wait two
+answer windows; the wait is bounded, and stated here. A late item nobody proves before `settle` loses its set-aside.
+One more `u64` in the bond's state (its format is pg5's and unreleased).  
+**Alternatives rejected:** `settle` in two calls, the first fixing the base and opening the window (right, but one
+more state and a call somebody must make; kept if the bond ever can't compute the slot); the settler bringing every
+proof (the caller picks what to leave out, and requiring all of them lets one unprovable item block the payout);
+proving at each challenge's deadline and again at `settle` (two proofs for one amount); paying proofs as they come
+(first come takes all); the sum of an owner's set-asides (counts one loss twice); a separate window parameter (the
+answer window already bounds what must fit in it).
