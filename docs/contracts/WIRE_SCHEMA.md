@@ -839,16 +839,11 @@ the creator is `owner`; the account's `onEnd` is the recycle account; `held` > 0
 100; `capacity` ≥ 113. The series and the bond name each other: a series' terms name the bond, the bond's the
 series, and each refuses the other otherwise when it reads it. A series commits only while its bond is open.
 
-**Storage:** `"state"`, 112 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
+**Storage:** `"state"`, 92 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
 u32 openTimely ‖ u8 hasBad ‖ u64 badPeriod ‖ u8 hasBefore ‖ beforeBad (73 bytes, as the series' ring; zeros when
-hasBefore is 0) ‖ u64 timelyUntil ‖ u64 slashedAt ‖ u32 lateItems`. `openTimely` counts the open challenges that are timely; `badPeriod` is the earliest period a timely
+hasBefore is 0)`. `openTimely` counts the open challenges that are timely; `badPeriod` is the earliest period a timely
 challenge was left unanswered on, and `beforeBad` the commitment that challenge copied before it, if any
 ([PG038](../../projects/programs/DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
-`timelyUntil` is the latest deadline of a timely challenge it opened, `slashedAt` the slot of the slash (0 before),
-and `lateItems` counts late `holds` challenges left unanswered while it was not yet settled. The **fix slot** is the
-latest of the newest kept commitment's slot plus `checkWindowSlots`, `timelyUntil` and `slashedAt`: after it the last
-good commitment can no longer move
-([PG043](../../projects/programs/DECISIONS.md#pg043--a-set-aside-is-proven-against-the-base-once-it-can-no-longer-move)).
 
 **`slash`** (method 1, anyone): `u8 version (1) ‖ u8 fault ‖ proof`. Refused unless the bond's terms slash for the
 fault, and the bond is open (or, for fault 3 only, slashed or settled). The proofs:
@@ -861,17 +856,14 @@ fault, and the bond is open (or, for fault 3 only, slashed or settled). The proo
 
 For fault 3 the bond settles the challenge in the same call (its whole balance back to its challenger), counts it
 closed and, if it is timely and its period is below `badPeriod` (or there is none), sets `badPeriod` to its period
-and `beforeBad` to the commitment it copied before it; if it is a late `holds` and the bond is not settled,
-`lateItems` counts it. Then, if the bond was open: it is slashed (`slashedAt` the call's slot), and the prover's
+and `beforeBad` to the commitment it copied before it. Then, if the bond was open: it is slashed, and the prover's
 share (`⌊held × proverShare / 10 000⌋`) leaves `held` for the account above; the rest stays held for `settle`. A bond
 already slashed or settled pays no share: such a call only settles its challenge.
 
 **`settle`** (method 5, anyone): `u8 version (1) ‖ u32 count ‖ count × (Bytes32 hash ‖ u64 sum)`, the shard nodes,
 `count` ≤ 2¹⁰.
-Refused unless the bond is slashed, `openTimely` is 0, the call's slot is past the series' newest kept
-commitment's slot plus `checkWindowSlots`, and past the fix slot; when `lateItems` is above 0 or a late challenge is
-still open, past the fix slot plus two of the challenge's answer windows, so that what a late item sets aside can be
-proven. The last good commitment is `beforeBad` when `badPeriod` is set (none if it
+Refused unless the bond is slashed, `openTimely` is 0, and the call's slot is past the series' newest kept
+commitment's slot plus `checkWindowSlots`. The last good commitment is `beforeBad` when `badPeriod` is set (none if it
 has none), or else the series' newest kept commitment. `held` is freed, the bond is settled, and the rest goes to
 `payTo` (the recycle account when `payTo` is no longer an account), or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
 the rest goes to the recycle account. A tree no deeper than a shard (`log2 shardLeaves`, the distribution's parameter) makes one
@@ -891,7 +883,7 @@ u64 targetPeriod ‖ Bytes32 state ‖ LenBytes ids`. Kind 1 `included`, kind 2 
 must be the leaf-statement hash of `key`, `amount`, `debited`, `lastAuth`, `other`). A target is for an owned leaf
 only: `state` is the leaf's chain state in the statement's period and `ids` its owner's ids
 ([§ Owned leaves](#owned-leaves)), which with `state`'s salt must rebuild `key`. Refused unless the bond is open or
-slashed (and then not past its fix slot), its terms slash for an unanswered challenge, one of its keys signed the statement, in the series' domain,
+slashed, its terms slash for an unanswered challenge, one of its keys signed the statement, in the series' domain,
 and the series finds the statement a period; a target must be a later period the series keeps. The challenge copies
 the target's commitment (or the statement's period's) and the one before it, and is timely when the call's slot is
 at most that commitment's slot plus `checkWindowSlots`.
@@ -911,7 +903,7 @@ period's commitment. Makes a challenge account
 (terms below, `onEnd` the challenger, `capacity` 22) funded with the whole `amount`, which must be at least
 the challenge's `minDeposit` plus `(⌈answerWindowSeconds / renewal⌉ + 1) × rentOf` (every renewal the window can meet);
 `held` is `amount` less that rent. The deadline is the call's slot plus `⌈answerWindowSeconds / slotDuration⌉`.
-`openChallenges` counts it, and `openTimely` if it is timely, when `timelyUntil` rises to its deadline if that is later.
+`openChallenges` counts it, and `openTimely` if it is timely.
 
 **`answered`** (method 4): only from a challenge of this bond, once it is answered; `openChallenges` goes down by one,
 and `openTimely` too if it is timely.

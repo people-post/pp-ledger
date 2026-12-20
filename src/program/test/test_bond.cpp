@@ -660,39 +660,10 @@ TEST(ChallengeTest, ALateChallengeNeverMovesTheLastGoodCommitmentBack) {
   ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
   EXPECT_EQ(s.w.balance(kProver), prover + 1'000 + 200) << "it slashes: the share to its opener";
   EXPECT_FALSE(s.bondState().badPeriod);
-  EXPECT_EQ(s.bondState().lateItems, 0u) << "an `included` challenge sets nothing aside";
-  // The base is fixed after the slash's own slot (PG043).
-  EXPECT_TRUE(has(s.settle(), "proven until slot " + std::to_string(s.bondState().slashedAt)));
-  s.w.now.slot += 1;
   s.w.newIds = {kNew + 1};
   ASSERT_EQ(s.settle(), "");
   EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 1).terms).value().root, newest.root().hash)
       << "the newest commitment, which every owner had time to check";
-}
-
-TEST(ChallengeTest, TheBaseFixesAfterTheWindowTheTimelyDeadlinesAndTheSlash) {
-  Scene s;
-  ASSERT_EQ(s.commit(s.standard(), 1), "");
-  s.w.newIds = {kNew};
-  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(1, bytes32('1'))), 200), "");
-  const uint64_t deadline = challenge::Terms::decode(s.w.state(kNew).terms).value().deadlineSlot;
-  EXPECT_EQ(s.bondState().timelyUntil, deadline) << "the latest timely deadline";
-
-  // Slashed well after the window: the base fixes at the slash, so late items still get their windows.
-  s.w.now.slot = deadline + 5'000;
-  bond::Slash slash;
-  slash.fault = bond::Fault::Equivocation;
-  slash.first = s.statement(5, bytes32('a'));
-  slash.second = s.statement(5, bytes32('b'));
-  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
-  EXPECT_EQ(s.bondState().slashedAt, s.w.now.slot);
-  s.w.newIds = {kNew + 1};
-  EXPECT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(1, bytes32('1'))), 200), "")
-      << "the slash's own slot: not yet fixed";
-  s.w.now.slot += 1;
-  s.w.newIds = {kNew + 2};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(1, bytes32('1'))), 200),
-                  "takes no more challenges"));
 }
 
 TEST(ChallengeTest, TheEarliestTimelyPeriodLeftUnansweredDecides) {
@@ -724,29 +695,6 @@ TEST(ChallengeTest, TheEarliestTimelyPeriodLeftUnansweredDecides) {
   EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 3).terms).value().root, first.root().hash);
   s.w.newIds = {kNew + 4};
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 200), "settled"));
-}
-
-TEST(ChallengeTest, ALateHoldsLeftUnansweredGivesTwoAnswerWindowsToProve) {
-  Scene s;
-  const std::string own{'\x80', 'm'};
-  const std::string other = bytes32('o');
-  const Statement says = s.statement(1, Leaf::leafStatementHash(own, 600, 0, owned::zeros(), other));
-  ASSERT_EQ(s.commit(Scene::tree({Leaf{own, bytes32('c'), 600}, s.claimLeaf(s.otherKey.publicKey, 400)}), 3), "");
-  s.w.now.slot = s.newestSlot() + 721; // past the window: late
-  s.w.newIds = {kNew};
-  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, own, 600, other), 200),
-            "");
-  s.w.finalized = challenge::Terms::decode(s.w.state(kNew).terms).value().deadlineSlot + 1;
-  s.w.now.slot = s.w.finalized;
-  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
-  EXPECT_EQ(s.bondState().lateItems, 1u) << "its owner's lost credits wait to be proven (PG043)";
-  // Fixed after the slash's slot; then two answer windows of 720 slots.
-  const uint64_t from = s.bondState().slashedAt + 2 * 720;
-  s.w.now.slot = from;
-  EXPECT_TRUE(has(s.settle(), "proven until slot " + std::to_string(from)));
-  s.w.now.slot = from + 1;
-  s.w.newIds = {kNew + 1};
-  EXPECT_EQ(s.settle(), "");
 }
 
 TEST(ChallengeTest, AServicesOwnLeafIsAnsweredByItsPathOrALaterStatement) {
