@@ -17,7 +17,7 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   answer, slash, claims; a miss, an unanswered challenge and a release wait for finality, so the chain tests cover
   them: [PG032](DECISIONS.md#pg032--the-l1-smoke-covers-what-fits-in-real-time)). An app's path beside them is the
   app's own
-- [ ] **pg5** Owners, holds and settlement, for every bond ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
+- [x] **pg5** Owners, holds and settlement, for every bond ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
   [PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners),
   [PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period),
   [PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check),

@@ -14,6 +14,16 @@ target_link_libraries(pp_client_cards PUBLIC
     pp_core_people_card
 )
 
+# pp-client program's files (statement, tree, owned-leaf and owner's-say files) and the arguments naming program bytes.
+add_library(pp_client_program_files STATIC
+    ProgramFiles.cpp
+    ProgramFiles.h
+)
+target_link_libraries(pp_client_program_files PUBLIC
+    pp_ledger_common
+    pp_program
+)
+
 # Client executable
 add_executable(pp-client
     client.cpp
@@ -30,6 +40,7 @@ target_link_libraries(pp-client PRIVATE
     pp_chain
     pp_operation
     pp_client_cards
+    pp_client_program_files
     CLI11::CLI11
 )
 set_target_properties(pp-client PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PP_APP_OUTPUT_DIR}")

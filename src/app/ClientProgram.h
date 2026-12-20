@@ -18,7 +18,7 @@ public:
   explicit ProgramCommands(CLI::App& app);
 
   bool parsed() const;
-  /** Whether the command reads the chain: all but statement and tree. */
+  /** Whether the command reads the chain: all but statement, tree and the owner's tools. */
   bool needsNode() const;
   /** Run the parsed command; `client` is null when it needs no node. */
   int run(pp::ledger::Client* client);
@@ -37,11 +37,19 @@ private:
   void addSendOptions(Send& send, const std::string& fromHelp);
   const Send* parsedSend() const;
   int runSend(const Send& send, pp::ledger::Client& client);
+  /** The owner's tools (PG033, PG039, PG041): keys, leaves, authorizations, consents; no node. */
+  int runOwner();
 
   CLI::App* program_{nullptr};
   CLI::App* show_{nullptr};
   CLI::App* statement_{nullptr};
   CLI::App* tree_{nullptr};
+  CLI::App* owner_{nullptr};
+  CLI::App* ownerKey_{nullptr};
+  CLI::App* ownerLeaf_{nullptr};
+  CLI::App* ownerAuthorize_{nullptr};
+  CLI::App* ownerDelegate_{nullptr};
+  CLI::App* ownerConsent_{nullptr};
   Send seriesCreate_;
   Send seriesCommit_;
   Send bondCreate_;
@@ -96,6 +104,14 @@ private:
   std::vector<std::string> equivocation_;
   bool missed_{false};
   uint64_t unanswered_{0};
+  std::vector<std::string> debitedSlash_;
+  std::vector<std::string> names_;
+  std::string linkState_;
+  std::string linkIds_;
+  std::string sumRuleLeaf_;
+  std::vector<std::string> chainLeaves_;
+  std::vector<std::string> treeFiles_;
+  std::vector<uint64_t> periods_;
   // challenge
   std::string statementFile_;
   std::string holdsKey_;
@@ -106,6 +122,15 @@ private:
   uint64_t deposit_{0};
   uint64_t challenge_{0};
   std::string laterFile_;
+  int64_t targetPeriod_{-1};
+  bool credited_{false};
+  std::string payerSay_;
+  std::string purposeFile_;
+  std::string consentFile_;
+  std::string payerLeaf_;
+  int64_t period_{-1};
+  std::string ownedFile_;
+  std::string ownerSay_;
   // distribution, claim
   uint64_t pot_{0};
   uint64_t distribution_{0};
@@ -117,4 +142,29 @@ private:
   std::string holdPayee_;
   uint64_t holdExpiry_{0};
   std::string contentOf_;
+  // owner
+  std::string ids_;
+  std::string state_;
+  uint64_t count_{1};
+  std::string ownedSalt_;
+  uint64_t ownedAmount_{0};
+  uint64_t debited_{0};
+  std::string lastAuth_;
+  int64_t creditedBefore_{-1};
+  std::vector<std::string> credits_;
+  std::string content_;
+  std::string signingKey_;
+  std::string pub_;
+  std::string ownerDomain_;
+  uint64_t prevDebited_{0};
+  uint64_t decrease_{0};
+  std::string purpose_;
+  std::string creditTo_;
+  uint64_t creditAmount_{0};
+  std::string nonce_;
+  std::string purposeOut_;
+  std::string creditId_;
+  std::string delegatePub_;
+  uint64_t expirySlot_{0};
+  std::string delegation_;
 };

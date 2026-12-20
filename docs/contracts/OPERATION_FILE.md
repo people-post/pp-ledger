@@ -142,7 +142,8 @@ account that pays.
 
 `pp-client program …` makes them. Each creation or call signs with `-k KEY` and sends, or writes an operation file
 with `-o FILE` for the account's signers; both take `--from ACCOUNT` (it signs and pays), `-f FEE`, `--valid-for`
-(default 3600) and `--notes`. Every command reads the chain (`-b --host …`) but `statement` and `tree`.
+(default 3600) and `--notes`. Every command reads the chain (`-b --host …`) but `statement`, `tree` and `owner …`,
+which only sign and write files.
 
 | Command | Does |
 |---------|------|
@@ -153,10 +154,15 @@ with `-o FILE` for the account's signers; both take `--from ACCOUNT` (it signs a
 | `program series commit --series S --tree FILE --last-sequence N [--final] [--pay N]` | A period's commitment: the tree's root, total and depth; `--pay` a late one's fee |
 | `program bond create --series S --statement-key K… --stake N [--faults …] [--prover-share P] [--pay-to A] [--release-delay-seconds S] [--check-window-seconds W] [--rent-periods R] [--amount N] [--id ID]` | A bond answering for a series that names it; its stake held |
 | `program bond release --bond B` | Its stake back to its owner, after the final commitment and the delay |
-| `program bond slash --bond B (--equivocation FILE FILE \| --missed \| --unanswered C)` | A slash as its prover, the share paid at once (an unanswered challenge's to its opener, its deposit back); on a slashed bond, `--unanswered` only settles the challenge |
+| `program bond slash --bond B (--equivocation FILE FILE \| --debited FILE FILE --names N --names N [--link-state H --link-ids IDS] \| --sum-rule LEAF --tree FILE --period P \| --chain LEAF LEAF --tree FILE --tree FILE --period P --period P \| --missed \| --unanswered C)` | A slash as its prover, the share paid at once (an unanswered challenge's to its opener, its deposit back); on a slashed bond, `--unanswered` only settles the challenge. An owned leaf's faults ([WIRE_SCHEMA § Owned leaves](WIRE_SCHEMA.md#owned-leaves)): `--debited`, two statements naming one leaf (each `--names KEY,AMOUNT,DEBITED,LAST_AUTH,OTHER`), the later with the lower debited, across periods linked by the first leaf's chain state and ids; `--sum-rule`, an owned-leaf file whose leaf breaks the sum rule; `--chain`, two owned-leaf files of one chain, the first with its state, the later below the earlier's floor or debited |
 | `program bond settle --bond B [--tree FILE]` | A slashed bond's rest paid out once every commitment stood its check window; with the last good commitment's tree, one distribution per shard |
-| `program challenge open --bond B --statement FILE [--holds KEY --amount N [--other H]] [--deposit N] [--id ID]` | A challenge: the statement is not committed (or its leaf does not hold what it names) |
-| `program challenge answer --challenge C (--tree FILE \| --later FILE --amount N [--other H])` | The answer: the leaf's path in the commitment, or a later statement |
+| `program challenge open --bond B (--statement FILE [--holds KEY --amount N [--debited N --last-auth H] [--other H] [--target-period P --state H --ids IDS]] \| --credited --payer-say FILE --purpose FILE --consent FILE (--statement FILE --amount N --debited N [--other H] \| --payer-leaf LEAF --period P --tree FILE)) [--deposit N] [--id ID]` | A challenge: the statement is not committed, or its leaf does not hold what it names (with `--target-period`, an owned leaf held to its leaf of a later period, [PG036](../../projects/programs/DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period)); or, `--credited`, a credit the payer's say made is not in the payee's leaf of the debit's period ([PG039](../../projects/programs/DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)): the debit shown by its statement or by the payer's leaf |
+| `program challenge answer --challenge C (--tree FILE \| --owned LEAF --tree FILE \| --later FILE --amount N [--debited N --last-auth H] [--other H] [--later-key KEY]) [--owner-say FILE]` | The answer: the leaf's path in the commitment; an owned leaf opened (a holds challenge's, or a credited one's payee leaf with the credit in its list); or a later statement. `--owner-say` is the owner's say for a debited that grew since the statement ([PG033](../../projects/programs/DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)) |
+| `program owner key --ids IDS --state H [--periods N]` | An owned leaf's key and salt in each period, from its chain state ([PG041](../../projects/programs/DECISIONS.md#pg041--a-leafs-salt-comes-from-a-chain-state-only-its-owner-reveals)) |
+| `program owner leaf --ids IDS (--state H \| --salt H) --amount N [--debited N] [--last-auth H] [--credit ID:N…] [--credited-before N] [--content H] -o FILE` | An owned-leaf file; `--credit auth:AUTH_ID:N` names a credit by the authorization that made it; `--credited-before` defaults to what the sum rule gives |
+| `program owner authorize -k KEY --series S --domain D --ids IDS (--state H \| --salt H) [--prev-debited N] --decrease N (--purpose H \| --credit-to IDS --credited N [--nonce H] --purpose-out FILE) -o FILE` | The owner's say lowering its leaf: the signed authorization with the key, salt and ids that show the owner; prints its id (the leaf's `lastAuth` once applied) and, with `--credit-to`, the credit's id |
+| `program owner delegate -k KEY --series S --delegate PUB --expiry-slot N -o FILE` | A delegation: the delegate's key consents for the party until the slot |
+| `program owner consent -k KEY --series S --credit-id H [--delegation FILE] -o FILE` | A payee's consent to a credited challenge of one credit, signed by the payee or its delegate |
 | `program distribution create --tree FILE --pot N [--amount N] [--id ID]` | A pot paid out over a tree's amounts |
 | `program claim --distribution D --tree FILE --salt H (--key-index I \| --claim-key KEY [--claim-pub PUB] --to A) [--hold-payee ID --hold-expiry SLOT]` | A leaf's share: from the account holding the key (its key at index I signs), or with the key itself, paid to A; with `--hold-payee`, a hold claimed by its payer (the payee's Account ID and the expiry rebuild its key) |
 
@@ -168,7 +174,20 @@ Two files carry what the proofs are built from:
   `amount`) with its `root`, `total` and `depth`. A reader builds the tree again from the leaves and refuses the file
   when they don't make its root; every path is built from it. A **leaves file**, one leaf a line (`#` comments), makes
   one: `statement,FILE` (a statement's leaf), `claim,SALT,ID,AMOUNT[,CONTENT]` (a claim leaf; ID an account id in hex
-  or a public key, hex or a `.pub` file) or `leaf,KEY,CONTENT,AMOUNT`.
+  or a public key, hex or a `.pub` file), `owned,FILE` (an owned-leaf file's leaf) or `leaf,KEY,CONTENT,AMOUNT`.
+
+An owned leaf's owner keeps more, each file JSON with `format` and `version` 1 (`IDS` is `claim:ACCOUNT_ID`, the
+account id or a public key, or `hold:PAYER:PAYEE:EXPIRY_SLOT`):
+
+- An **owned-leaf file** (`pp-ledger-owned-leaf`): one owned leaf of one period, opened: `ids`, `salt` (and its chain
+  `state`, when known), `key`, `amount`, `debited`, `lastAuth`, `creditedBefore`, `credits` (`id`, `amount` each) and
+  `content`. A reader refuses one whose `key` its ids and salt don't make.
+- An **owner's-say file** (`pp-ledger-owner-say`): a signed `authorization` in hex, its `authorizationId`, the
+  owner's `publicKey`, and the `salt` and `ids` that show the key is the owner's.
+- A **delegation file** (`pp-ledger-delegation`): `series`, the party's `publicKey`, the `delegate`'s key,
+  `expirySlot` and the party's `signature`.
+- A **purpose file** and a **consent file** are bytes in hex: the credit's purpose opened (payee ids, credited, nonce)
+  and the consent ([WIRE_SCHEMA § Owned leaves](WIRE_SCHEMA.md#owned-leaves)).
 
 ## Commands
 

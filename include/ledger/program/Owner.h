@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /**
@@ -180,6 +181,11 @@ struct PurposeOpening {
   /** The purpose it opens: `creditPurposeToClaim` or `creditPurposeToHold`. */
   std::string purpose() const;
 };
+
+/** A credit list's tree (PG039) from its entries, credit id and amount, in any order. */
+ResultOrError<Tree, RoeErrorBase> creditList(const std::vector<std::pair<std::string, uint64_t>>& credits);
+/** A credit list's root opened one level, as a leaf's owner shows it. */
+ListOpening openingOf(const Tree& credits);
 
 /**
  * A payee's consent to a `credited` challenge of one credit (PG039): a party's own signature over

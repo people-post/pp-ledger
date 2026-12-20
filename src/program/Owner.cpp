@@ -3,6 +3,7 @@
 #include "ledger/common/Utilities.h"
 #include "ledger/program/Bytes.h"
 
+#include <algorithm>
 #include <span>
 #include <vector>
 
@@ -255,6 +256,30 @@ ResultOrError<Node, RoeErrorBase> ListOpening::root() const {
       return Node::join(left, right);
   }
   return refused("A credit list's opening of an unknown form");
+}
+
+ResultOrError<Tree, RoeErrorBase> creditList(const std::vector<std::pair<std::string, uint64_t>>& credits) {
+  std::vector<Leaf> leaves;
+  leaves.reserve(credits.size());
+  for (const auto& [id, amount] : credits) {
+    leaves.push_back(creditEntry(id, amount));
+  }
+  std::sort(leaves.begin(), leaves.end(), [](const Leaf& a, const Leaf& b) { return a.key < b.key; });
+  return Tree::build(std::move(leaves));
+}
+
+ListOpening openingOf(const Tree& credits) {
+  ListOpening o;
+  if (credits.leaves().size() == 1) {
+    o.form = ListOpening::Form::One;
+    o.entry = credits.leaves().front();
+  } else if (credits.leaves().size() > 1) {
+    const std::vector<Node>& children = credits.level(credits.depth() - 1);
+    o.form = ListOpening::Form::Two;
+    o.left = children.at(0);
+    o.right = children.at(1);
+  }
+  return o;
 }
 
 std::string consentBytes(uint64_t series, std::string_view creditId) {

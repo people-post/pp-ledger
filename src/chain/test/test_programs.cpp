@@ -13,6 +13,8 @@
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
+#include "ledger/program/Owner.h"
+#include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
 #include "ledger/program/Program.h"
 #include "ledger/program/Series.h"
@@ -1373,6 +1375,224 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
       net.run(callIn(net, net.nextSlot(), net.calling(kBob, bondId, bond::M_SETTLE, bond::Settlement{}.encode()))), "")
       << "nothing committed: no window to wait for";
   EXPECT_EQ(net.balance(AccountIds::ID_RECYCLE), recycled + 90'000) << "no tree: the rest recycled";
+}
+
+/** A series by `owner` on bond `bondId`: periods of 4 slots from two slots on, two kept. */
+program::series::Terms makeSeries(Net& net, uint64_t owner, uint64_t bondId, uint64_t seriesId) {
+  program::series::Terms terms;
+  terms.owner = owner;
+  terms.startSlot = net.nextSlot() + 2;
+  terms.periodSlots = 4;
+  terms.deadlineSlots = 1;
+  terms.graceSlots = 2;
+  terms.kept = 2;
+  terms.domain = "example:balance";
+  terms.bond = bondId;
+  terms.lateFee = 100;
+  Ledger::TxProgramCreate making = net.creation(owner, seriesId);
+  making.program = program::BuiltIn::SERIES;
+  making.meta = terms.encode();
+  making.capacity = std::max<uint64_t>(terms.capacityNeeded(0), 200);
+  EXPECT_EQ(net.run(net.signedBy(owner, Ledger::T_PROGRAM_CREATE, making)), "");
+  return terms;
+}
+
+/** A network running the series, the bond, the challenge and the distribution, Alice's bond and series. */
+struct OwnedScene {
+  OwnedScene()
+      : net([](Chain::BlockChainConfig& config) {
+          using program::BuiltIn;
+          config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION};
+          shortWindows(config);
+          for (auto& entry : config.programs.params) {
+            if (entry.program == BuiltIn::CHALLENGE) { // the least answer window: a challenge's rent stays small
+              entry.bytes =
+                  program::challenge::Params{100, program::challenge::Params::MIN_ANSWER_WINDOW_SECONDS}.encode();
+            }
+          }
+          config.maxCustomMetaSize = 64 * 1024; // keys in the bond's terms, leaves and statements in calls
+        }) {
+    using program::BuiltIn;
+    net.registry.add(BuiltIn::SERIES, std::make_shared<program::series::Program>());
+    net.registry.add(BuiltIn::BOND, std::make_shared<program::bond::Program>());
+    net.registry.add(BuiltIn::CHALLENGE, std::make_shared<program::challenge::Program>());
+    net.registry.add(BuiltIn::DISTRIBUTION, std::make_shared<program::distribution::Program>());
+    net.addUser(kAlice, 1'000'000);
+    net.addUser(kBob, 1'000'000);
+    EXPECT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, kBondId, kSeriesId))),
+              "");
+    terms = makeSeries(net, kAlice, kBondId, kSeriesId);
+    ids.accountId = utl::accountIdOf(net.keys.at(kBob).publicKey);
+  }
+
+  /** Alice's statement, signed with her bond's key. */
+  program::Statement statement(uint64_t sequence, std::string contentHash) {
+    program::Statement s;
+    s.domain = terms.domain;
+    s.sequence = sequence;
+    s.contentHash = std::move(contentHash);
+    EXPECT_TRUE(s.sign(net.keys.at(kAlice).privateKey).isOk());
+    return s;
+  }
+  /** Period 0's commitment of `tree`, on time. */
+  std::string commit(const program::Tree& tree, uint64_t lastSequence) {
+    program::series::Commit c{tree.root().hash, tree.root().sum, tree.depth(), lastSequence, false};
+    net.nextAt = *terms.endOf(0);
+    return net.call(kAlice, kSeriesId, program::series::M_COMMIT, c.encode());
+  }
+
+  constexpr static uint64_t kBondId = kP;
+  constexpr static uint64_t kSeriesId = kP + 1;
+  constexpr static uint64_t kChallengeId = kP + 2;
+  constexpr static uint64_t kPotId = kP + 3;
+
+  Net net;
+  program::series::Terms terms;
+  /** Bob's leaf ids: a claim leaf his account owns. */
+  program::owned::Ids ids;
+  const std::string salt = std::string(32, 's');
+};
+
+/** An owned leaf, as its holder keeps it. */
+struct OwnedLeaf {
+  std::string key;
+  uint64_t amount{0};
+  uint64_t debited{0};
+  std::string lastAuth = program::owned::zeros();
+  uint64_t creditedBefore{0};
+  program::owned::ListOpening credits;
+  std::string content = std::string(32, 'c');
+
+  program::Leaf leaf() const {
+    return program::Leaf{
+        key, program::owned::contentHash(debited, lastAuth, creditedBefore, credits.root().value().hash, content),
+        amount};
+  }
+};
+
+size_t indexOf(const program::Tree& tree, const program::Leaf& leaf) {
+  size_t i = 0;
+  while (tree.leaves()[i].key != leaf.key) {
+    ++i;
+  }
+  return i;
+}
+
+program::Tree treeOf(std::vector<program::Leaf> leaves) {
+  std::sort(leaves.begin(), leaves.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+  auto tree = program::Tree::build(leaves);
+  EXPECT_TRUE(tree.isOk());
+  return tree.value();
+}
+
+TEST(SeriesOnChainTest, AChallengeOfAnOwnedLeafIsAnsweredWithItsOwnersSay) {
+  namespace bond = program::bond;
+  namespace challenge = program::challenge;
+  namespace owned = program::owned;
+  OwnedScene s;
+  Net& net = s.net;
+
+  // Alice told Bob his leaf holds 600; since, Bob signed a lowering of 100, and the leaf shows it.
+  OwnedLeaf bobs;
+  bobs.key = s.ids.keyFor(s.salt);
+  bobs.amount = 500;
+  bobs.debited = 100;
+  bobs.creditedBefore = 600;
+  program::Authorization lowering;
+  lowering.series = OwnedScene::kSeriesId;
+  lowering.domain = s.terms.domain;
+  lowering.key = bobs.key;
+  lowering.decrease = 100;
+  lowering.purpose = std::string(32, 'u');
+  ASSERT_TRUE(lowering.sign(net.keys.at(kBob).privateKey).isOk());
+  bobs.lastAuth = lowering.id();
+  const program::Leaf other{program::Leaf::claimKey(s.salt, std::string(32, 'x')), std::string(32, 'c'), 400};
+  const program::Tree tree = treeOf({bobs.leaf(), other});
+  ASSERT_EQ(s.commit(tree, 1), "");
+
+  // Bob, holding the statement that said 600, asks the bond whether his leaf still holds it.
+  challenge::Opening o;
+  o.kind = challenge::Kind::Holds;
+  o.statement =
+      s.statement(1, program::Leaf::leafStatementHash(bobs.key, 600, 0, owned::zeros(), std::string(32, 'o')));
+  o.key = bobs.key;
+  o.amount = 600;
+  o.lastAuth = owned::zeros();
+  o.other = std::string(32, 'o');
+  Ledger::TxProgramCall opening = net.calling(kBob, OwnedScene::kBondId, bond::M_CHALLENGE, o.encode());
+  opening.amount = 100'000; // the deposit and the challenge's rent
+  opening.newAccountIds = {OwnedScene::kChallengeId};
+  opening.fee = 100;
+  ASSERT_EQ(net.run(net.signedBy(kBob, Ledger::T_PROGRAM_CALL, opening)), "");
+  const int64_t deposit = net.balance(OwnedScene::kChallengeId);
+  EXPECT_EQ(challenge::statusOf(net.state(OwnedScene::kChallengeId)), challenge::Status::Open);
+
+  // Alice answers with the leaf as it is and Bob's own say for the 100: the deposit is hers.
+  challenge::Answer a;
+  a.form = challenge::Answer::Form::Owned;
+  a.amount = bobs.amount;
+  a.debited = bobs.debited;
+  a.lastAuth = bobs.lastAuth;
+  a.creditedBefore = bobs.creditedBefore;
+  a.credits = bobs.credits;
+  a.content = bobs.content;
+  a.path = tree.path(indexOf(tree, bobs.leaf()));
+  const std::string unsaid = net.callRefusal(kAlice, OwnedScene::kChallengeId, challenge::M_ANSWER, a.encode());
+  EXPECT_TRUE(contains(unsaid, "owner's authorization")) << unsaid;
+  a.owner = challenge::OwnerProof{lowering, net.keys.at(kBob).publicKey, s.salt, s.ids};
+  const int64_t alice = net.balance(kAlice);
+  ASSERT_EQ(net.call(kAlice, OwnedScene::kChallengeId, challenge::M_ANSWER, a.encode()), "");
+  EXPECT_EQ(net.balance(kAlice), alice - 20 + deposit);
+  EXPECT_EQ(challenge::statusOf(net.state(OwnedScene::kChallengeId)), challenge::Status::Answered);
+}
+
+TEST(SeriesOnChainTest, AnOwnedLeafBreakingTheSumRuleIsSlashedAndSettled) {
+  namespace bond = program::bond;
+  namespace distribution = program::distribution;
+  namespace owned = program::owned;
+  OwnedScene s;
+  Net& net = s.net;
+
+  // Bob's leaf says 640 with 590 credited before and a credit list of 40: 630, not 640.
+  OwnedLeaf bobs;
+  bobs.key = s.ids.keyFor(s.salt);
+  bobs.amount = 640;
+  bobs.creditedBefore = 590;
+  auto credits = owned::creditList({{owned::authCreditId(std::string(32, 'a')), 40}});
+  ASSERT_TRUE(credits.isOk());
+  bobs.credits = owned::openingOf(credits.value());
+  const program::Leaf other{program::Leaf::claimKey(s.salt, std::string(32, 'x')), std::string(32, 'c'), 400};
+  const program::Tree tree = treeOf({bobs.leaf(), other});
+  ASSERT_EQ(s.commit(tree, 1), "");
+
+  // The leaf opened is the proof: anyone slashes.
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.form = bond::Equivocation::SumRule;
+  slash.leaf.period = 0;
+  slash.leaf.key = bobs.key;
+  slash.leaf.amount = bobs.amount;
+  slash.leaf.debited = bobs.debited;
+  slash.leaf.lastAuth = bobs.lastAuth;
+  slash.leaf.creditedBefore = bobs.creditedBefore;
+  slash.leaf.credits = bobs.credits;
+  slash.leaf.content = bobs.content;
+  slash.leaf.path = tree.path(indexOf(tree, bobs.leaf()));
+  Ledger::TxProgramCall slashing = net.calling(kBob, OwnedScene::kBondId, bond::M_SLASH, slash.encode());
+  slashing.fee = 500;
+  const int64_t bob = net.balance(kBob);
+  ASSERT_EQ(net.run(net.signedBy(kBob, Ledger::T_PROGRAM_CALL, slashing)), "");
+  EXPECT_EQ(net.balance(kBob), bob - 500 + 10'000) << "the prover's 10 %, at once";
+
+  // The rest once the commitment stood its check window, against that commitment.
+  const uint64_t windowEnd = *s.terms.endOf(0) + kCheckWindowSlots;
+  Ledger::TxProgramCall settling = net.calling(kBob, OwnedScene::kBondId, bond::M_SETTLE, bond::Settlement{}.encode());
+  settling.newAccountIds = {OwnedScene::kPotId};
+  settling.fee = 50;
+  ASSERT_EQ(net.run(callIn(net, windowEnd + 1, settling)), "");
+  const auto pot = distribution::Terms::decode(net.state(OwnedScene::kPotId).terms);
+  ASSERT_TRUE(pot.isOk());
+  EXPECT_EQ(pot.value().root, tree.root().hash);
 }
 
 } // namespace

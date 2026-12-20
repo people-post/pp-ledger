@@ -209,5 +209,19 @@ TEST(OwnedTest, KnownAnswers) {
   EXPECT_EQ(hex(authorization(claim).id()), "a8ad8fa2eeb61c55dc9047e04788491341ad7f1842abaa7bddab576d543b1f07");
 }
 
+TEST(OwnedTest, ACreditListOpensToItsRootAndTotal) {
+  for (size_t n : {0, 1, 3}) {
+    std::vector<std::pair<std::string, uint64_t>> credits;
+    for (size_t i = 0; i < n; ++i) {
+      credits.emplace_back(owned::authCreditId(std::string(32, static_cast<char>('a' + (n - i)))), 10 * (i + 1));
+    }
+    auto list = owned::creditList(credits);
+    ASSERT_TRUE(list.isOk());
+    const auto root = owned::openingOf(list.value()).root();
+    ASSERT_TRUE(root.isOk());
+    EXPECT_EQ(root.value(), list.value().root()) << n << " credits";
+  }
+}
+
 } // namespace
 } // namespace pp::ledger::program

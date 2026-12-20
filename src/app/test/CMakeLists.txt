@@ -3,3 +3,7 @@ include(GoogleTest)
 add_executable(test_client_cards test_client_cards.cpp)
 target_link_libraries(test_client_cards PRIVATE pp_client_cards GTest::gtest_main)
 gtest_discover_tests(test_client_cards)
+
+add_executable(test_program_files test_program_files.cpp)
+target_link_libraries(test_program_files PRIVATE pp_client_program_files GTest::gtest_main)
+gtest_discover_tests(test_program_files)
