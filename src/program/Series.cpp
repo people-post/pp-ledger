@@ -377,6 +377,10 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     if (!bondTerms || bondTerms.value().series != host.self()) {
       return refused("The series' bond " + std::to_string(t.bond) + " answers for another series");
     }
+    // And only if it is this owner's stake: a bond somebody else made at the id is not (PG045).
+    if (bondTerms.value().owner != t.owner) {
+      return refused("The series' bond " + std::to_string(t.bond) + " has another owner than the series");
+    }
     held = bond.value().program->held;
   }
   if (t.coverRatio > 0) {

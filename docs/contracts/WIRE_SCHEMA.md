@@ -753,7 +753,7 @@ u8 final (0 or 1)`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63. For the next perio
 includes it: refused before the period's end, after a final commitment, past the grace's end (missed: never again),
 and when `lastSequence` is below the last commitment's. With a bond, `depth` ≤ `log2 shardLeaves + 10` (the
 distribution's parameter, its default where the network sets none): the deepest tree a slash splits. With a bond, read when the commitment is late or the series
-has cover, the bond must be an account running the bond program whose terms name this series. With cover, `total` ≤ `coverRatio × held` and ≤ the
+has cover, the bond must be an account running the bond program whose terms name this series and whose `owner` is the series'. With cover, `total` ≤ `coverRatio × held` and ≤ the
 sum of the pledged accounts' native balances (a negative one counts 0). Late with a bond, the call's `amount` must be
 at least the fee `⌈lateFee × held × min(t, periodSlots) × slotDuration / (10 000 × 86 400)⌉`, `t` the slots past the
 deadline; the fee goes to the fee account. The rest of `amount` goes back to the caller.
@@ -779,7 +779,9 @@ bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at lea
 10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless: the creator is `owner`;
 the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
 `rentPeriods` from `minRentPeriods` to 100; `capacity` ≥ 26. The series and the bond name each other: a
-series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it.
+series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it. Each
+also refuses the other when their `owner`s differ: an id is its creator's choice and free again once its account
+ends, so naming alone doesn't say who made the account there.
 
 **Storage:** `"state"`: `u8 status (0 open, 1 slashed, 2 released) ‖ u32 openChallenges`.
 

@@ -46,6 +46,11 @@ Roe<SeriesView> readSeries(Host& host, const Terms& t) {
   if (!terms || terms.value().bond != host.self()) {
     return refused("Series " + std::to_string(t.series) + " names another bond");
   }
+  // An id is its creator's choice, and free again once its account ends: whoever holds the id the
+  // bond names, the series it answers for is its owner's own (PG045).
+  if (terms.value().owner != t.owner) {
+    return refused("Series " + std::to_string(t.series) + " has another owner than the bond");
+  }
   auto state = series::State::read(terms.value(), *account.value().program);
   if (!state) {
     return refused(state.error().message);

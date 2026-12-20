@@ -390,7 +390,9 @@ A sequence of commitments by one account, one per period.
   shard ([PG042](DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)); with cover, refused when `total`
   exceeds the native balance of the accounts pledged to the series in the block that includes it, or `ratio ×` the
   bond's `held`. So a party that is short can't commit
-  ([PG012](DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)).
+  ([PG012](DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)). The bond it reads, for
+  cover or a late fee, is one that names the series back and has the series' owner: a bond somebody else made at the
+  id backs nothing (proposed, [PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
 - **On time, late, missed.** Up to its period's deadline a commitment is on time. After the deadline and up to
   deadline + `grace` it is **late**: accepted when the call's `amount` ([§ 4](#4-two-transactions)) covers the late
   fee, refused when it doesn't. After deadline + `grace` it is refused and the series can never commit again: a missed
@@ -429,6 +431,11 @@ Money locked against faults, in `held`.
   release delay (at least the network's minimum), how many periods of rent a distribution it creates gets, and the
   **`checkWindow`** (at least the network's minimum): how long the holders of its series' leaves have to check a
   commitment and challenge it ([PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
+- **Its series is its owner's own.** The bond reads the series its terms name only when that series names the bond
+  back and states the bond's owner as its own: otherwise `slash`, `challenge` and `release` are refused. An account
+  id is its creator's choice and free again once its account ends, so the id could hold a series somebody else made,
+  and whoever commits to a bond's series chooses what the bond is paid out over. The series is made first, then the
+  bond that names it (proposed, [PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
 - **Faults**, each checked by the ledger alone, with no judge
   ([PG011](DECISIONS.md#pg011--faults-are-checked-by-the-ledger-alone)):
 
