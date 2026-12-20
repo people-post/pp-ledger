@@ -24,7 +24,7 @@ struct Params {
   /** A bitmap is one bit a leaf: 2^23 leaves are 1 MiB. */
   constexpr static uint64_t MAX_SHARD_LEAVES = uint64_t{1} << 23;
   /**
-   * The most levels a tree is split over. Whoever pays a pot out over a deeper tree (a bond's slash)
+   * The most levels a tree is split over. Whoever pays a pot out over a deeper tree (a bond's settlement)
    * carries every node at the shard level and makes a distribution of each, in one call: 2^10 nodes
    * are 40 KiB, and a tree of 2^30 leaves at the default shard (PG016, PG042).
    */

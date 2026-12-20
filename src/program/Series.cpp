@@ -350,9 +350,9 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     return refused("A commitment's last sequence never goes back");
   }
   if (t.bond != 0) {
-    // A slash pays the bond out over a commitment by splitting its tree into shards, in one call. The
-    // owner states the depth and the root can't contradict it, so a deeper tree would make a bond no
-    // slash can pay out (PG042).
+    // A settlement pays the bond out over a commitment by splitting its tree into shards, in one call.
+    // The owner states the depth and the root can't contradict it, so a deeper tree would make a bond
+    // no settlement can pay out (PG042).
     distribution::Params shard; // a network that sets none: a new network's
     if (const std::string* bytes = host.network().paramsOf(BuiltIn::DISTRIBUTION)) {
       auto set = readParams<distribution::Params>(*bytes);
@@ -364,7 +364,7 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     const uint8_t deepest = shard.maxTreeDepth();
     if (c.depth > deepest) {
       return refused("A tree of depth " + std::to_string(c.depth) +
-                     " is deeper than a slash can split: " + std::to_string(deepest) + " at most on this network");
+                     " is deeper than a settlement can split: " + std::to_string(deepest) + " at most on this network");
     }
   }
 

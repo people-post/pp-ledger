@@ -26,7 +26,7 @@ constexpr uint64_t kMaxSlots = uint64_t{1} << 40;
 constexpr uint32_t kMaxRentPeriods = 100;
 /** Statements, as a slash carries them: a signature, a domain, an ext area. */
 constexpr uint64_t kMaxStatementBytes = 16 * 1024;
-/** The most levels a slash splits a tree over, and so the shard nodes it may carry (PG042). */
+/** The most levels a settlement splits a tree over, and so the shard nodes it may carry (PG042). */
 constexpr uint8_t kMaxShardLevels = distribution::Params::MAX_SHARD_LEVELS;
 
 Error refused(const std::string& why) {
