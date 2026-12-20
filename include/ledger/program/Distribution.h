@@ -23,12 +23,20 @@ struct Params {
   constexpr static uint8_t VERSION = 1;
   /** A bitmap is one bit a leaf: 2^23 leaves are 1 MiB. */
   constexpr static uint64_t MAX_SHARD_LEAVES = uint64_t{1} << 23;
+  /**
+   * The most levels a tree is split over. Whoever pays a pot out over a deeper tree (a bond's slash)
+   * carries every node at the shard level and makes a distribution of each, in one call: 2^10 nodes
+   * are 40 KiB, and a tree of 2^30 leaves at the default shard (PG016, PG042).
+   */
+  constexpr static uint8_t MAX_SHARD_LEVELS = 10;
 
   /** The most leaves one distribution covers, a power of two: a deeper tree is split into shards. A 128 KiB bitmap (PG016). */
   uint64_t shardLeaves{uint64_t{1} << 20};
 
   /** The depth of a tree of `shardLeaves` leaves. */
   uint8_t shardDepth() const;
+  /** The deepest tree a pot is paid out over: `MAX_SHARD_LEVELS` below a shard (PG042). */
+  uint8_t maxTreeDepth() const;
   std::string encode() const;
   /** Exactly these bytes. */
   static Roe<Params> decode(std::string_view bytes);

@@ -3,6 +3,7 @@
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Bytes.h"
+#include "ledger/program/Distribution.h"
 #include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
 
@@ -343,6 +344,24 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   }
   if (!state.kept.empty() && c.lastSequence < state.kept.back().lastSequence) {
     return refused("A commitment's last sequence never goes back");
+  }
+  if (t.bond != 0) {
+    // A slash pays the bond out over a commitment by splitting its tree into shards, in one call. The
+    // owner states the depth and the root can't contradict it, so a deeper tree would make a bond no
+    // slash can pay out (PG042).
+    distribution::Params shard; // a network that sets none: a new network's
+    if (const std::string* bytes = host.network().paramsOf(BuiltIn::DISTRIBUTION)) {
+      auto set = readParams<distribution::Params>(*bytes);
+      if (!set) {
+        return set.error();
+      }
+      shard = set.value();
+    }
+    const uint8_t deepest = shard.maxTreeDepth();
+    if (c.depth > deepest) {
+      return refused("A tree of depth " + std::to_string(c.depth) +
+                     " is deeper than a slash can split: " + std::to_string(deepest) + " at most on this network");
+    }
   }
 
   // The bond, read where it counts: for cover, and for a late fee.
