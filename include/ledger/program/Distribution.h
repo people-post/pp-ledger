@@ -24,7 +24,7 @@ struct Params {
   /** A bitmap is one bit a leaf: 2^23 leaves are 1 MiB. */
   constexpr static uint64_t MAX_SHARD_LEAVES = uint64_t{1} << 23;
   /**
-   * The most levels a tree is split over. Whoever pays a pot out over a deeper tree (a bond's slash)
+   * The most levels a tree is split over. Whoever pays a pot out over a deeper tree (a bond's settlement)
    * carries every node at the shard level and makes a distribution of each, in one call: 2^10 nodes
    * are 40 KiB, and a tree of 2^30 leaves at the default shard (PG016, PG042).
    */
@@ -81,6 +81,13 @@ struct Claim {
   ClaimForm form{ClaimForm::Account};
   /** 32 bytes, the claimant's own: the leaf's key is `0x02 ‖ H(tag ‖ salt ‖ accountId)`. */
   std::string salt;
+  /**
+   * The leaf's kind: a claimable leaf, its claimant's; or a hold (PG034), its payer's, the claim
+   * carrying the payee's Account ID and the expiry that rebuild its key.
+   */
+  uint8_t kind{Leaf::KIND_CLAIM};
+  std::string payeeId;
+  uint64_t expirySlot{0};
   /** The leaf's content hash and amount. */
   std::string contentHash;
   uint64_t amount{0};

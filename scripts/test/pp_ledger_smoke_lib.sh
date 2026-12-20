@@ -1167,13 +1167,15 @@ wait_for_program() {
 
 # The programs (projects/programs), end to end on a live network: the admin keys switch them on by
 # an operation file; a series with its bond commits a period's tree; a challenge is opened and
-# answered with the tree's path; the bond's key equivocates and a prover slashes it; the pot is
-# claimed from an account and with a key. Faults that wait for finality (a missed commitment, an
-# unanswered challenge, a release) are the chain tests' (test_programs): finality is an hour at least.
+# answered with the tree's path; the bond's key equivocates and a prover slashes it, paid its share at
+# once; a pot funded over the tree is claimed from an account and with a key. What waits for finality
+# or a check window (a missed commitment, an unanswered challenge, a release, a slash's settlement)
+# is the chain tests' (test_programs): finality is an hour at least, a check window a day.
 run_programs_scenario() {
   local key_dir="${TEST_DIR}/keys" dir="${TEST_DIR}/programs"
   local alice=$((1 << 30)) bob=$(((1 << 30) + 1)) carol=$(((1 << 30) + 7))
   local series=$(((1 << 30) + 100)) bond=$(((1 << 30) + 101)) challenge=$(((1 << 30) + 102))
+  local distribution=$(((1 << 30) + 103))
   # A record's least fee grows with its size: a bond's terms, a slash's statements and a claim's key are
   # kilobytes of ML-DSA keys and signatures.
   local salt fee=100
@@ -1239,18 +1241,22 @@ run_programs_scenario() {
   wait_for_program "$bond" "Challenges open: 0" "the answer did not reach the bond"
   echo -e "${GREEN}✓ A challenge opened through the bond and answered with the tree's path${NC}"
 
-  # The key signed #1 twice: Bob slashes the bond, the rest goes into a distribution over period 0.
-  local bob_before slash distribution
+  # The key signed #1 twice: Bob slashes the bond and is paid his share at once; the rest waits for
+  # settle, a check window after the newest commitment.
+  local bob_before
   bob_before=$(native_balance "$bob")
-  slash=$(program_until "slash" 60 bond slash --from "$bob" -k "${key_dir}/bob.key" -f "$fee" --bond "$bond" \
-    --equivocation "$dir/s1a.hex" "$dir/s1b.hex")
-  distribution=$(sed -n 's/^Distribution account, if one is made: //p' <<<"$slash" | head -1)
+  program_until "slash" 60 bond slash --from "$bob" -k "${key_dir}/bob.key" -f "$fee" --bond "$bond" \
+    --equivocation "$dir/s1a.hex" "$dir/s1b.hex" >/dev/null
   wait_for_program "$bond" "Status: slashed" "the bond was not slashed"
-  wait_for_program "$distribution" "program 65540, distribution" "the slash made no distribution"
   local bob_after
   bob_after=$(native_balance "$bob")
   ((bob_after > bob_before)) || die "L-SMOKE-PROGRAMS: the prover got nothing (${bob_before} → ${bob_after})"
-  echo -e "${GREEN}✓ An equivocation slashed: the prover paid, a distribution made over period 0${NC}"
+  echo -e "${GREEN}✓ An equivocation slashed: the prover paid at once, the rest held for settle${NC}"
+
+  # A pot funded over period 0's tree, as a settlement makes one.
+  program_until "distribution create" 60 distribution create --from "$alice" -k "${key_dir}/alice.key" -f "$fee" \
+    --tree "$dir/tree.json" --pot 9000 --id "$distribution" >/dev/null
+  wait_for_program "$distribution" "program 65540, distribution" "the pot was not made"
 
   # Bob claims with his account's key; carol's key claims, sent by alice, paid to carol.
   bob_before=$(native_balance "$bob")

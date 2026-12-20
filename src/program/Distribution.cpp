@@ -66,7 +66,11 @@ uint64_t shareOf(const Terms& terms, uint64_t amount) {
 
 std::string Claim::encode() const {
   Writer out;
-  out.u8(VERSION).u8(static_cast<uint8_t>(form)).raw(salt).raw(contentHash).u64(amount).raw(path.encode());
+  out.u8(VERSION).u8(static_cast<uint8_t>(form)).raw(salt).u8(kind);
+  if (kind == Leaf::KIND_HOLD) {
+    out.raw(payeeId).u64(expirySlot);
+  }
+  out.raw(contentHash).u64(amount).raw(path.encode());
   if (form == ClaimForm::Account) {
     out.u32(keyIndex);
   } else {
@@ -83,6 +87,13 @@ ResultOrError<Claim, RoeErrorBase> Claim::decode(std::string_view bytes) {
   Claim c;
   const uint8_t form = in.u8();
   c.salt = in.raw(kHashBytes);
+  c.kind = in.u8();
+  if (c.kind == Leaf::KIND_HOLD) {
+    c.payeeId = in.raw(kHashBytes);
+    c.expirySlot = in.u64();
+  } else if (c.kind != Leaf::KIND_CLAIM) {
+    return RoeErrorBase("A claim is of a claimable leaf or a hold");
+  }
   c.contentHash = in.raw(kHashBytes);
   c.amount = in.u64();
   if (!in.ok()) {
@@ -198,8 +209,11 @@ Roe<void> Program::claim(Host& host, std::string_view args) const {
     payee = c.destination;
   }
 
-  // The leaf: the claimant's key, the amount, a path to the root.
-  const Leaf leaf{Leaf::claimKey(c.salt, utl::accountIdOf(publicKey)), c.contentHash, c.amount};
+  // The leaf: the claimant's key (a hold's payer's, PG034), the amount, a path to the root.
+  const std::string claimant = utl::accountIdOf(publicKey);
+  const Leaf leaf{c.kind == Leaf::KIND_HOLD ? Leaf::holdKey(c.salt, claimant, c.payeeId, c.expirySlot)
+                                            : Leaf::claimKey(c.salt, claimant),
+                  c.contentHash, c.amount};
   if (auto ok = leaf.check(); !ok) {
     return refused(ok.error().message);
   }

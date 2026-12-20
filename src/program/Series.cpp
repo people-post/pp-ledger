@@ -108,6 +108,10 @@ std::optional<uint64_t> Terms::endOf(uint64_t period) const {
   return span ? add(startSlot, *span) : std::nullopt;
 }
 
+std::optional<uint64_t> Terms::startOf(uint64_t period) const {
+  return period == 0 ? std::optional<uint64_t>(startSlot) : endOf(period - 1);
+}
+
 std::optional<uint64_t> Terms::deadlineOf(uint64_t period) const {
   const auto end = endOf(period);
   return end ? add(*end, deadlineSlots) : std::nullopt;
@@ -346,9 +350,9 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     return refused("A commitment's last sequence never goes back");
   }
   if (t.bond != 0) {
-    // A slash pays the bond out over a commitment by splitting its tree into shards, in one call. The
-    // owner states the depth and the root can't contradict it, so a deeper tree would make a bond no
-    // slash can pay out (PG042).
+    // A settlement pays the bond out over a commitment by splitting its tree into shards, in one call.
+    // The owner states the depth and the root can't contradict it, so a deeper tree would make a bond
+    // no settlement can pay out (PG042).
     distribution::Params shard; // a network that sets none: a new network's
     if (const std::string* bytes = host.network().paramsOf(BuiltIn::DISTRIBUTION)) {
       auto set = readParams<distribution::Params>(*bytes);
@@ -360,14 +364,15 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     const uint8_t deepest = shard.maxTreeDepth();
     if (c.depth > deepest) {
       return refused("A tree of depth " + std::to_string(c.depth) +
-                     " is deeper than a slash can split: " + std::to_string(deepest) + " at most on this network");
+                     " is deeper than a settlement can split: " + std::to_string(deepest) + " at most on this network");
     }
   }
 
-  // The bond, read where it counts: for cover, and for a late fee.
+  // The bond: for cover, for a late fee, and to stop once it is slashed. A slash settles once every kept
+  // commitment has stood the bond's check window (PG038): a series committing on would put it off.
   const bool late = standing == Standing::Late;
   uint64_t held = 0;
-  if (t.bond != 0 && (late || t.coverRatio > 0)) {
+  if (t.bond != 0) {
     auto bond = host.readAccount(t.bond);
     if (!bond || !bond.value().program || bond.value().program->program != BuiltIn::BOND) {
       return refused("The series' bond " + std::to_string(t.bond) + " is not there");
@@ -376,6 +381,10 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     auto bondTerms = bond::Terms::decode(bond.value().program->terms);
     if (!bondTerms || bondTerms.value().series != host.self()) {
       return refused("The series' bond " + std::to_string(t.bond) + " answers for another series");
+    }
+    auto bondState = bond::State::read(*bond.value().program);
+    if (!bondState || bondState.value().status != bond::Status::Open) {
+      return refused("The series' bond " + std::to_string(t.bond) + " was slashed: the series commits no more");
     }
     held = bond.value().program->held;
   }

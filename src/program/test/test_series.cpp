@@ -335,8 +335,8 @@ TEST(SeriesTest, CoverBoundsATotalByTheBondAndThePledges) {
   EXPECT_EQ(host.commit(*t.endOf(1), commitment(2, 290)), "");
 }
 
-TEST(SeriesTest, WithABondATreeIsNoDeeperThanASlashCanSplit) {
-  // The owner states the depth, and nothing in the root contradicts it. A slash splits the tree into
+TEST(SeriesTest, WithABondATreeIsNoDeeperThanASettlementCanSplit) {
+  // The owner states the depth, and nothing in the root contradicts it. A settlement splits the tree into
   // shards in one call, so a series that a bond answers for commits no tree deeper than that.
   const uint8_t deepest = distribution::Params{}.maxTreeDepth(); // this network sets no shard: the default's
   EXPECT_EQ(deepest, 30u);
@@ -344,7 +344,7 @@ TEST(SeriesTest, WithABondATreeIsNoDeeperThanASlashCanSplit) {
   FakeHost host(t);
   Commit c = commitment(1);
   c.depth = static_cast<uint8_t>(deepest + 1);
-  EXPECT_TRUE(has(host.commit(*t.endOf(0), c), "deeper than a slash can split"));
+  EXPECT_TRUE(has(host.commit(*t.endOf(0), c), "deeper than a settlement can split"));
   c.depth = deepest;
   EXPECT_EQ(host.commit(*t.endOf(0), c), "");
 
@@ -355,7 +355,7 @@ TEST(SeriesTest, WithABondATreeIsNoDeeperThanASlashCanSplit) {
   c.depth = 20;
   EXPECT_EQ(host.commit(*t.endOf(1), c), "");
 
-  // No bond, no slash: a series that only anchors keeps the tree format's own limit.
+  // No bond, no settlement: a series that only anchors keeps the tree format's own limit.
   FakeHost plain(terms());
   c = commitment(1);
   c.depth = Path::MAX_DEPTH;

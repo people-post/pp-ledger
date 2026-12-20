@@ -3,8 +3,10 @@
 #include "ledger/common/Utilities.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Bytes.h"
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
+#include "ledger/program/Owner.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
@@ -12,7 +14,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <optional>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace pp::ledger::program {
@@ -62,7 +67,7 @@ struct Scene {
     w.network.slotDuration = 5;
     w.network.maxPledges = 4;
     w.network.params[BuiltIn::SERIES] = series::Params{30, 3600, 86'400, 100}.encode();
-    w.network.params[BuiltIn::BOND] = bond::Params{3600, 1}.encode();
+    w.network.params[BuiltIn::BOND] = bond::Params{3600, 1, 3600, 1'000}.encode();
     w.network.params[BuiltIn::CHALLENGE] = challenge::Params{100, 3600}.encode();
     w.network.params[BuiltIn::DISTRIBUTION] = distribution::Params{shardLeaves}.encode();
     w.network.renewalSeconds = 86'400;
@@ -81,6 +86,7 @@ struct Scene {
     bondTerms.proverShare = 1'000; // 10 %
     bondTerms.releaseDelaySlots = 720;
     bondTerms.rentPeriods = 1;
+    bondTerms.checkWindowSlots = 720;
     NewAccount bond{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
     EXPECT_EQ(w.make(kOwner, kBond, bond), "");
 
@@ -143,12 +149,29 @@ struct Scene {
     return w.call(kOwner, kSeries, series::M_COMMIT, c.encode());
   }
   bond::State bondState() const { return bond::State::read(w.state(kBond)).value(); }
+  /** The newest kept commitment's slot, or none. */
+  uint64_t newestSlot() const {
+    const auto read = series::State::read(seriesTerms, w.state(kSeries));
+    return read.value().kept.empty() ? 0 : read.value().kept.back().slot;
+  }
+  /** Settles the bond as anyone, once the newest commitment stood the window. */
+  std::string settle(std::vector<Node> shards = {}, uint64_t caller = kElsewhere) {
+    w.now.slot = std::max(w.now.slot, newestSlot() + bondTerms.checkWindowSlots + 1);
+    bond::Settlement settlement;
+    settlement.shards = std::move(shards);
+    return w.call(caller, kBond, bond::M_SETTLE, settlement.encode());
+  }
 };
 
-std::string slashFor(bond::Fault fault, std::vector<Node> shards = {}, uint64_t challenge = 0) {
+std::string slashFor(bond::Fault fault, uint64_t challenge = 0) {
   bond::Slash s;
   s.fault = fault;
   s.challenge = challenge;
+  return s.encode();
+}
+
+std::string settlementOf(std::vector<Node> shards = {}) {
+  bond::Settlement s;
   s.shards = std::move(shards);
   return s.encode();
 }
@@ -176,7 +199,9 @@ TEST(BondTest, CreationKeepsToTheNetworksBounds) {
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.keys = {"short"}; }), "");
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.faults = 0; }), "");
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.faults = 0x08; }), "");
-  EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.proverShare = 10'001; }), "");
+  EXPECT_TRUE(has(check([](bond::Terms& t, NewAccount&) { t.proverShare = 1'001; }), "at most 1000"))
+      << "a holder naming a full share and slashing itself would get its stake back (PG038)";
+  EXPECT_TRUE(has(check([](bond::Terms& t, NewAccount&) { t.checkWindowSlots = 719; }), "check window"));
   EXPECT_TRUE(has(check([](bond::Terms& t, NewAccount&) { t.releaseDelaySlots = 719; }), "720"));
   EXPECT_NE(check([](bond::Terms& t, NewAccount&) { t.rentPeriods = 0; }), "");
   EXPECT_NE(check([](bond::Terms&, NewAccount& a) { a.capacity -= 1; }), "");
@@ -203,10 +228,19 @@ TEST(BondTest, EquivocationPaysTheProverAndTheRestIntoADistribution) {
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "one of the bond's keys"));
 
   slash.second = b;
-  s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
-  EXPECT_EQ(s.w.balance(kProver), 1'000 + 1'000) << "10 % of the stake";
+  EXPECT_EQ(s.w.balance(kProver), 1'000 + 1'000) << "10 % of the stake, at once";
   EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+  EXPECT_EQ(s.w.state(kBond).held, 9'000u) << "the rest waits for settle";
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "slashed")) << "once";
+
+  // The rest, once every kept commitment stood the check window: anyone settles.
+  const uint64_t windowEnd = s.newestSlot() + 720;
+  s.w.now.slot = windowEnd;
+  EXPECT_TRUE(has(s.w.call(kElsewhere, kBond, bond::M_SETTLE, settlementOf()), "check window runs to slot"));
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.settle(), "");
+  EXPECT_EQ(s.bondState().status, bond::Status::Settled);
   ASSERT_EQ(s.w.created.size(), 1u);
   const auto made = distribution::Terms::decode(s.w.state(kNew).terms).value();
   EXPECT_EQ(made.root, t.root().hash) << "the last good commitment";
@@ -218,7 +252,18 @@ TEST(BondTest, EquivocationPaysTheProverAndTheRestIntoADistribution) {
   EXPECT_EQ(s.w.balance(kBond), 0) << "nothing slashed stays in the bond";
 
   s.w.newIds = {kNew + 1};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "slashed")) << "once";
+  EXPECT_TRUE(has(s.settle(), "settled")) << "once";
+}
+
+TEST(BondTest, ASlashedBondsSeriesCommitsNoMore) {
+  Scene s;
+  ASSERT_EQ(s.commit(s.standard(), 1), "");
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = s.statement(5, bytes32('a'));
+  slash.second = s.statement(5, bytes32('b'));
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  EXPECT_TRUE(has(s.commit(s.standard(), 1), "slashed")) << "committing on would put the settlement off";
 }
 
 TEST(BondTest, AClaimIsPaidOnceFromAnAccountOrWithTheKey) {
@@ -229,8 +274,9 @@ TEST(BondTest, AClaimIsPaidOnceFromAnAccountOrWithTheKey) {
   slash.fault = bond::Fault::Equivocation;
   slash.first = s.statement(5, bytes32('a'));
   slash.second = s.statement(5, bytes32('b'));
-  s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.settle(), "");
   const uint64_t pot = 8'997;
 
   // From the claimant's own account: the transaction's signature is the proof.
@@ -280,6 +326,66 @@ TEST(BondTest, AClaimIsPaidOnceFromAnAccountOrWithTheKey) {
   EXPECT_EQ(s.w.state(kNew).storage.at("claimed").size(), 1u) << "a bit a leaf";
 }
 
+TEST(BondTest, AHoldIsClaimedByItsPayer) {
+  Scene s;
+  // A hold the claimant paid into for the other key's account, beside the standard leaves (PG034).
+  const std::string payer = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string payee = utl::accountIdOf(s.otherKey.publicKey);
+  const Leaf hold{Leaf::holdKey(s.salt, payer, payee, 5'000), bytes32('h'), 500};
+  const Tree t = Scene::tree({s.claimLeaf(s.otherKey.publicKey, 500), hold, s.statementLeaf(s.first)});
+  ASSERT_EQ(s.commit(t, 1), "");
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = s.statement(5, bytes32('a'));
+  slash.second = s.statement(5, bytes32('b'));
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.settle(), "");
+  const uint64_t pot = 8'997;
+
+  distribution::Claim claim;
+  claim.form = distribution::ClaimForm::Account;
+  claim.salt = s.salt;
+  claim.kind = Leaf::KIND_HOLD;
+  claim.payeeId = payee;
+  claim.expirySlot = 5'000;
+  claim.contentHash = hold.contentHash;
+  claim.amount = 500;
+  claim.path = t.path(Scene::indexOf(t, hold));
+  auto read = distribution::Claim::decode(claim.encode());
+  ASSERT_TRUE(read.isOk()) << read.error().message;
+  EXPECT_EQ(read.value().payeeId, payee);
+  EXPECT_EQ(read.value().expirySlot, 5'000u);
+
+  // The payee's key rebuilds another key: the hold isn't theirs to claim.
+  distribution::Claim byPayee = claim;
+  byPayee.form = distribution::ClaimForm::Key;
+  byPayee.publicKey = s.otherKey.publicKey;
+  byPayee.destination = kElsewhere;
+  byPayee.signature = std::string(1, '\x01') +
+                      utl::mlDsaSign(s.otherKey.privateKey,
+                                     distribution::Claim::signedBytes("test-net", kNew, byPayee.path.index, kElsewhere))
+                          .value();
+  EXPECT_TRUE(has(s.w.call(kProver, kNew, distribution::M_CLAIM, byPayee.encode()), "not in"));
+  // Another expiry rebuilds another key.
+  s.w.signedKeys = {s.claimantKey.publicKey};
+  distribution::Claim later = claim;
+  later.expirySlot = 5'001;
+  EXPECT_TRUE(has(s.w.call(kClaimant, kNew, distribution::M_CLAIM, later.encode()), "not in"));
+  // As a plain claim, the payer's key names no leaf.
+  distribution::Claim plain = claim;
+  plain.kind = Leaf::KIND_CLAIM;
+  EXPECT_TRUE(has(s.w.call(kClaimant, kNew, distribution::M_CLAIM, plain.encode()), "not in"));
+  ASSERT_EQ(s.w.call(kClaimant, kNew, distribution::M_CLAIM, claim.encode()), "");
+  EXPECT_EQ(s.w.balance(kClaimant), static_cast<int64_t>(pot * 500 / 1'000));
+  EXPECT_TRUE(has(s.w.call(kClaimant, kNew, distribution::M_CLAIM, claim.encode()), "was claimed"));
+
+  // A claim of another kind doesn't read.
+  std::string bytes = claim.encode();
+  bytes[2 + 32] = 0x01;
+  EXPECT_FALSE(distribution::Claim::decode(bytes).isOk());
+}
+
 TEST(BondTest, AMissedCommitmentIsSlashedOnceItsGraceIsFinal) {
   Scene s;
   ASSERT_EQ(s.commit(s.standard(), 1), "");
@@ -289,7 +395,6 @@ TEST(BondTest, AMissedCommitmentIsSlashedOnceItsGraceIsFinal) {
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "not missed"))
       << "a commitment could still be in a block that isn't final";
   s.w.finalized = graceEnd + 1;
-  s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
   EXPECT_EQ(s.w.balance(kProver), 2'000);
 }
@@ -299,6 +404,7 @@ TEST(BondTest, WithNothingCommittedOrAnAccountNamedTheRestGoesThere) {
   const uint64_t graceEnd = *s.seriesTerms.graceEndOf(0);
   s.w.finalized = graceEnd + 1;
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
+  ASSERT_EQ(s.settle(), "") << "nothing committed: no window to wait for";
   EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000) << "no tree: recycled";
 
   Scene p;
@@ -315,6 +421,7 @@ TEST(BondTest, WithNothingCommittedOrAnAccountNamedTheRestGoesThere) {
   EXPECT_TRUE(has(p.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "not slashed for fault 1"));
   p.w.finalized = graceEnd + 1;
   ASSERT_EQ(p.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
+  ASSERT_EQ(p.settle(), "");
   EXPECT_EQ(p.w.balance(kElsewhere), 9'000);
 }
 
@@ -330,42 +437,40 @@ TEST(BondTest, ADeepTreeIsSplitIntoShardsByItsNodes) {
   slash.fault = bond::Fault::Equivocation;
   slash.first = s.statement(5, bytes32('a'));
   slash.second = s.statement(5, bytes32('b'));
-
-  s.w.newIds = {kNew, kNew + 1, kNew + 2};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "shard nodes")) << "none given";
-  slash.shards = t.level(2);
-  ASSERT_EQ(slash.shards.size(), 2u);
-  s.w.newIds = {kNew, kNew + 1, kNew + 2};
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "shard nodes")) << "the wrong level";
-  slash.shards = t.level(1);
-  ASSERT_EQ(slash.shards.size(), 4u);
-  std::vector<Node> forged = slash.shards;
-  forged[0].sum += 1;
-  bond::Slash bad = slash;
-  bad.shards = forged;
-  s.w.newIds = {kNew, kNew + 1, kNew + 2};
-  EXPECT_NE(s.w.call(kProver, kBond, bond::M_SLASH, bad.encode()), "");
-
-  s.w.newIds = {kNew, kNew + 1, kNew + 2};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+
+  s.w.newIds = {kNew, kNew + 1, kNew + 2};
+  EXPECT_TRUE(has(s.settle(), "shard nodes")) << "none given";
+  ASSERT_EQ(t.level(2).size(), 2u);
+  s.w.newIds = {kNew, kNew + 1, kNew + 2};
+  EXPECT_TRUE(has(s.settle(t.level(2)), "shard nodes")) << "the wrong level";
+  const std::vector<Node> shards = t.level(1);
+  ASSERT_EQ(shards.size(), 4u);
+  std::vector<Node> forged = shards;
+  forged[0].sum += 1;
+  s.w.newIds = {kNew, kNew + 1, kNew + 2};
+  EXPECT_NE(s.settle(forged), "");
+
+  s.w.newIds = {kNew, kNew + 1, kNew + 2};
+  ASSERT_EQ(s.settle(shards), "");
   ASSERT_EQ(s.w.created.size(), 3u) << "the padding node makes none";
   const uint64_t pots = 9'000 - 3 * 3;
   uint64_t paid = 0;
   for (size_t i = 0; i < 3; ++i) {
     const auto terms = distribution::Terms::decode(s.w.state(kNew + i).terms).value();
-    EXPECT_EQ(terms.root, slash.shards[i].hash);
+    EXPECT_EQ(terms.root, shards[i].hash);
     EXPECT_EQ(terms.depth, 1u);
-    EXPECT_EQ(terms.pot, pots * slash.shards[i].sum / 500);
+    EXPECT_EQ(terms.pot, pots * shards[i].sum / 500);
     paid += terms.pot;
   }
   EXPECT_LE(paid, pots);
 }
 
-TEST(BondTest, ACommitmentIsNoDeeperThanASlashCanSplit) {
+TEST(BondTest, ACommitmentIsNoDeeperThanASettlementCanSplit) {
   Scene s(2); // a shard is 2 leaves deep: depth 1
   const uint8_t deepest = 1 + distribution::Params::MAX_SHARD_LEVELS;
   // An owner states the depth, and the ledger can't check it against the root: a tree too deep to
-  // split in one call would be a bond no slash could pay out, whatever its owner signed.
+  // split in one call would be a bond no settlement could pay out, whatever its owner signed.
   series::Commit c{bytes32('r'), 1'000, static_cast<uint8_t>(deepest + 1), 1, false};
   s.w.now.slot = *s.seriesTerms.endOf(0);
   EXPECT_TRUE(has(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "deeper"));
@@ -374,12 +479,11 @@ TEST(BondTest, ACommitmentIsNoDeeperThanASlashCanSplit) {
   c.depth = deepest;
   EXPECT_EQ(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "");
 
-  bond::Slash slash;
-  slash.fault = bond::Fault::Equivocation;
-  slash.first = s.statement(5, bytes32('a'));
-  slash.second = s.statement(5, bytes32('b'));
-  slash.shards.assign((size_t{1} << distribution::Params::MAX_SHARD_LEVELS) + 1, Node{bytes32('n'), 1});
-  EXPECT_FALSE(bond::Slash::decode(slash.encode()).isOk()) << "more nodes than the deepest tree has shards";
+  bond::Settlement settlement;
+  settlement.shards.assign((size_t{1} << distribution::Params::MAX_SHARD_LEVELS) + 1, Node{bytes32('n'), 1});
+  EXPECT_FALSE(bond::Settlement::decode(settlement.encode()).isOk()) << "more nodes than the deepest tree has shards";
+  settlement.shards.pop_back();
+  EXPECT_TRUE(bond::Settlement::decode(settlement.encode()).isOk());
 }
 
 TEST(BondTest, ARestOwedToAnAccountThatIsGoneIsRecycled) {
@@ -389,12 +493,13 @@ TEST(BondTest, ARestOwedToAnAccountThatIsGoneIsRecycled) {
   NewAccount account{BuiltIn::BOND, terms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
   s.w.accounts.erase(kBond);
   ASSERT_EQ(s.w.make(kOwner, kBond, account), "");
-  // The account the terms pay ended since (its rent, or it never was): the slash still goes through.
+  // The account the terms pay ended since (its rent, or it never was): the settlement still goes through.
   s.w.accounts.erase(kElsewhere);
   s.w.finalized = *s.seriesTerms.graceEndOf(0) + 1;
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
-  EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
-  EXPECT_EQ(s.w.balance(kProver), 1'000 + 1'000);
+  EXPECT_EQ(s.w.balance(kProver), 1'000 + 1'000) << "the share at once";
+  ASSERT_EQ(s.settle({}, kProver), "");
+  EXPECT_EQ(s.bondState().status, bond::Status::Settled);
   EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000);
   EXPECT_EQ(s.w.balance(kBond), 0);
 }
@@ -438,6 +543,7 @@ std::string opening(const Statement& s, challenge::Kind kind = challenge::Kind::
   o.statement = s;
   o.key = std::move(key);
   o.amount = amount;
+  o.lastAuth = owned::zeros();
   o.other = std::move(other);
   return o.encode();
 }
@@ -482,7 +588,7 @@ TEST(ChallengeTest, AnIncludedStatementIsShownByItsPath) {
   EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_ANSWERED, {}), "Only a challenge"));
 }
 
-TEST(ChallengeTest, UnansweredItSlashesTheBondAgainstTheCommitmentBefore) {
+TEST(ChallengeTest, UnansweredItSlashesTheBondAndSettlesAgainstTheCommitmentBefore) {
   Scene s;
   const Tree before = s.standard();
   ASSERT_EQ(s.commit(before, 1), "");
@@ -493,71 +599,718 @@ TEST(ChallengeTest, UnansweredItSlashesTheBondAgainstTheCommitmentBefore) {
   const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
   ASSERT_TRUE(terms.before);
   EXPECT_EQ(terms.before->root, before.root().hash);
+  EXPECT_TRUE(terms.timely) << "opened right after the commitment";
+  EXPECT_EQ(s.bondState().openTimely, 1u);
 
   s.w.finalized = terms.deadlineSlot;
-  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, {}, kNew)), "not past"));
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "not past"));
   EXPECT_NE(s.w.call(kProver, kBond, bond::M_RELEASE, {}), "");
+  EXPECT_TRUE(has(s.w.call(kProver, kNew, challenge::M_SETTLE, {}), "through its bond"))
+      << "settled past the bond, the bond would count it open";
   s.w.finalized = terms.deadlineSlot + 1;
   const int64_t prover = s.w.balance(kProver);
-  s.w.newIds = {kNew + 1};
-  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, {}, kNew)), "");
+  // Whoever calls, the share goes to the challenge's opener: nobody takes it by calling first.
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
   EXPECT_EQ(s.w.balance(kProver), prover + 1'000 + 200) << "the share and the deposit back";
+  EXPECT_EQ(s.w.balance(kElsewhere), 0);
   EXPECT_EQ(challenge::statusOf(s.w.state(kNew)), challenge::Status::Settled);
+  const bond::State st = s.bondState();
+  EXPECT_EQ(st.openChallenges, 0u);
+  EXPECT_EQ(st.openTimely, 0u);
+  ASSERT_TRUE(st.badPeriod);
+  EXPECT_EQ(*st.badPeriod, 1u);
+
+  s.w.newIds = {kNew + 1};
+  ASSERT_EQ(s.settle(), "");
   EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 1).terms).value().root, before.root().hash)
       << "paid against the commitment before the challenged one";
 }
 
-TEST(ChallengeTest, AnUnansweredChallengeSettlesWithoutASlashToo) {
+TEST(ChallengeTest, OnceSlashedAnUnansweredChallengeGetsItsDepositBackAndNoShare) {
   Scene s;
   ASSERT_EQ(s.commit(s.standard(), 1), "");
   s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 200), "");
+  s.w.newIds = {kNew + 1};
+  ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_CHALLENGE, opening(s.first), 200), "");
   const uint64_t deadline = challenge::Terms::decode(s.w.state(kNew).terms).value().deadlineSlot;
-  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_SETTLE, {}), "not past"));
   s.w.finalized = deadline + 1;
-  const int64_t prover = s.w.balance(kProver);
-  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_SETTLE, {}), "");
-  EXPECT_EQ(s.w.balance(kProver), prover + 200);
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "was settled"));
+  EXPECT_TRUE(has(s.settle(), "1 timely challenge(s) open")) << "settle waits for the timely ones";
+  const int64_t opener = s.w.balance(kOwner);
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew + 1)), "");
+  EXPECT_EQ(s.w.balance(kOwner), opener + 200) << "the deposit, and no second share";
+  EXPECT_EQ(s.w.state(kBond).held, 9'000u);
+  EXPECT_EQ(s.bondState().openChallenges, 0u);
+  ASSERT_EQ(s.settle(), "");
+  EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000) << "period 0 left unanswered: nothing good before it";
 }
 
-TEST(ChallengeTest, AHoldsChallengeIsAnsweredByTheLeafOrALaterStatement) {
+TEST(ChallengeTest, ALateChallengeNeverMovesTheLastGoodCommitmentBack) {
   Scene s;
-  const Leaf mine = s.claimLeaf(s.claimantKey.publicKey, 600);
+  ASSERT_EQ(s.commit(s.standard(), 1), "");
+  const Tree newest = Scene::tree({s.claimLeaf(s.claimantKey.publicKey, 5)});
+  ASSERT_EQ(s.commit(newest, 2), "");
+  s.w.now.slot = s.newestSlot() + 721; // period 1 stood the window, and so did period 0
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(2, bytes32('2'))), 200), "");
+  const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
+  EXPECT_FALSE(terms.timely);
+  EXPECT_EQ(s.bondState().openTimely, 0u);
+  s.w.finalized = terms.deadlineSlot + 1;
+  const int64_t prover = s.w.balance(kProver);
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
+  EXPECT_EQ(s.w.balance(kProver), prover + 1'000 + 200) << "it slashes: the share to its opener";
+  EXPECT_FALSE(s.bondState().badPeriod);
+  s.w.newIds = {kNew + 1};
+  ASSERT_EQ(s.settle(), "");
+  EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 1).terms).value().root, newest.root().hash)
+      << "the newest commitment, which every owner had time to check";
+}
+
+TEST(ChallengeTest, TheEarliestTimelyPeriodLeftUnansweredDecides) {
+  Scene s;
+  const Tree first = s.standard();
+  ASSERT_EQ(s.commit(first, 1), "");
+  ASSERT_EQ(s.commit(Scene::tree({s.claimLeaf(s.claimantKey.publicKey, 5)}), 2), "");
+  ASSERT_EQ(s.commit(Scene::tree({s.claimLeaf(s.claimantKey.publicKey, 7)}), 3), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(3, bytes32('3'))), 200), "");
+  s.w.newIds = {kNew + 1};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(2, bytes32('2'))), 200), "");
+  s.w.finalized = s.w.now.slot + 721;
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
+  EXPECT_EQ(*s.bondState().badPeriod, 2u);
+  // Opened after the slash, while period 2 is still in its window: timely too.
+  s.w.newIds = {kNew + 2};
+  ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_CHALLENGE, opening(s.statement(3, bytes32('x'))), 200), "")
+      << "a slashed bond takes challenges until it settles";
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew + 1)), "");
+  EXPECT_EQ(*s.bondState().badPeriod, 1u);
+  s.w.finalized = challenge::Terms::decode(s.w.state(kNew + 2).terms).value().deadlineSlot + 1;
+  EXPECT_TRUE(has(s.settle(), "timely")) << "the third is still open";
+  // Period 2's, unanswered too: later than the earliest, it changes nothing.
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew + 2)), "");
+  EXPECT_EQ(*s.bondState().badPeriod, 1u);
+  s.w.newIds = {kNew + 3};
+  ASSERT_EQ(s.settle(), "");
+  EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 3).terms).value().root, first.root().hash);
+  s.w.newIds = {kNew + 4};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 200), "settled"));
+}
+
+TEST(ChallengeTest, AServicesOwnLeafIsAnsweredByItsPathOrALaterStatement) {
+  Scene s;
+  const std::string own{'\x80', 'm'};
+  const Leaf mine{own, bytes32('c'), 600};
   const std::string other = bytes32('o');
-  const Statement says = s.statement(1, Leaf::leafStatementHash(mine.key, 600, other));
+  const Statement says = s.statement(1, Leaf::leafStatementHash(own, 600, 0, owned::zeros(), other));
   const Tree t = Scene::tree({mine, s.claimLeaf(s.otherKey.publicKey, 400)});
   ASSERT_EQ(s.commit(t, 3), "");
   s.w.newIds = {kNew};
   EXPECT_TRUE(
-      has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, mine.key, 601, other), 200),
+      has(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, own, 601, other), 200),
           "name that leaf"));
   s.w.newIds = {kNew};
-  ASSERT_EQ(
-      s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, mine.key, 600, other), 200),
-      "");
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(says, challenge::Kind::Holds, own, 600, other), 200),
+            "");
 
   challenge::Answer byLeaf;
   byLeaf.form = challenge::Answer::Form::Path;
   byLeaf.contentHash = mine.contentHash;
-  byLeaf.amount = 600;
+  byLeaf.amount = 599;
   byLeaf.path = t.path(Scene::indexOf(t, mine));
-  challenge::Answer less = byLeaf;
-  less.amount = 599;
-  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, less.encode()), "less"));
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, byLeaf.encode()), "less"));
 
-  // A later debit, signed in the same period, answers it as well.
+  // A later statement in the same period lowers it with no authorization: the service's own.
   challenge::Answer later;
   later.form = challenge::Answer::Form::Later;
+  later.laterKey = own;
   later.laterAmount = 100;
+  later.laterLastAuth = owned::zeros();
   later.laterOther = bytes32('p');
-  later.later = s.statement(4, Leaf::leafStatementHash(mine.key, 100, later.laterOther));
+  later.later = s.statement(4, Leaf::leafStatementHash(own, 100, 0, owned::zeros(), later.laterOther));
   EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "later one of the same period"))
       << "past the period's last sequence";
-  later.later = s.statement(2, Leaf::leafStatementHash(std::string{'\x80', 'x'}, 100, later.laterOther));
+  later.laterKey = std::string{'\x80', 'x'};
+  later.later = s.statement(2, Leaf::leafStatementHash(later.laterKey, 100, 0, owned::zeros(), later.laterOther));
   EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "same leaf"));
-  later.later = s.statement(2, Leaf::leafStatementHash(mine.key, 100, later.laterOther));
+  later.laterKey = own;
+  later.later = s.statement(2, Leaf::leafStatementHash(own, 100, 0, owned::zeros(), later.laterOther));
   ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "");
   EXPECT_EQ(s.bondState().openChallenges, 0u);
+}
+
+/** An owned leaf as a tree holds it: its content opened (design § 8). */
+struct Owned {
+  Owned(std::string key_, uint64_t amount_, uint64_t debited_, std::string lastAuth_ = owned::zeros(),
+        uint64_t creditedBefore_ = 0)
+      : key(std::move(key_)),
+        amount(amount_),
+        debited(debited_),
+        lastAuth(std::move(lastAuth_)),
+        creditedBefore(creditedBefore_) {}
+
+  std::string key;
+  uint64_t amount{0};
+  uint64_t debited{0};
+  std::string lastAuth;
+  uint64_t creditedBefore{0};
+  owned::ListOpening credits;
+  std::string content = bytes32('c');
+
+  Leaf leaf() const {
+    return Leaf{key, owned::contentHash(debited, lastAuth, creditedBefore, credits.root().value().hash, content),
+                amount};
+  }
+  challenge::Answer answer(const Tree& t) const {
+    challenge::Answer a;
+    a.form = challenge::Answer::Form::Owned;
+    a.amount = amount;
+    a.debited = debited;
+    a.lastAuth = lastAuth;
+    a.creditedBefore = creditedBefore;
+    a.credits = credits;
+    a.content = content;
+    a.path = t.path(Scene::indexOf(t, leaf()));
+    return a;
+  }
+};
+
+owned::ListOpening oneCredit(uint64_t amount) {
+  owned::ListOpening list;
+  list.form = owned::ListOpening::Form::One;
+  list.entry = owned::creditEntry(owned::authCreditId(bytes32('a')), amount);
+  return list;
+}
+
+std::string holdsOpening(const Statement& s, const std::string& key, uint64_t amount, uint64_t debited,
+                         std::optional<challenge::Opening::Target> target = std::nullopt) {
+  challenge::Opening o;
+  o.kind = challenge::Kind::Holds;
+  o.statement = s;
+  o.key = key;
+  o.amount = amount;
+  o.debited = debited;
+  o.lastAuth = owned::zeros();
+  o.other = bytes32('o');
+  o.target = std::move(target);
+  return o.encode();
+}
+
+/** The owner's say for lowering `key` from `prev` by `decrease`, signed by `signer`, the leaf opened by `ids`. */
+challenge::OwnerProof ownerProof(const std::string& key, uint64_t prev, uint64_t decrease,
+                                 const utl::MlDsaKeyPair& signer, const std::string& salt, const owned::Ids& ids) {
+  challenge::OwnerProof p;
+  p.authorization.series = kSeries;
+  p.authorization.domain = std::string(kDomain);
+  p.authorization.key = key;
+  p.authorization.prevDebited = prev;
+  p.authorization.decrease = decrease;
+  p.authorization.purpose = bytes32('u');
+  EXPECT_TRUE(p.authorization.sign(signer.privateKey).isOk());
+  p.publicKey = signer.publicKey;
+  p.salt = salt;
+  p.ids = ids;
+  return p;
+}
+
+TEST(ChallengeTest, AnOwnedLeafIsLoweredOnlyAsItsOwnerSigned) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string key = ids.keyFor(s.salt);
+  const Statement says = s.statement(1, Leaf::leafStatementHash(key, 600, 0, owned::zeros(), bytes32('o')));
+  // Lowered by 100 since, as the leaf shows.
+  Owned leaf(key, 500, 100);
+  leaf.creditedBefore = 600;
+  const challenge::OwnerProof proof = ownerProof(key, 0, 100, s.claimantKey, s.salt, ids);
+  leaf.lastAuth = proof.authorization.id();
+  const Tree t = Scene::tree({leaf.leaf(), s.claimLeaf(s.otherKey.publicKey, 400)});
+  ASSERT_EQ(s.commit(t, 3), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, key, 600, 0), 200), "");
+
+  challenge::Answer a = leaf.answer(t);
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "owner's authorization"))
+      << "a holder can't lower a leaf by itself";
+  a.owner = ownerProof(key, 0, 100, s.otherKey, s.salt, ids);
+  a.owner->authorization = proof.authorization;
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "does not own")) << "another key";
+  a.owner = proof;
+  a.owner->authorization.purpose = bytes32('v');
+  ASSERT_TRUE(a.owner->authorization.sign(s.claimantKey.privateKey).isOk());
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "not the one")) << "not the leaf's lastAuth";
+  a.owner = ownerProof(key, 0, 90, s.claimantKey, s.salt, ids);
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "not the one")) << "signed for less";
+  challenge::Answer path;
+  path.form = challenge::Answer::Form::Path;
+  path.contentHash = leaf.leaf().contentHash;
+  path.amount = 500;
+  path.path = a.path;
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, path.encode()), "content opened"));
+  a.owner = proof;
+  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "");
+}
+
+TEST(ChallengeTest, AnOwnedLeafKeepsTheSumRuleAndNeverGoesBack) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string key = ids.keyFor(s.salt);
+  const Statement says = s.statement(1, Leaf::leafStatementHash(key, 600, 30, owned::zeros(), bytes32('o')));
+  Owned leaf(key, 650, 0); // debited 0, below the statement's 30
+  leaf.creditedBefore = 600;
+  leaf.credits = oneCredit(50);
+  const Tree t = Scene::tree({leaf.leaf(), s.claimLeaf(s.otherKey.publicKey, 400)});
+  ASSERT_EQ(s.commit(t, 3), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, key, 600, 30), 200), "");
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, leaf.answer(t).encode()), "never goes back"));
+
+  // The sum rule: amount and debited are creditedBefore and the list's total.
+  Scene p;
+  const Statement plain = p.statement(1, Leaf::leafStatementHash(key, 600, 0, owned::zeros(), bytes32('o')));
+  Owned off(key, 650, 0);
+  off.creditedBefore = 610; // 610 + 50 is not 650
+  off.credits = oneCredit(50);
+  const Tree u = Scene::tree({off.leaf(), p.claimLeaf(p.otherKey.publicKey, 400)});
+  ASSERT_EQ(p.commit(u, 3), "");
+  p.w.newIds = {kNew};
+  ASSERT_EQ(p.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(plain, key, 600, 0), 200), "");
+  EXPECT_TRUE(has(p.w.call(kOwner, kNew, challenge::M_ANSWER, off.answer(u).encode()), "sum rule"));
+}
+
+TEST(ChallengeTest, ATargetHoldsTheLeafInALaterPeriodByItsChain) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string state0 = bytes32('z');
+  const std::vector<std::string> keys = owned::chainKeys(ids, state0, 3);
+  const Statement says = s.statement(1, Leaf::leafStatementHash(keys[0], 600, 0, owned::zeros(), bytes32('o')));
+  ASSERT_EQ(s.commit(Scene::tree({Owned(keys[0], 600, 0, owned::zeros(), 600).leaf()}), 1), "");
+  ASSERT_EQ(s.commit(Scene::tree({Owned(keys[1], 600, 0, owned::zeros(), 600).leaf()}), 2), "");
+  Owned two(keys[2], 640, 0);
+  two.creditedBefore = 590; // below the statement's 600: the floor
+  two.credits = oneCredit(50);
+  const Tree t = Scene::tree({two.leaf(), s.claimLeaf(s.otherKey.publicKey, 1)});
+  ASSERT_EQ(s.commit(t, 3), "");
+
+  challenge::Opening::Target target{2, state0, ids};
+  challenge::Opening::Target wrong = target;
+  wrong.state = bytes32('y');
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, keys[0], 600, 0, wrong), 200),
+                  "do not rebuild"))
+      << "a state that isn't the leaf's";
+  challenge::Opening::Target early = target;
+  early.period = 0;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, keys[0], 600, 0, early), 200),
+                  "not a later one"));
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, keys[0], 600, 0, target), 200), "");
+  const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
+  EXPECT_EQ(terms.commitment.root, t.root().hash) << "the target's commitment";
+  EXPECT_EQ(terms.statementPeriod, 0u);
+  ASSERT_TRUE(terms.before);
+  EXPECT_EQ(terms.before->period, 1u);
+
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, two.answer(t).encode()), "floor"));
+  // An earlier statement of the chain, the leaf emptied by its owner, answers for a leaf left out.
+  const challenge::OwnerProof proof =
+      ownerProof(keys[1], 0, 600, s.claimantKey, owned::saltOf(owned::nextState(state0)), ids);
+  challenge::Answer later;
+  later.form = challenge::Answer::Form::Later;
+  later.laterKey = keys[1];
+  later.laterAmount = 0;
+  later.laterDebited = 600;
+  later.laterLastAuth = proof.authorization.id();
+  later.laterOther = bytes32('p');
+  later.later = s.statement(2, Leaf::leafStatementHash(keys[1], 0, 600, later.laterLastAuth, later.laterOther));
+  later.owner = proof;
+  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "");
+}
+
+/** An owned leaf of `t`, committed as `period`, opened for a slash. */
+bond::OpenedLeaf opened(const Owned& o, const Tree& t, uint64_t period) {
+  bond::OpenedLeaf l;
+  l.period = period;
+  l.key = o.key;
+  l.amount = o.amount;
+  l.debited = o.debited;
+  l.lastAuth = o.lastAuth;
+  l.creditedBefore = o.creditedBefore;
+  l.credits = o.credits;
+  l.content = o.content;
+  l.path = t.path(Scene::indexOf(t, o.leaf()));
+  return l;
+}
+
+/** A statement naming `key` with `debited`, and what it names. */
+std::pair<Statement, bond::Named> naming(Scene& s, uint64_t sequence, const std::string& key, uint64_t debited) {
+  bond::Named n{key, 600, debited, owned::zeros(), bytes32('o')};
+  return {s.statement(sequence, Leaf::leafStatementHash(n.key, n.amount, n.debited, n.lastAuth, n.other)), n};
+}
+
+TEST(BondTest, DebitedGoingDownIsEquivocationInOnePeriodOrAcrossTheChain) {
+  owned::Ids ids;
+  {
+    Scene s;
+    ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+    const auto keys = owned::chainKeys(ids, bytes32('z'), 2);
+    bond::Slash slash;
+    slash.fault = bond::Fault::Equivocation;
+    slash.form = bond::Equivocation::Debited;
+    std::tie(slash.first, slash.firstNames) = naming(s, 1, keys[0], 50);
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[0], 50);
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "not below")) << "debited held";
+    std::tie(slash.second, slash.secondNames) = naming(s, 1, keys[0], 20);
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "earlier in sequence"));
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[0], 20);
+    slash.secondNames.amount = 601;
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "does not name"));
+    slash.secondNames.amount = 600;
+    const std::string own{'\x80', 'm'};
+    bond::Slash service = slash;
+    std::tie(service.first, service.firstNames) = naming(s, 1, own, 50);
+    std::tie(service.second, service.secondNames) = naming(s, 2, own, 20);
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, service.encode()), "service's own"));
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[1], 20);
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "two leaves"))
+        << "another key: only the chain links it";
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[0], 20);
+    ASSERT_EQ(bond::Slash::decode(slash.encode()).value().secondNames.debited, 20u);
+    ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+    EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+  }
+  {
+    // Across periods: statement 1 in period 0, statement 2 in period 1, linked by the chain.
+    Scene s;
+    const std::string state0 = bytes32('z');
+    const auto keys = owned::chainKeys(ids, state0, 2);
+    ASSERT_EQ(s.commit(Scene::tree({Owned(keys[0], 600, 50, owned::zeros(), 650).leaf()}), 1), "");
+    ASSERT_EQ(s.commit(Scene::tree({Owned(keys[1], 600, 20, owned::zeros(), 620).leaf()}), 2), "");
+    bond::Slash slash;
+    slash.fault = bond::Fault::Equivocation;
+    slash.form = bond::Equivocation::Debited;
+    std::tie(slash.first, slash.firstNames) = naming(s, 1, keys[0], 50);
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[1], 20);
+    slash.link = bond::Link{bytes32('y'), ids};
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "does not link"));
+    slash.link = bond::Link{state0, ids};
+    ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+    EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+  }
+}
+
+TEST(BondTest, AVersionOneSlashStillReadsAsTwoContents) {
+  Scene s;
+  Writer out;
+  out.u8(1).u8(1).lenBytes(s.statement(5, bytes32('a')).encode()).lenBytes(s.statement(5, bytes32('b')).encode());
+  auto read = bond::Slash::decode(out.take());
+  ASSERT_TRUE(read.isOk());
+  EXPECT_EQ(read.value().fault, bond::Fault::Equivocation);
+  EXPECT_EQ(read.value().form, bond::Equivocation::Contents);
+  EXPECT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, read.value().encode()), "");
+}
+
+TEST(BondTest, ALeafBreakingTheSumRuleIsEquivocation) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const auto keys = owned::chainKeys(ids, bytes32('z'), 2);
+  Owned keeps(keys[0], 640, 0, owned::zeros(), 590);
+  keeps.credits = oneCredit(50);
+  Owned breaks(keys[1], 640, 0, owned::zeros(), 590);
+  breaks.credits = oneCredit(40); // 590 + 40 is not 640
+  const Tree t = Scene::tree({keeps.leaf(), breaks.leaf()});
+  ASSERT_EQ(s.commit(t, 1), "");
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.form = bond::Equivocation::SumRule;
+  slash.leaf = opened(keeps, t, 0);
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "keeps the sum rule"));
+  slash.leaf = opened(breaks, t, 1);
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "not one the series keeps"));
+  slash.leaf.period = 0;
+  slash.leaf.amount = 641;
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "not in period 0"));
+  slash.leaf = opened(breaks, t, 0);
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+}
+
+TEST(BondTest, ALaterLeafOfTheChainBelowTheEarliersFloorOrDebitedIsEquivocation) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string state0 = bytes32('z');
+  const auto keys = owned::chainKeys(ids, state0, 2);
+  const Owned first(keys[0], 600, 30, owned::zeros(), 630);
+  const Tree t0 = Scene::tree({first.leaf()});
+  ASSERT_EQ(s.commit(t0, 1), "");
+  Owned below(keys[1], 640, 30, owned::zeros(), 620); // its floor is 630
+  below.credits = oneCredit(50);
+  const Tree t1 = Scene::tree({below.leaf()});
+  ASSERT_EQ(s.commit(t1, 2), "");
+
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.form = bond::Equivocation::Chain;
+  slash.leaf = opened(first, t0, 0);
+  slash.laterLeaf = opened(below, t1, 1);
+  slash.link = bond::Link{bytes32('y'), ids};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "does not link"));
+  slash.link = bond::Link{state0, ids};
+  bond::Slash backwards = slash;
+  std::swap(backwards.leaf, backwards.laterLeaf);
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, backwards.encode()), "earlier period"));
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+
+  // A later leaf that keeps both is no fault: debited held and the floor met.
+  Scene k;
+  const Tree k0 = Scene::tree({first.leaf()});
+  ASSERT_EQ(k.commit(k0, 1), "");
+  Owned keeps(keys[1], 680, 30, owned::zeros(), 630);
+  keeps.credits = oneCredit(80);
+  const Tree k1 = Scene::tree({keeps.leaf()});
+  ASSERT_EQ(k.commit(k1, 2), "");
+  slash.leaf = opened(first, k0, 0);
+  slash.laterLeaf = opened(keeps, k1, 1);
+  EXPECT_TRUE(has(k.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "keeps the earlier one's"));
+  Owned lowered = keeps;
+  lowered.debited = 10;
+  lowered.amount = 700;
+  lowered.creditedBefore = 630;
+  lowered.credits = oneCredit(80); // 630 + 80 = 710 = 700 + 10
+  Scene d;
+  ASSERT_EQ(d.commit(k0, 1), "");
+  const Tree d1 = Scene::tree({lowered.leaf()});
+  ASSERT_EQ(d.commit(d1, 2), "");
+  slash.laterLeaf = opened(lowered, d1, 1);
+  EXPECT_EQ(d.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "") << "debited went down";
+}
+
+TEST(ChallengeTest, AHoldsPayerLowersItOnlyAfterItExpires) {
+  Scene s;
+  owned::Ids ids;
+  ids.kind = Leaf::KIND_HOLD;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey); // the payee
+  ids.payerId = utl::accountIdOf(s.otherKey.publicKey);
+  ids.expirySlot = 150; // within period 0 (slots 100 to 199)
+  const std::string key = ids.keyFor(s.salt);
+  const Statement says = s.statement(1, Leaf::leafStatementHash(key, 600, 0, owned::zeros(), bytes32('o')));
+  const challenge::OwnerProof byPayer = ownerProof(key, 0, 600, s.otherKey, s.salt, ids);
+  Owned released(key, 0, 600, byPayer.authorization.id(), 600);
+  const Tree t = Scene::tree({released.leaf(), s.claimLeaf(s.claimantKey.publicKey, 1)});
+  ASSERT_EQ(s.commit(t, 3), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(says, key, 600, 0), 200), "");
+  challenge::Answer a = released.answer(t);
+  a.owner = byPayer;
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "does not own"))
+      << "period 0 starts before the hold expires: the payer can't release it then";
+  Scene p;
+  owned::Ids pids = ids;
+  pids.accountId = utl::accountIdOf(p.claimantKey.publicKey);
+  pids.payerId = utl::accountIdOf(p.otherKey.publicKey);
+  const std::string pkey = pids.keyFor(p.salt);
+  const challenge::OwnerProof byPayee = ownerProof(pkey, 0, 600, p.claimantKey, p.salt, pids);
+  Owned captured(pkey, 0, 600, byPayee.authorization.id(), 600);
+  const Tree u = Scene::tree({captured.leaf(), p.claimLeaf(p.claimantKey.publicKey, 1)});
+  ASSERT_EQ(p.commit(u, 3), "");
+  const Statement psays = p.statement(1, Leaf::leafStatementHash(pkey, 600, 0, owned::zeros(), bytes32('o')));
+  p.w.newIds = {kNew};
+  ASSERT_EQ(p.w.call(kProver, kBond, bond::M_CHALLENGE, holdsOpening(psays, pkey, 600, 0), 200), "");
+  challenge::Answer b = captured.answer(u);
+  b.owner = byPayee;
+  ASSERT_EQ(p.w.call(kOwner, kNew, challenge::M_ANSWER, b.encode()), "") << "the payee captures it at any time";
+}
+
+owned::Ids claimIdsOf(const utl::MlDsaKeyPair& key) {
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(key.publicKey);
+  return ids;
+}
+
+/** A payer's debit of 100 crediting 90 to a payee's claimable leaf, and the leaves a period commits. */
+struct Payment {
+  utl::MlDsaKeyPair payer;
+  utl::MlDsaKeyPair payee;
+  std::string payerSalt = bytes32('p');
+  std::string payeeSalt = bytes32('q');
+  owned::Ids payerIds;
+  owned::PurposeOpening purpose;
+  challenge::OwnerProof proof;
+  Tree credits; // the payee's list: this credit and another
+  Owned payeeLeaf;
+
+  Payment(const utl::MlDsaKeyPair& from, const utl::MlDsaKeyPair& to, uint64_t creditedInList = 90)
+      : payer(from),
+        payee(to),
+        payerIds(claimIdsOf(from)),
+        purpose{claimIdsOf(to), 90, bytes32('n')},
+        proof(signedProof(from, payerSalt, payerIds, purpose)),
+        credits(Scene::tree({owned::creditEntry(owned::authCreditId(proof.authorization.id()), creditedInList),
+                             owned::creditEntry(owned::authCreditId(bytes32('w')), 10)})),
+        payeeLeaf(purpose.payee.keyFor(payeeSalt), 300 + creditedInList + 10, 0, owned::zeros(), 300) {
+    payeeLeaf.credits.form = owned::ListOpening::Form::Two;
+    payeeLeaf.credits.left = credits.level(credits.depth() - 1)[0]; // the root's children
+    payeeLeaf.credits.right = credits.level(credits.depth() - 1)[1];
+  }
+  static challenge::OwnerProof signedProof(const utl::MlDsaKeyPair& from, const std::string& salt,
+                                           const owned::Ids& ids, const owned::PurposeOpening& purpose) {
+    challenge::OwnerProof p = ownerProof(ids.keyFor(salt), 0, 100, from, salt, ids);
+    p.authorization.purpose = purpose.purpose();
+    EXPECT_TRUE(p.authorization.sign(from.privateKey).isOk());
+    return p;
+  }
+  std::string creditId() const { return owned::authCreditId(proof.authorization.id()); }
+  /** The payer's leaf after the debit: 500 left, 100 debited by this authorization. */
+  Owned payerLeaf() const { return Owned(proof.authorization.key, 500, 100, proof.authorization.id(), 600); }
+  owned::Consent consent(uint64_t series = kSeries) const {
+    owned::Consent c;
+    c.publicKey = payee.publicKey;
+    c.signature = owned::signTyped(payee.privateKey, owned::consentBytes(series, creditId())).value();
+    return c;
+  }
+  challenge::Answer answer(const Tree& t, uint64_t creditAmount = 90) const {
+    challenge::Answer a;
+    a.form = challenge::Answer::Form::Credited;
+    a.salt = payeeSalt;
+    a.amount = payeeLeaf.amount;
+    a.debited = payeeLeaf.debited;
+    a.lastAuth = payeeLeaf.lastAuth;
+    a.creditedBefore = payeeLeaf.creditedBefore;
+    a.content = payeeLeaf.content;
+    a.path = t.path(Scene::indexOf(t, payeeLeaf.leaf()));
+    a.creditAmount = creditAmount;
+    a.creditPath = credits.path(Scene::indexOf(credits, owned::creditEntry(creditId(), creditAmount)));
+    return a;
+  }
+};
+
+challenge::Opening creditOpening(const Payment& p, const Statement& debit) {
+  challenge::Opening o;
+  o.kind = challenge::Kind::Credited;
+  o.statement = debit;
+  o.key = p.proof.authorization.key;
+  o.amount = 500;
+  o.debited = 100;
+  o.lastAuth = p.proof.authorization.id();
+  o.other = bytes32('o');
+  challenge::Opening::Credit c;
+  c.payer = p.proof;
+  c.purpose = p.purpose;
+  c.consent = p.consent();
+  o.credit = c;
+  return o;
+}
+
+TEST(ChallengeTest, ACreditIsInThePayeesLeafOfTheDebitsPeriod) {
+  Scene s;
+  const Payment pay(s.claimantKey, s.otherKey);
+  const Statement debit = s.statement(
+      1, Leaf::leafStatementHash(pay.proof.authorization.key, 500, 100, pay.proof.authorization.id(), bytes32('o')));
+  const Tree t = Scene::tree({pay.payerLeaf().leaf(), pay.payeeLeaf.leaf()});
+  ASSERT_EQ(s.commit(t, 1), "");
+
+  challenge::Opening o = creditOpening(pay, debit);
+  // Only the payee, or a party it consents for, may ask: the answer shows its leaf.
+  o.credit->consent.publicKey = s.claimantKey.publicKey;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "not the payee's"));
+  o.credit->consent = pay.consent(kSeries + 1);
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "consent does not verify"))
+      << "a consent for another series";
+  // An authorization the payer never signed would let anyone slash an honest holder.
+  o = creditOpening(pay, debit);
+  ASSERT_TRUE(o.credit->payer.authorization.sign(s.otherKey.privateKey).isOk());
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "signature"));
+  o = creditOpening(pay, debit);
+  o.credit->purpose.credited = 91;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "not the authorization's"));
+
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, creditOpening(pay, debit).encode(), 200), "");
+  const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
+  EXPECT_EQ(terms.commitment.root, t.root().hash) << "the debit's period";
+  EXPECT_TRUE(terms.timely);
+
+  challenge::Answer a = pay.answer(t);
+  challenge::Answer wrongSalt = a;
+  wrongSalt.salt = bytes32('x');
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, wrongSalt.encode()), "payee's leaf"));
+  challenge::Answer broken = a;
+  broken.creditedBefore = 301;
+  EXPECT_NE(s.w.call(kOwner, kNew, challenge::M_ANSWER, broken.encode()), "")
+      << "another content: the path no longer reaches";
+  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, a.encode()), "");
+  EXPECT_EQ(s.bondState().openChallenges, 0u);
+}
+
+TEST(ChallengeTest, ACreditTooSmallOrMissingLeavesTheChallengeStanding) {
+  Scene s;
+  const Payment pay(s.claimantKey, s.otherKey, 80); // the holder lists 80 of the 90
+  const Statement debit = s.statement(
+      1, Leaf::leafStatementHash(pay.proof.authorization.key, 500, 100, pay.proof.authorization.id(), bytes32('o')));
+  const Tree t = Scene::tree({pay.payerLeaf().leaf(), pay.payeeLeaf.leaf()});
+  ASSERT_EQ(s.commit(t, 1), "");
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, creditOpening(pay, debit).encode(), 200), "");
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, pay.answer(t, 80).encode()), "less than the purpose"));
+  challenge::Answer claimed = pay.answer(t, 80);
+  claimed.creditAmount = 90; // the path is 80's
+  EXPECT_TRUE(has(s.w.call(kOwner, kNew, challenge::M_ANSWER, claimed.encode()), "payee's leaf"));
+}
+
+TEST(ChallengeTest, ADelegateConsentsAndTheDebitShowsInThePayersLeaf) {
+  Scene s;
+  const Payment pay(s.claimantKey, s.otherKey);
+  const Tree t = Scene::tree({pay.payerLeaf().leaf(), pay.payeeLeaf.leaf()});
+  ASSERT_EQ(s.commit(t, 1), "");
+  const utl::MlDsaKeyPair watcher = keyPair();
+
+  challenge::Opening o = creditOpening(pay, Statement{});
+  o.statement = Statement{};
+  o.amount = 500;
+  o.debited = 100;
+  o.credit->byLeaf = true;
+  o.credit->period = 0;
+  const Owned payerLeaf = pay.payerLeaf();
+  o.credit->creditedBefore = payerLeaf.creditedBefore;
+  o.credit->credits = payerLeaf.credits;
+  o.credit->content = payerLeaf.content;
+  o.credit->path = t.path(Scene::indexOf(t, payerLeaf.leaf()));
+  owned::Consent::Delegate d;
+  d.publicKey = watcher.publicKey;
+  d.expirySlot = s.w.now.slot - 1;
+  d.signature = owned::signTyped(watcher.privateKey, owned::consentBytes(kSeries, pay.creditId())).value();
+  o.credit->consent.signature =
+      owned::signTyped(s.otherKey.privateKey, owned::delegationBytes(kSeries, watcher.publicKey, d.expirySlot)).value();
+  o.credit->consent.delegate = d;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "expired")) << "needs no revoking";
+  d.expirySlot = s.w.now.slot + 100;
+  o.credit->consent.signature =
+      owned::signTyped(s.otherKey.privateKey, owned::delegationBytes(kSeries, watcher.publicKey, d.expirySlot)).value();
+  o.credit->consent.delegate = d;
+  challenge::Opening wrongPeriod = o;
+  wrongPeriod.debited = 99;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_CHALLENGE, wrongPeriod.encode(), 200), "is not in period"));
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, o.encode(), 200), "");
+  const auto read = challenge::Opening::decode(o.encode());
+  ASSERT_TRUE(read.isOk()) << read.error().message;
+  EXPECT_FALSE(read.value().hasStatement());
+  ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, pay.answer(t).encode()), "");
 }
 
 TEST(ChallengeTest, OnlyABondOpensOne) {

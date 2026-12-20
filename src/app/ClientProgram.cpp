@@ -1,4 +1,5 @@
 #include "ClientProgram.h"
+#include "ProgramFiles.h"
 
 #include "ledger/chain/TxFees.h"
 #include "ledger/chain/Types.h"
@@ -11,6 +12,7 @@
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
+#include "ledger/program/Owner.h"
 #include "ledger/program/Program.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Statement.h"
@@ -31,10 +33,9 @@ namespace utl = pp::ledger::utl;
 using pp::common::Object;
 using pp::common::Value;
 using pp::ledger::AccountIds;
+using namespace program_files;
 
 namespace {
-
-constexpr const char* kTreeFormat = "pp-ledger-tree";
 
 int fail(const std::string& message) {
   std::cerr << "Error: " << message << "\n";
@@ -50,178 +51,6 @@ uint64_t randomUserId() {
   std::mt19937_64 gen(rd());
   std::uniform_int_distribution<uint64_t> dist(AccountIds::ID_FIRST_USER, AccountIds::ID_LIMIT - 1);
   return dist(gen);
-}
-
-std::string trimmed(std::string text) {
-  text.erase(std::remove_if(text.begin(), text.end(), [](unsigned char c) { return std::isspace(c); }), text.end());
-  return text.rfind("0x", 0) == 0 ? text.substr(2) : text;
-}
-
-pp::Roe<std::string> readText(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
-    return pp::Error("cannot read " + path);
-  }
-  std::ostringstream text;
-  text << in.rdbuf();
-  return text.str();
-}
-
-pp::Roe<void> writeText(const std::string& path, const std::string& text) {
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  if (!out || !(out << text)) {
-    return pp::Error("cannot write " + path);
-  }
-  return {};
-}
-
-/** Bytes given as hex: exactly `size` of them when `size` is not 0. */
-pp::Roe<std::string> hexArg(const std::string& arg, size_t size, const std::string& option) {
-  const std::string bytes = utl::hexDecode(trimmed(arg));
-  if ((bytes.empty() && !arg.empty()) || (size != 0 && bytes.size() != size)) {
-    return pp::Error(option + ": not " + (size ? std::to_string(size) + " bytes" : std::string("bytes")) + " in hex");
-  }
-  return bytes;
-}
-
-/** An ML-DSA-65 public key: hex, or a .pub file. */
-pp::Roe<std::string> publicKeyArg(const std::string& arg, const std::string& option) {
-  std::string text = arg;
-  if (auto file = readText(arg)) {
-    text = file.value();
-  }
-  const std::string key = utl::hexDecode(trimmed(text));
-  if (key.size() != utl::kMlDsaPublicKeyBytes) {
-    return pp::Error(option + " " + arg + ": not an ML-DSA-65 public key (hex or a .pub file)");
-  }
-  return key;
-}
-
-/** A statement file: the carried bytes in hex. */
-pp::Roe<prog::Statement> readStatement(const std::string& path) {
-  auto text = readText(path);
-  if (!text) {
-    return text.error();
-  }
-  auto read = prog::Statement::decode(utl::hexDecode(trimmed(text.value())));
-  if (!read) {
-    return pp::Error(path + ": not a statement: " + read.error().message);
-  }
-  return read.value();
-}
-
-/** A tree file: its leaves, from which the tree, its root and every path are built again. */
-std::string treeJson(const prog::Tree& tree) {
-  Object root;
-  root.set("format", kTreeFormat);
-  root.setJsonUInt("version", 1);
-  root.set("root", utl::hexEncode(tree.root().hash));
-  root.setJsonUInt("total", tree.root().sum);
-  root.setJsonUInt("depth", tree.depth());
-  std::vector<Value> leaves;
-  for (const auto& leaf : tree.leaves()) {
-    auto entry = std::make_shared<Object>();
-    entry->set("key", utl::hexEncode(leaf.key));
-    entry->set("contentHash", utl::hexEncode(leaf.contentHash));
-    entry->setJsonUInt("amount", leaf.amount);
-    leaves.emplace_back(std::move(entry));
-  }
-  root.set("leaves", Object::array(std::move(leaves)));
-  return pp::common::io::objectToJsonString(root, 2) + "\n";
-}
-
-pp::Roe<prog::Tree> readTree(const std::string& path) {
-  auto text = readText(path);
-  if (!text) {
-    return text.error();
-  }
-  Object root;
-  if (!pp::common::io::objectFromJsonString(root, text.value()) ||
-      root.getString("format").value_or("") != kTreeFormat || root.getNonNegInt("version").value_or(0) != 1) {
-    return pp::Error(path + ": not a tree file (pp-client program tree writes one)");
-  }
-  std::vector<prog::Leaf> leaves;
-  if (const auto* array = root.getArray("leaves")) {
-    for (const auto& value : array->elements) {
-      const Object* entry = pp::common::asObject(value);
-      if (!entry) {
-        return pp::Error(path + ": a leaf is not an object");
-      }
-      prog::Leaf leaf;
-      leaf.key = utl::hexDecode(entry->getString("key").value_or(""));
-      leaf.contentHash = utl::hexDecode(entry->getString("contentHash").value_or(""));
-      leaf.amount = static_cast<uint64_t>(entry->getNonNegInt("amount").value_or(0));
-      leaves.push_back(std::move(leaf));
-    }
-  }
-  auto tree = prog::Tree::build(std::move(leaves));
-  if (!tree) {
-    return pp::Error(path + ": " + tree.error().message);
-  }
-  if (utl::hexEncode(tree.value().root().hash) != root.getString("root").value_or("")) {
-    return pp::Error(path + ": its leaves do not make the root it names");
-  }
-  return tree.value();
-}
-
-/** The index of the leaf with `key`, or none. */
-std::optional<uint64_t> indexOf(const prog::Tree& tree, const std::string& key) {
-  const auto& leaves = tree.leaves();
-  for (size_t i = 0; i < leaves.size(); ++i) {
-    if (leaves[i].key == key) {
-      return i;
-    }
-  }
-  return std::nullopt;
-}
-
-/** One line of a leaves file: `statement,FILE`, `claim,SALT,ID,AMOUNT[,CONTENT]` or `leaf,KEY,CONTENT,AMOUNT`. */
-pp::Roe<prog::Leaf> leafOf(const std::string& line) {
-  std::vector<std::string> f;
-  std::stringstream in(line);
-  for (std::string field; std::getline(in, field, ',');) {
-    f.push_back(trimmed(field));
-  }
-  prog::Leaf leaf;
-  if (f.size() == 2 && f[0] == "statement") {
-    auto s = readStatement(f[1]);
-    if (!s) {
-      return s.error();
-    }
-    leaf = {prog::Leaf::statementKey(s.value().domain, s.value().sequence), s.value().contentHash, 0};
-  } else if ((f.size() == 4 || f.size() == 5) && f[0] == "claim") {
-    auto salt = hexArg(f[1], 32, "salt");
-    if (!salt) {
-      return salt.error();
-    }
-    // The account id: 32 bytes in hex, or a public key (hex or .pub) whose id it is.
-    std::string id = utl::hexDecode(f[2]);
-    if (id.size() != 32) {
-      auto key = publicKeyArg(f[2], "claim");
-      if (!key) {
-        return key.error();
-      }
-      id = utl::accountIdOf(key.value());
-    }
-    auto content = hexArg(f.size() == 5 ? f[4] : std::string(64, '0'), 32, "content hash");
-    if (!content) {
-      return content.error();
-    }
-    leaf = {prog::Leaf::claimKey(salt.value(), id), content.value(), std::stoull(f[3])};
-  } else if (f.size() == 4 && f[0] == "leaf") {
-    auto key = hexArg(f[1], 0, "key");
-    auto content = hexArg(f[2], 32, "content hash");
-    if (!key || !content) {
-      return pp::Error("a leaf line is leaf,KEY_HEX,CONTENT_HEX,AMOUNT");
-    }
-    leaf = {key.value(), content.value(), std::stoull(f[3])};
-  } else {
-    return pp::Error("a leaves line is statement,FILE | claim,SALT,ID,AMOUNT[,CONTENT] | leaf,KEY,CONTENT,AMOUNT");
-  }
-  if (auto ok = leaf.check(); !ok) {
-    return pp::Error(ok.error().message);
-  }
-  return leaf;
 }
 
 void printLines(const prog::Lines& lines) {
@@ -310,14 +139,75 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   statement_->add_option("--content-hash", contentHash_, "What it says: 32 bytes in hex");
   statement_->add_option("--names-leaf", namesLeaf_, "Or: the leaf it names (its key in hex), holding --amount");
   statement_->add_option("--amount", leafAmount_, "With --names-leaf: what the leaf holds");
+  statement_->add_option("--debited", leafDebited_, "With --names-leaf: what its owner lowered it by in all");
+  statement_->add_option("--last-auth", leafLastAuth_,
+                         "With --names-leaf: the id of the owner's authorization it applies (hex; default zeros)");
   statement_->add_option("--other", leafOther_, "With --names-leaf: the service's 32 bytes (hex; default zeros)");
   statement_->add_option("-o,--output", out_, "Statement file to write")->required();
 
   tree_ = program_->add_subcommand(
       "tree",
-      "Build a tree from a leaves file (statement,FILE | claim,SALT,ID,AMOUNT[,CONTENT] | leaf,KEY,CONTENT,AMOUNT)");
+      "Build a tree from a leaves file (statement,FILE | claim,SALT,ID,AMOUNT[,CONTENT] | owned,FILE | "
+      "leaf,KEY,CONTENT,AMOUNT)");
   tree_->add_option("leaves", leavesFile_, "Leaves file, a line each (# comments)")->required();
   tree_->add_option("-o,--output", out_, "Tree file to write")->required();
+
+  // The owner's tools: what an owned leaf's owner, or the service holding it, works out offline.
+  owner_ = program_->add_subcommand("owner", "An owned leaf's keys, its file, and its owner's say (no node)");
+  owner_->require_subcommand(1);
+  const std::string idsHelp = "The leaf's ids: claim:ACCOUNT_ID (or a public key) or hold:PAYER:PAYEE:EXPIRY_SLOT";
+  ownerKey_ = owner_->add_subcommand("key", "An owned leaf's key and salt in each period, from its chain state");
+  ownerKey_->add_option("--ids", ids_, idsHelp)->required();
+  ownerKey_->add_option("--state", state_, "Its chain state in the first period (32 bytes, hex)")->required();
+  ownerKey_->add_option("--periods", count_, "How many periods on from that one")->default_val(1);
+
+  ownerLeaf_ = owner_->add_subcommand("leaf", "Write an owned-leaf file: one owned leaf of one period, opened");
+  ownerLeaf_->add_option("--ids", ids_, idsHelp)->required();
+  ownerLeaf_->add_option("--state", state_, "Its chain state in this period (32 bytes, hex)");
+  ownerLeaf_->add_option("--salt", ownedSalt_, "Or: its salt in this period (32 bytes, hex)");
+  ownerLeaf_->add_option("--amount", ownedAmount_, "What it holds")->required();
+  ownerLeaf_->add_option("--debited", debited_, "What its owner lowered it by in all");
+  ownerLeaf_->add_option("--last-auth", lastAuth_, "The last authorization applied (its id, hex; default zeros)");
+  ownerLeaf_->add_option("--credit", credits_,
+                         "A credit of this period: ID:AMOUNT, ID 33 bytes in hex or auth:AUTHORIZATION_ID (repeat)");
+  ownerLeaf_->add_option("--credited-before", creditedBefore_,
+                         "amount + debited before this period's credits (default: what the sum rule gives)");
+  ownerLeaf_->add_option("--content", content_, "The service's 32 bytes (hex; default zeros)");
+  ownerLeaf_->add_option("-o,--output", out_, "Owned-leaf file to write")->required();
+
+  ownerAuthorize_ = owner_->add_subcommand("authorize", "Sign an owner's authorization to lower a leaf (PG033)");
+  ownerAuthorize_->add_option("-k,--key", signingKey_, "The owner's key file")->required();
+  ownerAuthorize_->add_option("--pub", pub_, "Its public key (default: the .pub beside a .key file)");
+  ownerAuthorize_->add_option("--series", series_, "The series account")->required();
+  ownerAuthorize_->add_option("--domain", ownerDomain_, "The series' domain")->required();
+  ownerAuthorize_->add_option("--ids", ids_, idsHelp)->required();
+  ownerAuthorize_->add_option("--state", state_, "The leaf's chain state in the period it is lowered in");
+  ownerAuthorize_->add_option("--salt", ownedSalt_, "Or: its salt in that period");
+  ownerAuthorize_->add_option("--prev-debited", prevDebited_, "What the leaf was lowered by so far");
+  ownerAuthorize_->add_option("--decrease", decrease_, "What it is lowered by now")->required();
+  ownerAuthorize_->add_option("--purpose", purpose_, "What for: the service's 32 bytes (hex)");
+  ownerAuthorize_->add_option("--credit-to", creditTo_, "Or: a credit to another owned leaf, its ids");
+  ownerAuthorize_->add_option("--credited", creditAmount_, "With --credit-to: what that leaf gains");
+  ownerAuthorize_->add_option("--nonce", nonce_, "With --credit-to: 32 bytes (hex; default random)");
+  ownerAuthorize_->add_option("--purpose-out", purposeOut_, "With --credit-to: the purpose, opened, to this file");
+  ownerAuthorize_->add_option("-o,--output", out_, "Owner's-say file to write")->required();
+
+  ownerDelegate_ = owner_->add_subcommand("delegate", "Let a delegate's key consent to credited challenges (PG039)");
+  ownerDelegate_->add_option("-k,--key", signingKey_, "The party's key file")->required();
+  ownerDelegate_->add_option("--pub", pub_, "Its public key (default: the .pub beside a .key file)");
+  ownerDelegate_->add_option("--series", series_, "The series account")->required();
+  ownerDelegate_->add_option("--delegate", delegatePub_, "The delegate's public key (hex or .pub)")->required();
+  ownerDelegate_->add_option("--expiry-slot", expirySlot_, "Until this slot")->required();
+  ownerDelegate_->add_option("-o,--output", out_, "Delegation file to write")->required();
+
+  ownerConsent_ = owner_->add_subcommand("consent", "Consent to a credited challenge of one credit (PG039)");
+  ownerConsent_->add_option("-k,--key", signingKey_, "The party's key file, or with --delegation the delegate's")
+      ->required();
+  ownerConsent_->add_option("--pub", pub_, "Its public key (default: the .pub beside a .key file)");
+  ownerConsent_->add_option("--series", series_, "The series account")->required();
+  ownerConsent_->add_option("--credit-id", creditId_, "The credit (33 bytes, hex)")->required();
+  ownerConsent_->add_option("--delegation", delegation_, "A delegation file the party signed");
+  ownerConsent_->add_option("-o,--output", out_, "Consent file to write")->required();
 
   auto* series = program_->add_subcommand("series", "A series of commitments");
   series->require_subcommand(1);
@@ -362,45 +252,91 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   bondCreate_.cmd->add_option("--release-delay-seconds", releaseDelaySeconds_,
                               "After the final commitment, before release (default: the network's least)");
   bondCreate_.cmd->add_option("--rent-periods", rentPeriods_, "Rent periods each distribution it makes gets");
+  bondCreate_.cmd->add_option("--check-window-seconds", checkWindowSeconds_,
+                              "How long holders have to check a commitment (default: the network's least)");
   bondCreate_.cmd->add_option("--amount", amount_, "Beside the stake: its rent (default: 4 periods)");
 
   bondRelease_.cmd = bond->add_subcommand("release", "Release a bond's stake to its owner");
   addSendOptions(bondRelease_, "The bond's owner");
   bondRelease_.cmd->add_option("--bond", bond_, "The bond account")->required();
 
-  bondSlash_.cmd = bond->add_subcommand("slash", "Slash a bond for a fault, as its prover");
-  addSendOptions(bondSlash_, "The prover, who gets its share");
+  bondSlash_.cmd =
+      bond->add_subcommand("slash", "Slash a bond for a fault, as its prover; or settle an unanswered challenge");
+  addSendOptions(bondSlash_, "The prover, who gets its share (an unanswered challenge's: its opener)");
   bondSlash_.cmd->add_option("--bond", bond_, "The bond account")->required();
   bondSlash_.cmd->add_option("--equivocation", equivocation_, "Two statement files: one key, domain and number")
       ->expected(2);
+  bondSlash_.cmd
+      ->add_option("--debited", debitedSlash_,
+                   "Two statement files naming one owned leaf, the later with the lower debited")
+      ->expected(2);
+  bondSlash_.cmd->add_option("--names", names_,
+                             "With --debited, twice: what each names, KEY,AMOUNT,DEBITED,LAST_AUTH,OTHER");
+  bondSlash_.cmd->add_option("--link-state", linkState_,
+                             "With --debited across periods: the first leaf's chain state (hex)");
+  bondSlash_.cmd->add_option("--link-ids", linkIds_, "With --link-state: the leaf's ids");
+  bondSlash_.cmd->add_option("--sum-rule", sumRuleLeaf_, "An owned-leaf file breaking the sum rule");
+  bondSlash_.cmd
+      ->add_option("--chain", chainLeaves_,
+                   "Two owned-leaf files of one chain (the first with its state): debited or floor broken")
+      ->expected(2);
+  bondSlash_.cmd->add_option("--tree", treeFiles_, "With --sum-rule or --chain: each leaf's period's tree file");
+  bondSlash_.cmd->add_option("--period", periods_, "With --sum-rule or --chain: each leaf's period");
   bondSlash_.cmd->add_flag("--missed", missed_, "A commitment missed past its grace");
-  bondSlash_.cmd->add_option("--unanswered", unanswered_, "A challenge left unanswered past its deadline");
-  bondSlash_.cmd->add_option("--tree", treeFile_, "The last good commitment's tree, when it is split into shards");
+  bondSlash_.cmd->add_option("--unanswered", unanswered_,
+                             "A challenge left unanswered past its deadline (the deposit goes back)");
+
+  bondSettle_.cmd =
+      bond->add_subcommand("settle", "Pay a slashed bond's rest out, once every commitment stood its check window");
+  addSendOptions(bondSettle_, "Anyone");
+  bondSettle_.cmd->add_option("--bond", bond_, "The bond account")->required();
+  bondSettle_.cmd->add_option("--tree", treeFile_, "The last good commitment's tree, when it is split into shards");
 
   auto* challenge = program_->add_subcommand("challenge", "A challenge to a bond's series");
   challenge->require_subcommand(1);
-  challengeOpen_.cmd = challenge->add_subcommand("open", "Challenge a bond: a statement it signed is not committed");
+  challengeOpen_.cmd = challenge->add_subcommand("open",
+                                                 "Challenge a bond: a statement it signed is not committed, a leaf "
+                                                 "does not hold what it names, or a credit is missing");
   addSendOptions(challengeOpen_, "The challenger, who pays the deposit");
   challengeOpen_.cmd->add_option("--bond", bond_, "The bond account")->required();
-  challengeOpen_.cmd->add_option("--statement", statementFile_, "The statement file")->required();
+  challengeOpen_.cmd->add_option("--statement", statementFile_,
+                                 "The statement file (with --credited and no --payer-leaf: the debit's statement)");
   challengeOpen_.cmd->add_option("--holds", holdsKey_, "Claim the leaf (key in hex) holds --amount, as it names");
   challengeOpen_.cmd->add_option("--amount", holdsAmount_, "With --holds: the amount the statement names");
+  challengeOpen_.cmd->add_option("--debited", holdsDebited_, "With --holds: the debited the statement names");
+  challengeOpen_.cmd->add_option("--last-auth", holdsLastAuth_, "With --holds: the authorization id it names (hex)");
   challengeOpen_.cmd->add_option("--other", holdsOther_, "With --holds: the service's 32 bytes it names (hex)");
+  challengeOpen_.cmd->add_option("--target-period", targetPeriod_,
+                                 "With --holds of an owned leaf: hold it to its leaf in this later period (PG036)");
+  challengeOpen_.cmd->add_option("--state", state_, "With --target-period: the leaf's chain state in the statement's");
+  challengeOpen_.cmd->add_option("--ids", ids_, "With --target-period: the leaf's ids");
+  challengeOpen_.cmd->add_flag("--credited", credited_, "A credit is in the payee's leaf (PG039)");
+  challengeOpen_.cmd->add_option("--payer-say", payerSay_, "With --credited: the payer's owner's-say file");
+  challengeOpen_.cmd->add_option("--purpose", purposeFile_, "With --credited: the purpose file, opened");
+  challengeOpen_.cmd->add_option("--consent", consentFile_, "With --credited: the payee's consent file");
+  challengeOpen_.cmd->add_option("--payer-leaf", payerLeaf_,
+                                 "With --credited, for a credit applied by a leaf: the payer's owned-leaf file");
+  challengeOpen_.cmd->add_option("--period", period_, "With --payer-leaf: its period");
+  challengeOpen_.cmd->add_option("--tree", treeFile_, "With --payer-leaf: its period's tree file");
   challengeOpen_.cmd->add_option("--deposit", deposit_, "Paid in (default: the least, with its rent)");
   challengeOpen_.cmd->add_option("--id", newId_, "The challenge's account id (default: a random one)");
 
-  challengeAnswer_.cmd = challenge->add_subcommand("answer", "Answer a challenge with a path, or a later statement");
+  challengeAnswer_.cmd =
+      challenge->add_subcommand("answer", "Answer a challenge with a path, an owned leaf, or a later statement");
   addSendOptions(challengeAnswer_, "Whoever answers: gets the deposit");
   challengeAnswer_.cmd->add_option("--challenge", challenge_, "The challenge account")->required();
   challengeAnswer_.cmd->add_option("--tree", treeFile_, "The challenged commitment's tree");
   challengeAnswer_.cmd->add_option("--later", laterFile_, "Or: a later statement naming the leaf (with --amount)");
+  challengeAnswer_.cmd->add_option("--later-key", holdsKey_,
+                                   "With --later: the leaf it names, if not the challenged one (hex; PG036)");
   challengeAnswer_.cmd->add_option("--amount", holdsAmount_, "With --later: the amount it names");
+  challengeAnswer_.cmd->add_option("--debited", holdsDebited_, "With --later: the debited it names");
+  challengeAnswer_.cmd->add_option("--last-auth", holdsLastAuth_, "With --later: the authorization id it names (hex)");
   challengeAnswer_.cmd->add_option("--other", holdsOther_, "With --later: the 32 bytes it names (hex)");
-
-  challengeSettle_.cmd =
-      challenge->add_subcommand("settle", "Settle an unanswered challenge once its deadline is final");
-  addSendOptions(challengeSettle_, "Anyone: the deposit goes back to the challenger");
-  challengeSettle_.cmd->add_option("--challenge", challenge_, "The challenge account")->required();
+  challengeAnswer_.cmd->add_option("--owned", ownedFile_,
+                                   "An owned leaf: its owned-leaf file (with --tree), for holds or credited");
+  challengeAnswer_.cmd->add_option("--owner-say", ownerSay_,
+                                   "With --owned or --later: the owner's say for a debited that grew");
 
   auto* distribution = program_->add_subcommand("distribution", "A pot paid out over a tree");
   distribution->require_subcommand(1);
@@ -420,6 +356,8 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   claim_.cmd->add_option("--claim-key", claimKey_, "Or: claim with this key file, paid to --to");
   claim_.cmd->add_option("--claim-pub", claimPub_, "With --claim-key: its public key (default: the .pub beside it)");
   claim_.cmd->add_option("--to", to_, "With --claim-key: the account paid");
+  claim_.cmd->add_option("--hold-payee", holdPayee_, "A hold, claimed by its payer: the payee's Account ID (hex)");
+  claim_.cmd->add_option("--hold-expiry", holdExpiry_, "With --hold-payee: the hold's expiry slot");
 }
 
 void ProgramCommands::addSendOptions(Send& send, const std::string& fromHelp) {
@@ -436,12 +374,12 @@ bool ProgramCommands::parsed() const {
 }
 
 bool ProgramCommands::needsNode() const {
-  return !statement_->parsed() && !tree_->parsed();
+  return !statement_->parsed() && !tree_->parsed() && !owner_->parsed();
 }
 
 const ProgramCommands::Send* ProgramCommands::parsedSend() const {
-  for (const Send* send : {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &challengeOpen_,
-                           &challengeAnswer_, &challengeSettle_, &distributionCreate_, &claim_}) {
+  for (const Send* send : {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &bondSettle_,
+                           &challengeOpen_, &challengeAnswer_, &distributionCreate_, &claim_}) {
     if (send->cmd->parsed()) {
       return send;
     }
@@ -461,10 +399,12 @@ int ProgramCommands::run(pp::ledger::Client* client) {
     if (!namesLeaf_.empty()) {
       auto leafKey = hexArg(namesLeaf_, 0, "--names-leaf");
       auto other = hexArg(leafOther_.empty() ? std::string(64, '0') : leafOther_, 32, "--other");
-      if (!leafKey || !other) {
-        return fail(!leafKey ? leafKey.error().message : other.error().message);
+      auto lastAuth = hexArg(leafLastAuth_.empty() ? std::string(64, '0') : leafLastAuth_, 32, "--last-auth");
+      if (!leafKey || !other || !lastAuth) {
+        return fail(!leafKey ? leafKey.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
-      s.contentHash = prog::Leaf::leafStatementHash(leafKey.value(), leafAmount_, other.value());
+      s.contentHash =
+          prog::Leaf::leafStatementHash(leafKey.value(), leafAmount_, leafDebited_, lastAuth.value(), other.value());
     } else {
       auto hash = hexArg(contentHash_, 32, "--content-hash");
       if (!hash) {
@@ -519,6 +459,9 @@ int ProgramCommands::run(pp::ledger::Client* client) {
     return 0;
   }
 
+  if (owner_->parsed()) {
+    return runOwner();
+  }
   if (!client) {
     return fail("this command reads the chain: give --host");
   }
@@ -554,6 +497,248 @@ int ProgramCommands::run(pp::ledger::Client* client) {
     return fail("no program command");
   }
   return runSend(*send, *client);
+}
+
+namespace {
+
+std::string randomBytes(size_t size) {
+  std::random_device rd;
+  std::string bytes(size, '\0');
+  for (char& c : bytes) {
+    c = static_cast<char>(rd() & 0xFF);
+  }
+  return bytes;
+}
+
+/** A credit of a leaf's period: `ID:AMOUNT` (33 bytes in hex) or `auth:AUTHORIZATION_ID:AMOUNT`. */
+pp::Roe<std::pair<std::string, uint64_t>> creditArg(const std::string& spec) {
+  const size_t at = spec.rfind(':');
+  if (at == std::string::npos) {
+    return pp::Error("a credit is ID:AMOUNT or auth:AUTHORIZATION_ID:AMOUNT, not " + spec);
+  }
+  uint64_t amount = 0;
+  try {
+    amount = std::stoull(spec.substr(at + 1));
+  } catch (const std::exception&) {
+    return pp::Error("a credit's amount is a number: " + spec);
+  }
+  const std::string id = spec.substr(0, at);
+  if (id.rfind("auth:", 0) == 0) {
+    auto auth = hexArg(id.substr(5), 32, "--credit");
+    if (!auth) {
+      return auth.error();
+    }
+    return std::make_pair(prog::owned::authCreditId(auth.value()), amount);
+  }
+  auto raw = hexArg(id, 33, "--credit");
+  if (!raw) {
+    return raw.error();
+  }
+  return std::make_pair(raw.value(), amount);
+}
+
+/** The salt: `--salt`, or the one `--state` gives. */
+pp::Roe<std::string> saltArg(const std::string& state, const std::string& salt) {
+  if (!state.empty()) {
+    auto bytes = hexArg(state, 32, "--state");
+    if (!bytes) {
+      return bytes.error();
+    }
+    return prog::owned::saltOf(bytes.value());
+  }
+  if (salt.empty()) {
+    return pp::Error("give the leaf's --state or --salt");
+  }
+  return hexArg(salt, 32, "--salt");
+}
+
+constexpr const char* kDelegationFormat = "pp-ledger-delegation";
+
+} // namespace
+
+int ProgramCommands::runOwner() {
+  if (ownerKey_->parsed()) {
+    auto ids = idsArg(ids_);
+    auto state = hexArg(state_, 32, "--state");
+    if (!ids || !state) {
+      return fail(!ids ? ids.error().message : state.error().message);
+    }
+    std::string at = state.value();
+    for (uint64_t i = 0; i < std::max<uint64_t>(count_, 1); ++i) {
+      std::cout << "Period +" << i << ": key " << utl::hexEncode(ids.value().keyFor(prog::owned::saltOf(at)))
+                << "\n  salt " << utl::hexEncode(prog::owned::saltOf(at)) << "\n  state " << utl::hexEncode(at) << "\n";
+      at = prog::owned::nextState(at);
+    }
+    return 0;
+  }
+  if (ownerLeaf_->parsed()) {
+    OwnedLeafFile f;
+    auto ids = idsArg(ids_);
+    auto salt = saltArg(state_, ownedSalt_);
+    auto lastAuth = hexArg(lastAuth_.empty() ? std::string(64, '0') : lastAuth_, 32, "--last-auth");
+    auto content = hexArg(content_.empty() ? std::string(64, '0') : content_, 32, "--content");
+    if (!ids || !salt || !lastAuth || !content) {
+      return fail(
+          !ids ? ids.error().message
+               : (!salt ? salt.error().message : (!lastAuth ? lastAuth.error().message : content.error().message)));
+    }
+    f.ids = ids.value();
+    f.state = state_.empty() ? std::string() : utl::hexDecode(trimmed(state_));
+    f.salt = salt.value();
+    f.amount = ownedAmount_;
+    f.debited = debited_;
+    f.lastAuth = lastAuth.value();
+    f.content = content.value();
+    uint64_t credited = 0;
+    for (const std::string& spec : credits_) {
+      auto credit = creditArg(spec);
+      if (!credit) {
+        return fail(credit.error().message);
+      }
+      if (prog::owned::wideSum(credited, credit.value().second).high != 0) {
+        return fail("its credits add up to more than a u64");
+      }
+      credited += credit.value().second;
+      f.credits.push_back(credit.value());
+    }
+    if (creditedBefore_ >= 0) {
+      f.creditedBefore = static_cast<uint64_t>(creditedBefore_);
+    } else if (auto before = prog::owned::creditedBeforeFor(f.amount, f.debited, credited)) {
+      f.creditedBefore = *before; // the sum rule (PG039)
+    } else {
+      return fail("no creditedBefore keeps the sum rule with these credits: give --credited-before");
+    }
+    auto leaf = f.leaf();
+    if (!leaf) {
+      return fail(leaf.error().message);
+    }
+    if (auto ok = writeText(out_, f.json()); !ok) {
+      return fail(ok.error().message);
+    }
+    std::cout << "Owned leaf " << utl::hexEncode(leaf.value().key) << ", content hash "
+              << utl::hexEncode(leaf.value().contentHash) << ", amount " << f.amount << ": " << out_ << "\n";
+    return 0;
+  }
+  if (ownerAuthorize_->parsed()) {
+    auto pair = keyPairArg(signingKey_, pub_, "-k");
+    auto ids = idsArg(ids_);
+    auto salt = saltArg(state_, ownedSalt_);
+    if (!pair || !ids || !salt) {
+      return fail(!pair ? pair.error().message : (!ids ? ids.error().message : salt.error().message));
+    }
+    prog::Authorization a;
+    a.series = series_;
+    a.domain = ownerDomain_;
+    a.key = ids.value().keyFor(salt.value());
+    a.prevDebited = prevDebited_;
+    a.decrease = decrease_;
+    if (!creditTo_.empty()) {
+      auto payee = idsArg(creditTo_);
+      auto nonce = nonce_.empty() ? pp::Roe<std::string>(randomBytes(32)) : hexArg(nonce_, 32, "--nonce");
+      if (!payee || !nonce) {
+        return fail(!payee ? payee.error().message : nonce.error().message);
+      }
+      prog::owned::PurposeOpening opened;
+      opened.payee = payee.value();
+      opened.credited = creditAmount_;
+      opened.nonce = nonce.value();
+      a.purpose = opened.purpose();
+      if (!purposeOut_.empty()) {
+        if (auto ok = writeText(purposeOut_, utl::hexEncode(opened.encode()) + "\n"); !ok) {
+          return fail(ok.error().message);
+        }
+      }
+    } else {
+      auto purpose = hexArg(purpose_, 32, "--purpose");
+      if (!purpose) {
+        return fail("give --purpose (32 bytes, hex) or --credit-to");
+      }
+      a.purpose = purpose.value();
+    }
+    if (auto shape = a.checkShape(); !shape) {
+      return fail(shape.error().message);
+    }
+    if (auto signed_ = a.sign(pair.value().secret); !signed_) {
+      return fail(signed_.error().message);
+    }
+    if (auto ok = a.verify(pair.value().publicKey); !ok) {
+      return fail("-k and its public key are not a pair: " + ok.error().message);
+    }
+    if (!ids.value().ownedBy(pair.value().publicKey, 0) && !ids.value().ownedBy(pair.value().publicKey, UINT64_MAX)) {
+      std::cerr << "Warning: this key is not the leaf's owner: the ledger will not take it\n";
+    }
+    prog::challenge::OwnerProof say{a, pair.value().publicKey, salt.value(), ids.value()};
+    if (auto ok = writeText(out_, ownerSayJson(say)); !ok) {
+      return fail(ok.error().message);
+    }
+    std::cout << "Authorization " << utl::hexEncode(a.id()) << " (the leaf's lastAuth once applied), credit id "
+              << utl::hexEncode(prog::owned::authCreditId(a.id())) << ", debited after " << a.debitedAfter() << ": "
+              << out_ << "\n";
+    return 0;
+  }
+  if (ownerDelegate_->parsed()) {
+    auto pair = keyPairArg(signingKey_, pub_, "-k");
+    auto delegate = publicKeyArg(delegatePub_, "--delegate");
+    if (!pair || !delegate) {
+      return fail(!pair ? pair.error().message : delegate.error().message);
+    }
+    auto signature = prog::owned::signTyped(pair.value().secret,
+                                            prog::owned::delegationBytes(series_, delegate.value(), expirySlot_));
+    if (!signature) {
+      return fail(signature.error().message);
+    }
+    Object root;
+    root.set("format", kDelegationFormat);
+    root.setJsonUInt("version", 1);
+    root.setJsonUInt("series", series_);
+    root.set("publicKey", utl::hexEncode(pair.value().publicKey));
+    root.set("signature", utl::hexEncode(signature.value()));
+    root.set("delegate", utl::hexEncode(delegate.value()));
+    root.setJsonUInt("expirySlot", expirySlot_);
+    if (auto ok = writeText(out_, pp::common::io::objectToJsonString(root, 2) + "\n"); !ok) {
+      return fail(ok.error().message);
+    }
+    std::cout << "Delegation until slot " << expirySlot_ << ": " << out_ << "\n";
+    return 0;
+  }
+  if (ownerConsent_->parsed()) {
+    auto pair = keyPairArg(signingKey_, pub_, "-k");
+    auto creditId = hexArg(creditId_, 33, "--credit-id");
+    if (!pair || !creditId) {
+      return fail(!pair ? pair.error().message : creditId.error().message);
+    }
+    auto signature = prog::owned::signTyped(pair.value().secret, prog::owned::consentBytes(series_, creditId.value()));
+    if (!signature) {
+      return fail(signature.error().message);
+    }
+    prog::owned::Consent consent;
+    if (delegation_.empty()) {
+      consent.publicKey = pair.value().publicKey;
+      consent.signature = signature.value();
+    } else {
+      auto text = readText(delegation_);
+      Object root;
+      if (!text || !pp::common::io::objectFromJsonString(root, text.value()) ||
+          root.getString("format").value_or("") != kDelegationFormat ||
+          static_cast<uint64_t>(root.getNonNegInt("series").value_or(0)) != series_) {
+        return fail(delegation_ + ": not a delegation for series " + std::to_string(series_));
+      }
+      if (utl::hexDecode(root.getString("delegate").value_or("")) != pair.value().publicKey) {
+        return fail(delegation_ + ": it delegates to another key than -k");
+      }
+      consent.publicKey = utl::hexDecode(root.getString("publicKey").value_or(""));
+      consent.signature = utl::hexDecode(root.getString("signature").value_or(""));
+      consent.delegate = prog::owned::Consent::Delegate{
+          pair.value().publicKey, static_cast<uint64_t>(root.getNonNegInt("expirySlot").value_or(0)),
+          signature.value()};
+    }
+    if (auto ok = writeText(out_, utl::hexEncode(consent.encode()) + "\n"); !ok) {
+      return fail(ok.error().message);
+    }
+    std::cout << "Consent for credit " << utl::hexEncode(creditId.value()) << ": " << out_ << "\n";
+    return 0;
+  }
+  return fail("give an owner command");
 }
 
 int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
@@ -666,6 +851,8 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     t.releaseDelaySlots = slotsOf(
         releaseDelaySeconds_ != 0 ? releaseDelaySeconds_ : params.value().releaseDelayMinSeconds, config.slotDuration);
     t.rentPeriods = rentPeriods_;
+    t.checkWindowSlots = slotsOf(checkWindowSeconds_ != 0 ? checkWindowSeconds_ : params.value().checkWindowMinSeconds,
+                                 config.slotDuration);
     op::ProgramAccountSpec spec;
     spec.id = newId;
     spec.program = prog::BuiltIn::BOND;
@@ -686,14 +873,6 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
   } else if (&send == &bondRelease_) {
     call(bond_, prog::BuiltIn::BOND, prog::bond::M_RELEASE, "", 0, {});
   } else if (&send == &bondSlash_) {
-    auto account = readProgramAccount(client, bond_);
-    if (!account) {
-      return fail(account.error().message);
-    }
-    auto t = termsOf<prog::bond::Terms>(account.value(), prog::BuiltIn::BOND, "bond");
-    if (!t) {
-      return fail(t.error().message);
-    }
     prog::bond::Slash s;
     if (!equivocation_.empty()) {
       auto first = readStatement(equivocation_[0]);
@@ -704,14 +883,95 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       s.fault = prog::bond::Fault::Equivocation;
       s.first = first.value();
       s.second = second.value();
+    } else if (!debitedSlash_.empty()) {
+      // Two statements naming one owned leaf, the later with the lower debited (PG033).
+      auto first = readStatement(debitedSlash_[0]);
+      auto second = readStatement(debitedSlash_[1]);
+      if (!first || !second) {
+        return fail(!first ? first.error().message : second.error().message);
+      }
+      if (names_.size() != 2) {
+        return fail("--debited needs --names twice: what each statement names");
+      }
+      auto a = namedArg(names_[0]);
+      auto b = namedArg(names_[1]);
+      if (!a || !b) {
+        return fail(!a ? a.error().message : b.error().message);
+      }
+      s.fault = prog::bond::Fault::Equivocation;
+      s.form = prog::bond::Equivocation::Debited;
+      s.first = first.value();
+      s.firstNames = a.value();
+      s.second = second.value();
+      s.secondNames = b.value();
+      if (!linkState_.empty()) {
+        auto state = hexArg(linkState_, 32, "--link-state");
+        auto ids = idsArg(linkIds_);
+        if (!state || !ids) {
+          return fail(!state ? state.error().message : ids.error().message);
+        }
+        s.link = prog::bond::Link{state.value(), ids.value()};
+      }
+    } else if (!sumRuleLeaf_.empty() || !chainLeaves_.empty()) {
+      // Owned leaves opened, each with its period's tree (PG039).
+      const std::vector<std::string> files =
+          sumRuleLeaf_.empty() ? chainLeaves_ : std::vector<std::string>{sumRuleLeaf_};
+      if (treeFiles_.size() != files.size() || periods_.size() != files.size()) {
+        return fail("give a --tree and a --period for each leaf");
+      }
+      std::vector<prog::bond::OpenedLeaf> opened;
+      std::optional<OwnedLeafFile> firstFile;
+      for (size_t i = 0; i < files.size(); ++i) {
+        auto file = OwnedLeafFile::read(files[i]);
+        if (!file) {
+          return fail(file.error().message);
+        }
+        auto tree = readTree(treeFiles_[i]);
+        if (!tree) {
+          return fail(tree.error().message);
+        }
+        auto leaf = file.value().opened(tree.value(), periods_[i]);
+        if (!leaf) {
+          return fail(files[i] + ": " + leaf.error().message);
+        }
+        opened.push_back(leaf.value());
+        if (i == 0) {
+          firstFile = file.value();
+        }
+      }
+      s.fault = prog::bond::Fault::Equivocation;
+      s.leaf = opened[0];
+      if (sumRuleLeaf_.empty()) {
+        if (firstFile->state.empty()) {
+          return fail(chainLeaves_[0] + ": the first leaf's file needs its chain state to link the two");
+        }
+        s.form = prog::bond::Equivocation::Chain;
+        s.laterLeaf = opened[1];
+        s.link = prog::bond::Link{firstFile->state, firstFile->ids};
+      } else {
+        s.form = prog::bond::Equivocation::SumRule;
+      }
     } else if (missed_) {
       s.fault = prog::bond::Fault::Missed;
     } else if (unanswered_ != 0) {
       s.fault = prog::bond::Fault::Unanswered;
       s.challenge = unanswered_;
     } else {
-      return fail("give the fault: --equivocation A B, --missed or --unanswered CHALLENGE");
+      return fail(
+          "give the fault: --equivocation A B, --debited A B, --sum-rule LEAF, --chain A B, --missed or "
+          "--unanswered CHALLENGE");
     }
+    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SLASH, s.encode(), 0, {});
+  } else if (&send == &bondSettle_) {
+    auto account = readProgramAccount(client, bond_);
+    if (!account) {
+      return fail(account.error().message);
+    }
+    auto t = termsOf<prog::bond::Terms>(account.value(), prog::BuiltIn::BOND, "bond");
+    if (!t) {
+      return fail(t.error().message);
+    }
+    prog::bond::Settlement s;
     // The distributions it makes: one, or one per non-empty shard node of the tree given.
     std::vector<uint64_t> ids;
     if (t.value().payTo == 0) {
@@ -739,27 +999,98 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
         ids.push_back(randomUserId());
       }
     }
-    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SLASH, s.encode(), 0, ids);
+    call(bond_, prog::BuiltIn::BOND, prog::bond::M_SETTLE, s.encode(), 0, ids);
     for (uint64_t id : ids) {
       std::cout << "Distribution account, if one is made: " << id << "\n";
     }
   } else if (&send == &challengeOpen_) {
-    auto statement = readStatement(statementFile_);
-    if (!statement) {
-      return fail(statement.error().message);
-    }
     prog::challenge::Opening o;
-    o.statement = statement.value();
-    if (!holdsKey_.empty()) {
+    if (!statementFile_.empty()) {
+      auto statement = readStatement(statementFile_);
+      if (!statement) {
+        return fail(statement.error().message);
+      }
+      o.statement = statement.value();
+    } else if (!credited_ || payerLeaf_.empty()) {
+      return fail("give --statement (for a credit applied by a leaf, --payer-leaf instead)");
+    }
+    if (credited_) {
+      // A credit is in the payee's leaf (PG039): the payer's say, the purpose opened, the payee's consent.
+      if (payerSay_.empty() || purposeFile_.empty() || consentFile_.empty()) {
+        return fail("--credited needs --payer-say, --purpose and --consent");
+      }
+      auto say = readOwnerSay(payerSay_);
+      auto purposeBytes = readHexFile(purposeFile_);
+      auto consentBytes = readHexFile(consentFile_);
+      if (!say || !purposeBytes || !consentBytes) {
+        return fail(!say ? say.error().message
+                         : (!purposeBytes ? purposeBytes.error().message : consentBytes.error().message));
+      }
+      auto purpose = prog::owned::PurposeOpening::decode(purposeBytes.value());
+      auto consent = prog::owned::Consent::decode(consentBytes.value());
+      if (!purpose || !consent) {
+        return fail(!purpose ? purposeFile_ + ": " + purpose.error().message
+                             : consentFile_ + ": " + consent.error().message);
+      }
+      o.kind = prog::challenge::Kind::Credited;
+      o.key = say.value().authorization.key;
+      o.lastAuth = say.value().authorization.id();
+      prog::challenge::Opening::Credit c;
+      c.payer = say.value();
+      c.purpose = purpose.value();
+      c.consent = consent.value();
+      if (!payerLeaf_.empty()) {
+        auto file = OwnedLeafFile::read(payerLeaf_);
+        auto tree = readTree(treeFile_);
+        if (!file || !tree || period_ < 0) {
+          return fail(!file ? file.error().message
+                            : (!tree ? tree.error().message : "--payer-leaf needs --tree and --period"));
+        }
+        auto leaf = file.value().opened(tree.value(), static_cast<uint64_t>(period_));
+        if (!leaf) {
+          return fail(payerLeaf_ + ": " + leaf.error().message);
+        }
+        c.byLeaf = true;
+        c.period = leaf.value().period;
+        c.creditedBefore = leaf.value().creditedBefore;
+        c.credits = leaf.value().credits;
+        c.content = leaf.value().content;
+        c.path = leaf.value().path;
+        o.amount = leaf.value().amount;
+        o.debited = leaf.value().debited;
+      } else {
+        // The debit statement names the payer's leaf: its amount, debited and the service's 32 bytes.
+        auto other = hexArg(holdsOther_.empty() ? std::string(64, '0') : holdsOther_, 32, "--other");
+        if (!other) {
+          return fail(other.error().message);
+        }
+        o.amount = holdsAmount_;
+        o.debited = holdsDebited_;
+        o.other = other.value();
+      }
+      o.credit = c;
+    } else if (!holdsKey_.empty()) {
       auto key = hexArg(holdsKey_, 0, "--holds");
       auto other = hexArg(holdsOther_.empty() ? std::string(64, '0') : holdsOther_, 32, "--other");
-      if (!key || !other) {
-        return fail(!key ? key.error().message : other.error().message);
+      auto lastAuth = hexArg(holdsLastAuth_.empty() ? std::string(64, '0') : holdsLastAuth_, 32, "--last-auth");
+      if (!key || !other || !lastAuth) {
+        return fail(!key ? key.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
       o.kind = prog::challenge::Kind::Holds;
       o.key = key.value();
       o.amount = holdsAmount_;
+      o.debited = holdsDebited_;
+      o.lastAuth = lastAuth.value();
       o.other = other.value();
+      if (targetPeriod_ >= 0) {
+        // Held to the leaf in a later period (PG036): its chain state in the statement's and its ids.
+        auto state = hexArg(state_, 32, "--state");
+        auto ids = idsArg(ids_);
+        if (!state || !ids) {
+          return fail(!state ? state.error().message : ids.error().message);
+        }
+        o.target = prog::challenge::Opening::Target{static_cast<uint64_t>(targetPeriod_), state.value(), ids.value()};
+      }
     }
     uint64_t deposit = deposit_;
     if (deposit == 0) {
@@ -796,16 +1127,75 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     }
     const prog::challenge::Opening& o = t.value().opening;
     prog::challenge::Answer a;
-    if (!laterFile_.empty()) {
+    std::optional<prog::challenge::OwnerProof> say;
+    if (!ownerSay_.empty()) {
+      auto read = readOwnerSay(ownerSay_);
+      if (!read) {
+        return fail(read.error().message);
+      }
+      say = read.value();
+    }
+    if (!ownedFile_.empty()) {
+      // An owned leaf, opened, in the challenged commitment (PG033, PG039).
+      auto file = OwnedLeafFile::read(ownedFile_);
+      auto tree = treeFile_.empty() ? pp::Roe<prog::Tree>(pp::Error("--owned needs --tree, the commitment's"))
+                                    : readTree(treeFile_);
+      if (!file || !tree) {
+        return fail(!file ? file.error().message : tree.error().message);
+      }
+      auto leaf = file.value().opened(tree.value(), t.value().commitment.period);
+      if (!leaf) {
+        return fail(ownedFile_ + ": " + leaf.error().message);
+      }
+      const prog::bond::OpenedLeaf& l = leaf.value();
+      a.amount = l.amount;
+      a.debited = l.debited;
+      a.lastAuth = l.lastAuth;
+      a.creditedBefore = l.creditedBefore;
+      a.content = l.content;
+      a.path = l.path;
+      if (o.kind == prog::challenge::Kind::Credited) {
+        // The credit in the payee's list: its id is the payer's authorization's.
+        const std::string id = prog::owned::authCreditId(o.lastAuth);
+        auto credits = file.value().creditTree();
+        if (!credits) {
+          return fail(credits.error().message);
+        }
+        const auto at = indexOf(credits.value(), id);
+        if (!at) {
+          return fail(ownedFile_ + ": its credits do not list " + utl::hexEncode(id) + ": the challenge stands");
+        }
+        a.form = prog::challenge::Answer::Form::Credited;
+        a.salt = file.value().salt;
+        a.creditAmount = credits.value().leaves()[*at].amount;
+        a.creditPath = credits.value().path(*at);
+      } else {
+        a.form = prog::challenge::Answer::Form::Owned;
+        a.credits = l.credits;
+        a.owner = say;
+      }
+    } else if (!laterFile_.empty()) {
       auto later = readStatement(laterFile_);
       auto other = hexArg(holdsOther_.empty() ? std::string(64, '0') : holdsOther_, 32, "--other");
-      if (!later || !other) {
-        return fail(!later ? later.error().message : other.error().message);
+      auto lastAuth = hexArg(holdsLastAuth_.empty() ? std::string(64, '0') : holdsLastAuth_, 32, "--last-auth");
+      if (!later || !other || !lastAuth) {
+        return fail(!later ? later.error().message : (!other ? other.error().message : lastAuth.error().message));
       }
       a.form = prog::challenge::Answer::Form::Later;
       a.later = later.value();
+      a.laterKey = o.key;
+      if (!holdsKey_.empty()) {
+        auto key = hexArg(holdsKey_, 0, "--later-key");
+        if (!key) {
+          return fail(key.error().message);
+        }
+        a.laterKey = key.value();
+      }
       a.laterAmount = holdsAmount_;
+      a.laterDebited = holdsDebited_;
+      a.laterLastAuth = lastAuth.value();
       a.laterOther = other.value();
+      a.owner = say;
     } else {
       if (treeFile_.empty()) {
         return fail("give --tree (the challenged commitment's) or --later");
@@ -828,8 +1218,6 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       a.path = tree.value().path(*index);
     }
     call(challenge_, prog::BuiltIn::CHALLENGE, prog::challenge::M_ANSWER, a.encode(), 0, {});
-  } else if (&send == &challengeSettle_) {
-    call(challenge_, prog::BuiltIn::CHALLENGE, prog::challenge::M_SETTLE, "", 0, {});
   } else if (&send == &distributionCreate_) {
     auto tree = readTree(treeFile_);
     if (!tree) {
@@ -896,7 +1284,19 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     } else {
       return fail("give --key-index N (one of the signer's keys) or --claim-key FILE");
     }
-    const auto index = indexOf(tree.value(), prog::Leaf::claimKey(c.salt, utl::accountIdOf(publicKey)));
+    if (!holdPayee_.empty()) {
+      auto payee = hexArg(holdPayee_, 32, "--hold-payee");
+      if (!payee) {
+        return fail(payee.error().message);
+      }
+      c.kind = prog::Leaf::KIND_HOLD;
+      c.payeeId = payee.value();
+      c.expirySlot = holdExpiry_;
+    }
+    const std::string claimant = utl::accountIdOf(publicKey);
+    const auto index = indexOf(tree.value(), c.kind == prog::Leaf::KIND_HOLD
+                                                 ? prog::Leaf::holdKey(c.salt, claimant, c.payeeId, c.expirySlot)
+                                                 : prog::Leaf::claimKey(c.salt, claimant));
     if (!index) {
       return fail("the tree has no leaf for that key and salt");
     }
