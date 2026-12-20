@@ -854,12 +854,16 @@ challenge the bond opened, which the bond keeps (one `u64` in its state, raised 
 commitment enters after a slash (a series commits only while its bond is open), no timely challenge can open after
 that slot and none is answered late, so from then on the base is what the bond's own state gives (`badPeriod` and
 `beforeBad`, as [PG038](#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check) built them); a proof or
-`settle` is refused while a timely challenge is still counted open, and anyone closes a past-deadline one as now. (2)
+`settle` is refused while a timely challenge is still counted open. The windows below run from the fix slot, not from
+when the last timely challenge is closed; that is safe because anyone, the prover included, may close a past-deadline
+one, so a slow closer can't starve the proving window. (2)
 **Proving**: from that slot, anyone proves a set-aside for an unanswered late challenge or a proven late leaf fault
 against the base, in a new bond method. The bond keeps one record per owned leaf chain (the owner's Account ID and the
 leaf's ids), the largest amount proven for it: two late items on one chain show one loss, not two. (3) **Challenges
-end at the fix**: a challenge through the bond is refused from that slot on. (4) **The window**: `settle` may run at
-that slot when the bond has no unanswered late challenge and no late leaf fault proven; otherwise once two of the
+end at the fix**: a challenge through the bond is refused from that slot on. (4) **The window**: a late leaf fault
+presented before the fix is recorded then (its owned leaf chain, without an amount, which needs the base), so it counts
+as a late item. `settle` may run at that slot when the bond has no unanswered late challenge and no late leaf fault
+recorded; otherwise once two of the
 challenge's answer windows have passed since it, so every late challenge opened before the fix has a whole answer
 window after its deadline to be proven. No new parameter. (5) **Paying**: `settle` pays the set-asides first, from
 what the bond still holds (the prover's shares went at the slash), and only the rest goes to `payTo` or the
