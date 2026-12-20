@@ -36,19 +36,6 @@ bool reaches(const Path& path, const Leaf& leaf, const series::Kept& commitment)
 }
 
 /** A path, read from the front of `bytes`: its length follows from its count. */
-ResultOrError<Path, RoeErrorBase> readPath(Reader& in) {
-  const std::string_view rest = in.rest();
-  if (rest.size() < 9) {
-    return RoeErrorBase("A path does not read");
-  }
-  const size_t bytes = 9 + size_t{static_cast<uint8_t>(rest[8])} * (kHashBytes + 8);
-  auto path = Path::decode(rest.substr(0, std::min(bytes, rest.size())));
-  if (!path || !in.skip(bytes)) {
-    return RoeErrorBase("A path does not read");
-  }
-  return path;
-}
-
 Roe<uint64_t> nativeBalance(Host& host, uint64_t id) {
   auto account = host.readAccount(id);
   if (!account) {
@@ -185,7 +172,7 @@ ResultOrError<Opening, RoeErrorBase> Opening::decode(std::string_view bytes) {
       }
       c.credits = std::move(credits).value();
       c.content = in.raw(kHashBytes);
-      auto path = readPath(in);
+      auto path = Path::read(in);
       if (!path) {
         return path.error();
       }
@@ -361,7 +348,7 @@ ResultOrError<Answer, RoeErrorBase> Answer::decode(std::string_view bytes) {
     a.form = Form::Path;
     a.contentHash = in.raw(kHashBytes);
     a.amount = in.u64();
-    auto path = readPath(in);
+    auto path = Path::read(in);
     if (!path) {
       return path.error();
     }
@@ -378,7 +365,7 @@ ResultOrError<Answer, RoeErrorBase> Answer::decode(std::string_view bytes) {
     }
     a.credits = std::move(credits).value();
     a.content = in.raw(kHashBytes);
-    auto path = readPath(in);
+    auto path = Path::read(in);
     if (!path) {
       return path.error();
     }
@@ -396,13 +383,13 @@ ResultOrError<Answer, RoeErrorBase> Answer::decode(std::string_view bytes) {
     a.lastAuth = in.raw(kHashBytes);
     a.creditedBefore = in.u64();
     a.content = in.raw(kHashBytes);
-    auto path = readPath(in);
+    auto path = Path::read(in);
     if (!path) {
       return path.error();
     }
     a.path = std::move(path).value();
     a.creditAmount = in.u64();
-    auto creditPath = readPath(in);
+    auto creditPath = Path::read(in);
     if (!creditPath) {
       return creditPath.error();
     }

@@ -1,6 +1,7 @@
 #ifndef PP_LEDGER_PROGRAM_BOND_H
 #define PP_LEDGER_PROGRAM_BOND_H
 
+#include "ledger/program/Owner.h"
 #include "ledger/program/Program.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Statement.h"
@@ -130,16 +131,75 @@ struct State {
 uint64_t capacityNeeded();
 
 /**
+ * What an equivocation proves (PG011, PG033, PG039): every form is something the bond's keys or its
+ * series' trees said twice, or said against themselves.
+ */
+enum class Equivocation : uint8_t {
+  /** Two statements, one sequence, two contents. */
+  Contents = 1,
+  /** Two statements naming one owned leaf, the later in sequence with the lower `debited`. */
+  Debited = 2,
+  /** An owned leaf in a kept commitment whose credit list breaks the sum rule. */
+  SumRule = 3,
+  /** Two leaves of one owner's chain in two kept commitments: the later's `debited` lower, or its floor broken. */
+  Chain = 4,
+};
+
+/** What a statement says of the leaf it names: its content hash is `Leaf::leafStatementHash` of these. */
+struct Named {
+  std::string key;
+  uint64_t amount{0};
+  uint64_t debited{0};
+  /** 32 bytes. */
+  std::string lastAuth;
+  /** 32 bytes. */
+  std::string other;
+};
+
+/** An owned leaf of a kept commitment, opened, with its path. */
+struct OpenedLeaf {
+  uint64_t period{0};
+  std::string key;
+  uint64_t amount{0};
+  uint64_t debited{0};
+  /** 32 bytes. */
+  std::string lastAuth;
+  uint64_t creditedBefore{0};
+  owned::ListOpening credits;
+  /** 32 bytes. */
+  std::string content;
+  Path path;
+};
+
+/** The chain linking two keys of one owned leaf (PG036, PG041): the earlier one's state, and its owner's ids. */
+struct Link {
+  /** 32 bytes. */
+  std::string state;
+  owned::Ids ids;
+};
+
+/**
  * A slash: the fault and its proof. A bond already slashed takes `Unanswered` slashes still, each
  * settling its challenge, with no share paid.
  */
 struct Slash {
-  constexpr static uint8_t VERSION = 1;
+  /** Version 1, before PG033's leaf faults, still reads: an equivocation of `Contents`. */
+  constexpr static uint8_t VERSION = 2;
 
   Fault fault{Fault::Missed};
-  /** `Equivocation`: two statements by one of the bond's keys, the same domain and sequence. */
+  Equivocation form{Equivocation::Contents};
+  /** `Contents` and `Debited`: two statements by the bond's keys, `first` the earlier in sequence. */
   Statement first;
   Statement second;
+  /** `Debited`: the leaf each names. */
+  Named firstNames;
+  Named secondNames;
+  /** `SumRule`: the leaf; `Chain`: the earlier leaf. */
+  OpenedLeaf leaf;
+  /** `Chain`: the later leaf. */
+  OpenedLeaf laterLeaf;
+  /** `Chain`, and `Debited` across periods: what links the two keys. */
+  std::optional<Link> link;
   /** `Unanswered`: the challenge account. */
   uint64_t challenge{0};
 

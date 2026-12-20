@@ -845,14 +845,29 @@ hasBefore is 0)`. `openTimely` counts the open challenges that are timely; `badP
 challenge was left unanswered on, and `beforeBad` the commitment that challenge copied before it, if any
 ([PG038](../../projects/programs/DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
 
-**`slash`** (method 1, anyone): `u8 version (1) ‖ u8 fault ‖ proof`. Refused unless the bond's terms slash for the
-fault, and the bond is open (or, for fault 3 only, slashed or settled). The proofs:
+**`slash`** (method 1, anyone): `u8 version (2) ‖ u8 fault ‖ proof`. Version 1, from before the leaf faults, still
+reads: its fault 1 has no form byte and is form 1. Refused unless the bond's terms slash for the fault, and the bond is
+open (or, for fault 3 only, slashed or settled). The proofs:
 
 | Fault | Proof | Accepted when | The share goes to |
 |---|---|---|---|
-| 1 equivocation | `LenBytes statement ‖ LenBytes statement` | one of the bond's keys signed both, in the series' domain, one sequence, two content hashes | the caller |
+| 1 equivocation | `u8 form ‖` the form's proof, below | as the form says | the caller |
 | 2 missed | none | the series hasn't ended and the finalized slot is past its next period's grace | the caller |
 | 3 unanswered | `u64 challenge` | a challenge of this bond, still open, its deadline before the finalized slot | the challenge's challenger |
+
+Equivocation's forms ([PG033](../../projects/programs/DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
+[PG039](../../projects/programs/DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)), where `named`
+is `LenBytes key ‖ u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ Bytes32 other` (what a statement naming a leaf
+hashes), `opened` is `u64 period ‖ LenBytes key ‖ u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ u64 creditedBefore ‖
+LenBytes credits (the list opened) ‖ Bytes32 content ‖ path` (an owned leaf, [§ Owned leaves](#owned-leaves)), and
+`link` is `Bytes32 state ‖ LenBytes ids` (the earlier leaf's chain state and its owner's ids):
+
+| Form | Proof | Accepted when |
+|---|---|---|
+| 1 two contents | `LenBytes statement ‖ LenBytes statement` | one of the bond's keys signed both, in the series' domain, one sequence, two content hashes |
+| 2 debited lowered | `LenBytes statement ‖ named ‖ LenBytes statement ‖ named ‖ u8 hasLink ‖ (if 1) link` | the bond's keys signed both, in the series' domain, the first earlier in sequence; each names its leaf; the leaf is owned; the same key, or with a link, the keys of the two statements' periods (both kept, the first the earlier) by the chain; the second's `debited` below the first's |
+| 3 sum rule | `opened` | an owned leaf of a kept period, its path reaching that commitment, whose `amount + debited` is not `creditedBefore` plus its list's total |
+| 4 the chain | `opened ‖ opened ‖ link` | two owned leaves of kept periods, the first the earlier, their keys linked by the chain, each reaching its commitment; the later's `debited` below the earlier's, or its `creditedBefore` below the earlier's `amount + debited` (the floor) |
 
 For fault 3 the bond settles the challenge in the same call (its whole balance back to its challenger), counts it
 closed and, if it is timely and its period is below `badPeriod` (or there is none), sets `badPeriod` to its period

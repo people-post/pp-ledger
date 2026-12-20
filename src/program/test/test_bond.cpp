@@ -3,6 +3,7 @@
 #include "ledger/common/Utilities.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Bytes.h"
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
 #include "ledger/program/Owner.h"
@@ -15,6 +16,8 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace pp::ledger::program {
@@ -928,6 +931,167 @@ TEST(ChallengeTest, ATargetHoldsTheLeafInALaterPeriodByItsChain) {
   later.later = s.statement(2, Leaf::leafStatementHash(keys[1], 0, 600, later.laterLastAuth, later.laterOther));
   later.owner = proof;
   ASSERT_EQ(s.w.call(kOwner, kNew, challenge::M_ANSWER, later.encode()), "");
+}
+
+/** An owned leaf of `t`, committed as `period`, opened for a slash. */
+bond::OpenedLeaf opened(const Owned& o, const Tree& t, uint64_t period) {
+  bond::OpenedLeaf l;
+  l.period = period;
+  l.key = o.key;
+  l.amount = o.amount;
+  l.debited = o.debited;
+  l.lastAuth = o.lastAuth;
+  l.creditedBefore = o.creditedBefore;
+  l.credits = o.credits;
+  l.content = o.content;
+  l.path = t.path(Scene::indexOf(t, o.leaf()));
+  return l;
+}
+
+/** A statement naming `key` with `debited`, and what it names. */
+std::pair<Statement, bond::Named> naming(Scene& s, uint64_t sequence, const std::string& key, uint64_t debited) {
+  bond::Named n{key, 600, debited, owned::zeros(), bytes32('o')};
+  return {s.statement(sequence, Leaf::leafStatementHash(n.key, n.amount, n.debited, n.lastAuth, n.other)), n};
+}
+
+TEST(BondTest, DebitedGoingDownIsEquivocationInOnePeriodOrAcrossTheChain) {
+  owned::Ids ids;
+  {
+    Scene s;
+    ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+    const auto keys = owned::chainKeys(ids, bytes32('z'), 2);
+    bond::Slash slash;
+    slash.fault = bond::Fault::Equivocation;
+    slash.form = bond::Equivocation::Debited;
+    std::tie(slash.first, slash.firstNames) = naming(s, 1, keys[0], 50);
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[0], 50);
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "not below")) << "debited held";
+    std::tie(slash.second, slash.secondNames) = naming(s, 1, keys[0], 20);
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "earlier in sequence"));
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[0], 20);
+    slash.secondNames.amount = 601;
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "does not name"));
+    slash.secondNames.amount = 600;
+    const std::string own{'\x80', 'm'};
+    bond::Slash service = slash;
+    std::tie(service.first, service.firstNames) = naming(s, 1, own, 50);
+    std::tie(service.second, service.secondNames) = naming(s, 2, own, 20);
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, service.encode()), "service's own"));
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[1], 20);
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "two leaves"))
+        << "another key: only the chain links it";
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[0], 20);
+    ASSERT_EQ(bond::Slash::decode(slash.encode()).value().secondNames.debited, 20u);
+    ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+    EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+  }
+  {
+    // Across periods: statement 1 in period 0, statement 2 in period 1, linked by the chain.
+    Scene s;
+    const std::string state0 = bytes32('z');
+    const auto keys = owned::chainKeys(ids, state0, 2);
+    ASSERT_EQ(s.commit(Scene::tree({Owned(keys[0], 600, 50, owned::zeros(), 650).leaf()}), 1), "");
+    ASSERT_EQ(s.commit(Scene::tree({Owned(keys[1], 600, 20, owned::zeros(), 620).leaf()}), 2), "");
+    bond::Slash slash;
+    slash.fault = bond::Fault::Equivocation;
+    slash.form = bond::Equivocation::Debited;
+    std::tie(slash.first, slash.firstNames) = naming(s, 1, keys[0], 50);
+    std::tie(slash.second, slash.secondNames) = naming(s, 2, keys[1], 20);
+    slash.link = bond::Link{bytes32('y'), ids};
+    EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "does not link"));
+    slash.link = bond::Link{state0, ids};
+    ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+    EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+  }
+}
+
+TEST(BondTest, AVersionOneSlashStillReadsAsTwoContents) {
+  Scene s;
+  Writer out;
+  out.u8(1).u8(1).lenBytes(s.statement(5, bytes32('a')).encode()).lenBytes(s.statement(5, bytes32('b')).encode());
+  auto read = bond::Slash::decode(out.take());
+  ASSERT_TRUE(read.isOk());
+  EXPECT_EQ(read.value().fault, bond::Fault::Equivocation);
+  EXPECT_EQ(read.value().form, bond::Equivocation::Contents);
+  EXPECT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, read.value().encode()), "");
+}
+
+TEST(BondTest, ALeafBreakingTheSumRuleIsEquivocation) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const auto keys = owned::chainKeys(ids, bytes32('z'), 2);
+  Owned keeps(keys[0], 640, 0, owned::zeros(), 590);
+  keeps.credits = oneCredit(50);
+  Owned breaks(keys[1], 640, 0, owned::zeros(), 590);
+  breaks.credits = oneCredit(40); // 590 + 40 is not 640
+  const Tree t = Scene::tree({keeps.leaf(), breaks.leaf()});
+  ASSERT_EQ(s.commit(t, 1), "");
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.form = bond::Equivocation::SumRule;
+  slash.leaf = opened(keeps, t, 0);
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "keeps the sum rule"));
+  slash.leaf = opened(breaks, t, 1);
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "not one the series keeps"));
+  slash.leaf.period = 0;
+  slash.leaf.amount = 641;
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "not in period 0"));
+  slash.leaf = opened(breaks, t, 0);
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+}
+
+TEST(BondTest, ALaterLeafOfTheChainBelowTheEarliersFloorOrDebitedIsEquivocation) {
+  Scene s;
+  owned::Ids ids;
+  ids.accountId = utl::accountIdOf(s.claimantKey.publicKey);
+  const std::string state0 = bytes32('z');
+  const auto keys = owned::chainKeys(ids, state0, 2);
+  const Owned first(keys[0], 600, 30, owned::zeros(), 630);
+  const Tree t0 = Scene::tree({first.leaf()});
+  ASSERT_EQ(s.commit(t0, 1), "");
+  Owned below(keys[1], 640, 30, owned::zeros(), 620); // its floor is 630
+  below.credits = oneCredit(50);
+  const Tree t1 = Scene::tree({below.leaf()});
+  ASSERT_EQ(s.commit(t1, 2), "");
+
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.form = bond::Equivocation::Chain;
+  slash.leaf = opened(first, t0, 0);
+  slash.laterLeaf = opened(below, t1, 1);
+  slash.link = bond::Link{bytes32('y'), ids};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "does not link"));
+  slash.link = bond::Link{state0, ids};
+  bond::Slash backwards = slash;
+  std::swap(backwards.leaf, backwards.laterLeaf);
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, backwards.encode()), "earlier period"));
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+
+  // A later leaf that keeps both is no fault: debited held and the floor met.
+  Scene k;
+  const Tree k0 = Scene::tree({first.leaf()});
+  ASSERT_EQ(k.commit(k0, 1), "");
+  Owned keeps(keys[1], 680, 30, owned::zeros(), 630);
+  keeps.credits = oneCredit(80);
+  const Tree k1 = Scene::tree({keeps.leaf()});
+  ASSERT_EQ(k.commit(k1, 2), "");
+  slash.leaf = opened(first, k0, 0);
+  slash.laterLeaf = opened(keeps, k1, 1);
+  EXPECT_TRUE(has(k.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "keeps the earlier one's"));
+  Owned lowered = keeps;
+  lowered.debited = 10;
+  lowered.amount = 700;
+  lowered.creditedBefore = 630;
+  lowered.credits = oneCredit(80); // 630 + 80 = 710 = 700 + 10
+  Scene d;
+  ASSERT_EQ(d.commit(k0, 1), "");
+  const Tree d1 = Scene::tree({lowered.leaf()});
+  ASSERT_EQ(d.commit(d1, 2), "");
+  slash.laterLeaf = opened(lowered, d1, 1);
+  EXPECT_EQ(d.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "") << "debited went down";
 }
 
 TEST(ChallengeTest, AHoldsPayerLowersItOnlyAfterItExpires) {

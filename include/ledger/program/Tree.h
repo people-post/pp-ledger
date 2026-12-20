@@ -10,6 +10,8 @@
 
 namespace pp::ledger::program {
 
+class Reader;
+
 /**
  * Leaves and the tree over them (projects/programs PG009, PG019; bytes in
  * docs/contracts/WIRE_SCHEMA.md § Programs: shared formats). One tree: every node carries the sum of
@@ -76,6 +78,8 @@ struct Path {
 
   std::string encode() const;
   static ResultOrError<Path, RoeErrorBase> decode(std::string_view bytes);
+  /** A path at `in`'s place, inside a longer record: its bytes are read and passed. */
+  static ResultOrError<Path, RoeErrorBase> read(Reader& in);
   /**
    * The root this path reaches from `leaf`, or why it doesn't: a sum past range, an index past the
    * tree. A caller compares it with the root and depth it trusts.

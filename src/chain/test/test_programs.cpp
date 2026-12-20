@@ -1308,6 +1308,13 @@ TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAcc
   EXPECT_FALSE(net.callRefusal(kAlice, potId, distribution::M_CLAIM, claim.encode()).empty());
 }
 
+/** A slash for a missed commitment: no proof but the series. */
+std::string missedSlash() {
+  program::bond::Slash s;
+  s.fault = program::bond::Fault::Missed;
+  return s.encode();
+}
+
 TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal) {
   using program::BuiltIn;
   namespace series = program::series;
@@ -1349,8 +1356,7 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
 
   // Before that block is final, a rewind could still put a commitment in its place.
   auto slashing = [&]() {
-    Ledger::TxProgramCall tx =
-        net.calling(kBob, bondId, bond::M_SLASH, bond::Slash{bond::Fault::Missed, {}, {}, 0}.encode());
+    Ledger::TxProgramCall tx = net.calling(kBob, bondId, bond::M_SLASH, missedSlash());
     tx.validationTsMax = 80'000; // past the finality wait, within the network's most
     return net.signedBy(kBob, Ledger::T_PROGRAM_CALL, tx);
   };

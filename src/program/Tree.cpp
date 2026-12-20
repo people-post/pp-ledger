@@ -2,6 +2,7 @@
 
 #include "ledger/program/Bytes.h"
 
+#include <algorithm>
 #include <limits>
 
 namespace pp::ledger::program {
@@ -101,6 +102,20 @@ std::string Path::encode() const {
     out.raw(node.hash).u64(node.sum);
   }
   return out.take();
+}
+
+ResultOrError<Path, RoeErrorBase> Path::read(Reader& in) {
+  // A path's length is its byte 8 (the sibling count, after the u64 index).
+  const std::string_view rest = in.rest();
+  if (rest.size() < 9) {
+    return RoeErrorBase("A path does not read");
+  }
+  const size_t bytes = 9 + size_t{static_cast<uint8_t>(rest[8])} * (32 + 8);
+  auto path = decode(rest.substr(0, std::min(bytes, rest.size())));
+  if (!path || !in.skip(bytes)) {
+    return RoeErrorBase("A path does not read");
+  }
+  return path;
 }
 
 ResultOrError<Path, RoeErrorBase> Path::decode(std::string_view bytes) {

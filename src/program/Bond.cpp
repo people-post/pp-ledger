@@ -55,6 +55,138 @@ Roe<SeriesView> readSeries(Host& host, const Terms& t) {
   return SeriesView{std::move(terms).value(), std::move(state).value()};
 }
 
+/** The commitment the series keeps for `period`, or none. */
+std::optional<series::Kept> keptFor(const series::State& state, uint64_t period) {
+  for (const series::Kept& k : state.kept) {
+    if (k.period == period) {
+      return k;
+    }
+  }
+  return std::nullopt;
+}
+
+/** `amount + debited`, all a leaf was ever credited: wide enough that no sum wraps. */
+unsigned __int128 creditedOf(uint64_t amount, uint64_t debited) {
+  return static_cast<unsigned __int128>(amount) + debited;
+}
+
+/** An owned leaf, opened, in the commitment the series keeps for its period, under `key`. */
+Roe<void> checkOpened(const series::State& state, const OpenedLeaf& l) {
+  const auto kept = keptFor(state, l.period);
+  if (!kept) {
+    return refused("Period " + std::to_string(l.period) + " is not one the series keeps");
+  }
+  auto list = l.credits.root();
+  if (!list) {
+    return refused(list.error().message);
+  }
+  const Leaf leaf{l.key, owned::contentHash(l.debited, l.lastAuth, l.creditedBefore, list.value().hash, l.content),
+                  l.amount};
+  if (l.lastAuth.size() != 32 || l.content.size() != 32 || !leaf.check() || !leaf.owned()) {
+    return refused("The leaf is not an owned leaf that reads");
+  }
+  auto root = l.path.rootFrom(leaf);
+  if (l.path.siblings.size() != kept->depth || !root || root.value().hash != kept->root ||
+      root.value().sum != kept->total) {
+    return refused("The leaf is not in period " + std::to_string(l.period) + "'s commitment");
+  }
+  return {};
+}
+
+/**
+ * An equivocation's proof (§ 9.3): two contents for one sequence; or, of an owned leaf (PG033, PG039),
+ * `debited` going down between two statements or two committed leaves, a leaf breaking the sum rule,
+ * or a later leaf of its chain below the floor the earlier one set.
+ */
+Roe<void> checkEquivocation(const Terms& t, const SeriesView& view, const Slash& s) {
+  const std::string& domain = view.terms.domain;
+  if (s.form == Equivocation::Contents || s.form == Equivocation::Debited) {
+    if (t.signerOf(s.first) == nullptr || t.signerOf(s.second) == nullptr) {
+      return refused("The two statements are not signed by one of the bond's keys");
+    }
+    if (s.first.domain != domain || s.second.domain != domain) {
+      return refused("The two statements are not of the series' domain");
+    }
+  }
+  switch (s.form) {
+    case Equivocation::Contents: {
+      const std::string* key = t.signerOf(s.first);
+      if (!s.second.verify(*key) || s.first.sequence != s.second.sequence ||
+          s.first.contentHash == s.second.contentHash) {
+        return refused("The two statements are not one sequence of the series' domain with two contents");
+      }
+      return {};
+    }
+    case Equivocation::Debited: {
+      const Named& a = s.firstNames;
+      const Named& b = s.secondNames;
+      if (s.first.sequence >= s.second.sequence) {
+        return refused("The first statement is not the earlier in sequence");
+      }
+      if (s.first.contentHash != Leaf::leafStatementHash(a.key, a.amount, a.debited, a.lastAuth, a.other) ||
+          s.second.contentHash != Leaf::leafStatementHash(b.key, b.amount, b.debited, b.lastAuth, b.other)) {
+        return refused("A statement does not name the leaf the slash says");
+      }
+      if (!Leaf{a.key, std::string(32, '\0'), 0}.owned()) {
+        return refused("The leaf is not an owned leaf: a service's own keeps no running total");
+      }
+      if (!s.link) {
+        if (a.key != b.key) {
+          return refused("The two statements name two leaves: across periods, the chain links them");
+        }
+      } else {
+        // Across periods: the earlier one's chain state and its owner's ids give both keys (PG036).
+        const auto from = view.state.periodOf(s.first.sequence);
+        const auto to = view.state.periodOf(s.second.sequence);
+        if (!from || !to || from->period >= to->period) {
+          return refused("The statements are not of two periods the series keeps, the first the earlier");
+        }
+        const auto keys = owned::chainKeys(s.link->ids, s.link->state, to->period - from->period + 1);
+        if (s.link->state.size() != 32 || keys.front() != a.key || keys.back() != b.key) {
+          return refused("The chain does not link the two statements' leaves");
+        }
+      }
+      if (b.debited >= a.debited) {
+        return refused("The later statement's debited is not below the earlier one's");
+      }
+      return {};
+    }
+    case Equivocation::SumRule: {
+      if (auto ok = checkOpened(view.state, s.leaf); !ok) {
+        return ok;
+      }
+      const OpenedLeaf& l = s.leaf;
+      const uint64_t listTotal = l.credits.root().value().sum;
+      if (creditedOf(l.amount, l.debited) == static_cast<unsigned __int128>(l.creditedBefore) + listTotal) {
+        return refused("The leaf keeps the sum rule");
+      }
+      return {};
+    }
+    case Equivocation::Chain: {
+      const OpenedLeaf& a = s.leaf;
+      const OpenedLeaf& b = s.laterLeaf;
+      if (!s.link || a.period >= b.period) {
+        return refused("Two leaves of one chain, the first in the earlier period, and what links them");
+      }
+      const auto keys = owned::chainKeys(s.link->ids, s.link->state, b.period - a.period + 1);
+      if (s.link->state.size() != 32 || keys.front() != a.key || keys.back() != b.key) {
+        return refused("The chain does not link the two leaves");
+      }
+      if (auto ok = checkOpened(view.state, a); !ok) {
+        return ok;
+      }
+      if (auto ok = checkOpened(view.state, b); !ok) {
+        return ok;
+      }
+      if (b.debited >= a.debited && b.creditedBefore >= creditedOf(a.amount, a.debited)) {
+        return refused("The later leaf keeps the earlier one's debited and floor");
+      }
+      return {};
+    }
+  }
+  return refused("An equivocation of an unknown form");
+}
+
 Roe<uint64_t> nativeBalance(Host& host, uint64_t id) {
   auto account = host.readAccount(id);
   if (!account) {
@@ -261,11 +393,93 @@ uint64_t capacityNeeded() {
   return ProgramAccount::kEntryOverhead + kStateKey.size() + kStateBytes;
 }
 
+namespace {
+
+constexpr size_t kHashBytes = 32;
+constexpr uint64_t kMaxIdsBytes = 1 + 32 + 32 + 8;
+constexpr uint64_t kMaxListOpeningBytes = 2 * (32 + 8) + 1 + 4 + Leaf::MAX_KEY_BYTES;
+
+void writeNamed(Writer& out, const Named& n) {
+  out.lenBytes(n.key).u64(n.amount).u64(n.debited).raw(n.lastAuth).raw(n.other);
+}
+
+Named readNamed(Reader& in) {
+  Named n;
+  n.key = in.lenBytes(Leaf::MAX_KEY_BYTES);
+  n.amount = in.u64();
+  n.debited = in.u64();
+  n.lastAuth = in.raw(kHashBytes);
+  n.other = in.raw(kHashBytes);
+  return n;
+}
+
+void writeOpened(Writer& out, const OpenedLeaf& l) {
+  out.u64(l.period).lenBytes(l.key).u64(l.amount).u64(l.debited).raw(l.lastAuth).u64(l.creditedBefore);
+  out.lenBytes(l.credits.encode()).raw(l.content).raw(l.path.encode());
+}
+
+ResultOrError<OpenedLeaf, RoeErrorBase> readOpened(Reader& in) {
+  OpenedLeaf l;
+  l.period = in.u64();
+  l.key = in.lenBytes(Leaf::MAX_KEY_BYTES);
+  l.amount = in.u64();
+  l.debited = in.u64();
+  l.lastAuth = in.raw(kHashBytes);
+  l.creditedBefore = in.u64();
+  auto credits = owned::ListOpening::decode(in.lenBytes(kMaxListOpeningBytes));
+  if (!credits) {
+    return RoeErrorBase("A slash's credit list does not read: " + credits.error().message);
+  }
+  l.credits = std::move(credits).value();
+  l.content = in.raw(kHashBytes);
+  auto path = Path::read(in);
+  if (!path) {
+    return path.error();
+  }
+  l.path = std::move(path).value();
+  return l;
+}
+
+void writeLink(Writer& out, const Link& link) {
+  out.raw(link.state).lenBytes(link.ids.encode());
+}
+
+ResultOrError<Link, RoeErrorBase> readLink(Reader& in) {
+  Link link;
+  link.state = in.raw(kHashBytes);
+  auto ids = owned::Ids::decode(in.lenBytes(kMaxIdsBytes));
+  if (!ids) {
+    return RoeErrorBase("A slash's owner ids do not read");
+  }
+  link.ids = std::move(ids).value();
+  return link;
+}
+
+} // namespace
+
 std::string Slash::encode() const {
   Writer out;
   out.u8(VERSION).u8(static_cast<uint8_t>(fault));
   if (fault == Fault::Equivocation) {
-    out.lenBytes(first.encode()).lenBytes(second.encode());
+    out.u8(static_cast<uint8_t>(form));
+    if (form == Equivocation::Contents) {
+      out.lenBytes(first.encode()).lenBytes(second.encode());
+    } else if (form == Equivocation::Debited) {
+      out.lenBytes(first.encode());
+      writeNamed(out, firstNames);
+      out.lenBytes(second.encode());
+      writeNamed(out, secondNames);
+      out.u8(link ? 1 : 0);
+      if (link) {
+        writeLink(out, *link);
+      }
+    } else if (form == Equivocation::SumRule) {
+      writeOpened(out, leaf);
+    } else {
+      writeOpened(out, leaf);
+      writeOpened(out, laterLeaf);
+      writeLink(out, link.value_or(Link{}));
+    }
   } else if (fault == Fault::Unanswered) {
     out.u64(challenge);
   }
@@ -274,20 +488,69 @@ std::string Slash::encode() const {
 
 ResultOrError<Slash, RoeErrorBase> Slash::decode(std::string_view bytes) {
   Reader in(bytes);
-  if (in.u8() != VERSION) {
+  const uint8_t version = in.u8();
+  if (version != VERSION && version != 1) {
     return RoeErrorBase("A slash of another version: update needed");
   }
   Slash s;
   const uint8_t fault = in.u8();
   if (fault == static_cast<uint8_t>(Fault::Equivocation)) {
     s.fault = Fault::Equivocation;
-    auto first = Statement::decode(in.lenBytes(kMaxStatementBytes));
-    auto second = Statement::decode(in.lenBytes(kMaxStatementBytes));
-    if (!first || !second) {
-      return RoeErrorBase("A slash's statements do not read");
+    const uint8_t form = version == 1 ? static_cast<uint8_t>(Equivocation::Contents) : in.u8();
+    auto statement = [&in]() { return Statement::decode(in.lenBytes(kMaxStatementBytes)); };
+    if (form == static_cast<uint8_t>(Equivocation::Contents)) {
+      auto first = statement();
+      auto second = statement();
+      if (!first || !second) {
+        return RoeErrorBase("A slash's statements do not read");
+      }
+      s.first = std::move(first).value();
+      s.second = std::move(second).value();
+    } else if (form == static_cast<uint8_t>(Equivocation::Debited)) {
+      s.form = Equivocation::Debited;
+      auto first = statement();
+      s.firstNames = readNamed(in);
+      auto second = statement();
+      s.secondNames = readNamed(in);
+      if (!first || !second) {
+        return RoeErrorBase("A slash's statements do not read");
+      }
+      s.first = std::move(first).value();
+      s.second = std::move(second).value();
+      const uint8_t linked = in.u8();
+      if (linked > 1) {
+        return RoeErrorBase("A slash does not read");
+      }
+      if (linked == 1) {
+        auto link = readLink(in);
+        if (!link) {
+          return link.error();
+        }
+        s.link = std::move(link).value();
+      }
+    } else if (form == static_cast<uint8_t>(Equivocation::SumRule) ||
+               form == static_cast<uint8_t>(Equivocation::Chain)) {
+      s.form = static_cast<Equivocation>(form);
+      auto leaf = readOpened(in);
+      if (!leaf) {
+        return leaf.error();
+      }
+      s.leaf = std::move(leaf).value();
+      if (s.form == Equivocation::Chain) {
+        auto later = readOpened(in);
+        if (!later) {
+          return later.error();
+        }
+        s.laterLeaf = std::move(later).value();
+        auto link = readLink(in);
+        if (!link) {
+          return link.error();
+        }
+        s.link = std::move(link).value();
+      }
+    } else {
+      return RoeErrorBase("An equivocation of form " + std::to_string(form) + ": update needed");
     }
-    s.first = std::move(first).value();
-    s.second = std::move(second).value();
   } else if (fault == static_cast<uint8_t>(Fault::Missed)) {
     s.fault = Fault::Missed;
   } else if (fault == static_cast<uint8_t>(Fault::Unanswered)) {
@@ -443,13 +706,8 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
     if (!series) {
       return series.error();
     }
-    const std::string* key = t.signerOf(s.first);
-    if (key == nullptr || !s.second.verify(*key)) {
-      return refused("The two statements are not signed by one of the bond's keys");
-    }
-    if (s.first.domain != series.value().terms.domain || s.second.domain != s.first.domain ||
-        s.first.sequence != s.second.sequence || s.first.contentHash == s.second.contentHash) {
-      return refused("The two statements are not one sequence of the series' domain with two contents");
+    if (auto proven = checkEquivocation(t, series.value(), s); !proven) {
+      return proven;
     }
   } else if (s.fault == Fault::Missed) {
     auto series = readSeries(host, t);
@@ -935,7 +1193,22 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
       const Slash& s = read.value();
       Lines lines = {{"Method", "slash"}, {"Fault", faultName(s.fault)}};
       if (s.fault == Fault::Equivocation) {
-        lines.emplace_back("Statements", s.first.domain + " #" + std::to_string(s.first.sequence) + ", twice");
+        switch (s.form) {
+          case Equivocation::Contents:
+            lines.emplace_back("Statements", s.first.domain + " #" + std::to_string(s.first.sequence) + ", twice");
+            break;
+          case Equivocation::Debited:
+            lines.emplace_back("Statements", s.first.domain + " #" + std::to_string(s.first.sequence) + " and #" +
+                                                 std::to_string(s.second.sequence) + ", debited lowered");
+            break;
+          case Equivocation::SumRule:
+            lines.emplace_back("Leaf", "in period " + std::to_string(s.leaf.period) + ", breaking the sum rule");
+            break;
+          case Equivocation::Chain:
+            lines.emplace_back("Leaves", "in periods " + std::to_string(s.leaf.period) + " and " +
+                                             std::to_string(s.laterLeaf.period) + ", debited or floor broken");
+            break;
+        }
       } else if (s.fault == Fault::Unanswered) {
         lines.emplace_back("Challenge", std::to_string(s.challenge));
       }
