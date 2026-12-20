@@ -17,8 +17,11 @@ namespace pp::ledger::program::bond {
 namespace {
 
 constexpr std::string_view kStateKey = "state";
-/** Status, the two counts, the bad period and the commitment before it, each with its flag. */
-constexpr uint64_t kStateBytes = 1 + 4 + 4 + 1 + 8 + 1 + series::Kept::BYTES;
+/**
+ * Status, the two counts, the bad period and the commitment before it, each with its flag; then the
+ * latest timely deadline, the slash's slot and the late items (PG043).
+ */
+constexpr uint64_t kStateBytes = 1 + 4 + 4 + 1 + 8 + 1 + series::Kept::BYTES + 8 + 8 + 4;
 constexpr uint32_t kPartsPerWhole = 10'000;
 constexpr uint64_t kNative = AccountIds::ID_GENESIS;
 constexpr uint64_t kMaxSlots = uint64_t{1} << 40;
@@ -53,6 +56,26 @@ Roe<SeriesView> readSeries(Host& host, const Terms& t) {
     return refused(state.error().message);
   }
   return SeriesView{std::move(terms).value(), std::move(state).value()};
+}
+
+/** A challenge's answer window, in slots, as the network sets it now. */
+Roe<uint64_t> answerWindowSlots(Host& host) {
+  const Network& net = host.network();
+  auto params = paramsOf<challenge::Params>(net, BuiltIn::CHALLENGE);
+  if (!params) {
+    return params.error();
+  }
+  return (params.value().answerWindowSeconds + net.slotDuration - 1) / std::max<uint64_t>(net.slotDuration, 1);
+}
+
+/**
+ * The slot after which a slashed bond's last good commitment can no longer move (PG043): every kept
+ * commitment has stood the check window, every timely challenge is past its deadline, and the bond was
+ * slashed. Set-asides are proven, and challenges refused, after it.
+ */
+uint64_t fixSlot(const State& state, const Terms& t, const std::vector<series::Kept>& kept) {
+  const uint64_t window = kept.empty() ? 0 : kept.back().slot + t.checkWindowSlots;
+  return std::max({window, state.timelyUntil, state.slashedAt});
 }
 
 Roe<uint64_t> nativeBalance(Host& host, uint64_t id) {
@@ -231,6 +254,9 @@ ResultOrError<State, RoeErrorBase> State::read(const ProgramAccount& account) {
   const uint64_t badPeriod = in.u64();
   const uint8_t hasBefore = in.u8();
   const std::string before = in.raw(series::Kept::BYTES);
+  state.timelyUntil = in.u64();
+  state.slashedAt = in.u64();
+  state.lateItems = in.u32();
   if (!in.done() || status > static_cast<uint8_t>(Status::Settled) || hasBad > 1 || hasBefore > hasBad ||
       state.openTimely > state.openChallenges) {
     return RoeErrorBase("A bond's state does not read");
@@ -254,6 +280,7 @@ std::string State::encode() const {
   out.u8(static_cast<uint8_t>(status)).u32(openChallenges).u32(openTimely);
   out.u8(badPeriod ? 1 : 0).u64(badPeriod.value_or(0));
   out.u8(beforeBad ? 1 : 0).raw(beforeBad ? beforeBad->encode() : std::string(series::Kept::BYTES, '\0'));
+  out.u64(timelyUntil).u64(slashedAt).u32(lateItems);
   return out.take();
 }
 
@@ -504,6 +531,9 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
         state.badPeriod = ct.value().commitment.period;
         state.beforeBad = ct.value().before;
       }
+    } else if (ct.value().opening.kind == challenge::Kind::Holds && state.status != Status::Settled) {
+      // A late `holds` left unanswered: its owner's lost credits wait to be proven against the base (PG043).
+      state.lateItems += 1;
     }
     if (auto settled = host.call(s.challenge, challenge::M_SETTLE, {}, 0); !settled) {
       return settled;
@@ -515,6 +545,7 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
   uint64_t share = 0;
   if (slashing) {
     state.status = Status::Slashed;
+    state.slashedAt = host.now().slot;
     share = mulDiv(account.held, t.proverShare, kPartsPerWhole, false).value_or(0);
   }
   if (auto wrote = writeState(host, state); !wrote) {
@@ -556,11 +587,22 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
     return series.error();
   }
   const std::vector<series::Kept>& kept = series.value().state.kept;
-  if (!kept.empty()) {
-    const uint64_t windowEnd = kept.back().slot + t.checkWindowSlots;
-    if (host.now().slot <= windowEnd) {
-      return refused("The newest commitment's check window runs to slot " + std::to_string(windowEnd));
+  if (!kept.empty() && host.now().slot <= kept.back().slot + t.checkWindowSlots) {
+    return refused("The newest commitment's check window runs to slot " +
+                   std::to_string(kept.back().slot + t.checkWindowSlots));
+  }
+  // The base is fixed after this slot; with a late item, its owners get two answer windows more to
+  // prove what it set aside: a late challenge opened before the fix is past its deadline after one (PG043).
+  uint64_t from = fixSlot(state, t, kept);
+  if (state.lateItems > 0 || state.openChallenges > state.openTimely) {
+    auto window = answerWindowSlots(host);
+    if (!window) {
+      return window.error();
     }
+    from += 2 * window.value();
+  }
+  if (host.now().slot <= from) {
+    return refused("Set-asides are proven until slot " + std::to_string(from) + ": the bond settles after it");
   }
 
   // The last good commitment: the one before the earliest period a timely challenge was left unanswered
@@ -671,6 +713,9 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
     return series.error();
   }
   const SeriesView& view = series.value();
+  if (state.status == Status::Slashed && host.now().slot > fixSlot(state, t, view.state.kept)) {
+    return refused("The bond's last good commitment is fixed: it takes no more challenges");
+  }
   // The period it holds the holder to: the statement's, or (a credit applied by a leaf) the leaf's.
   std::optional<series::Kept> period;
   if (opening.hasStatement()) {
@@ -785,7 +830,10 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
     return created.error();
   }
   state.openChallenges += 1;
-  state.openTimely += ct.timely ? 1 : 0;
+  if (ct.timely) {
+    state.openTimely += 1;
+    state.timelyUntil = std::max(state.timelyUntil, ct.deadlineSlot);
+  }
   return writeState(host, state);
 }
 
@@ -990,6 +1038,13 @@ Lines Program::describeState(const ProgramAccount& account) const {
     lines.emplace_back("Earliest period left unanswered", std::to_string(*st.badPeriod));
     lines.emplace_back("Last good commitment",
                        st.beforeBad ? "period " + std::to_string(st.beforeBad->period) : "none");
+  }
+  if (st.timelyUntil > 0) {
+    lines.emplace_back("Timely challenges run to slot", std::to_string(st.timelyUntil));
+  }
+  if (st.status != Status::Open && st.status != Status::Released) {
+    lines.emplace_back("Slashed at slot", std::to_string(st.slashedAt));
+    lines.emplace_back("Late items to prove", std::to_string(st.lateItems));
   }
   return lines;
 }

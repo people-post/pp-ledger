@@ -121,6 +121,15 @@ struct State {
    */
   std::optional<uint64_t> badPeriod;
   std::optional<series::Kept> beforeBad;
+  /** The latest deadline of a timely challenge it opened: the base can move until then (PG043). */
+  uint64_t timelyUntil{0};
+  /** The slot it was slashed in, or 0. */
+  uint64_t slashedAt{0};
+  /**
+   * Late items whose set-aside waits to be proven (PG043): late `holds` challenges left unanswered and
+   * leaf faults recorded. With any, `settle` waits two answer windows past the fix.
+   */
+  uint32_t lateItems{0};
 
   static ResultOrError<State, RoeErrorBase> read(const ProgramAccount& account);
   std::string encode() const;
