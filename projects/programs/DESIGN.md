@@ -434,7 +434,7 @@ Money locked against faults, in `held`.
 
 | Fault | Proof | The ledger checks |
 |---|---|---|
-| Equivocation | two signed statements, or committed leaves | one of the bond's keys, the same domain and sequence, different contents; or two naming the same leaf, the later in sequence with the lower `debited` ([§ 8](#8-shared-formats)); or an owned leaf with its path and its `creditsRoot` opened, breaking the sum rule, or two of one owner's leaves (the chain linking them) where the later's `creditedBefore` is below the earlier's `amount + debited` ([PG039](DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)); late, the shortfall these show is set aside for the owner as a late `holds` challenge's lost credits are |
+| Equivocation | two signed statements, or committed leaves | one of the bond's keys, the same domain and sequence, different contents; or two naming the same leaf, the later in sequence with the lower `debited` ([§ 8](#8-shared-formats)); or an owned leaf with its path and its `creditsRoot` opened, breaking the sum rule, or two of one owner's leaves (the chain linking them) where the later's `creditedBefore` is below the earlier's `amount + debited` ([PG039](DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)) |
 | Missed commitment | the series | its next period's deadline + `grace` has passed with no commitment (read lazily, at the finalized slot) |
 | Unanswered challenge | a challenge account | its deadline has passed with no valid answer (the same read) |
 
@@ -456,18 +456,11 @@ Money locked against faults, in `held`.
   or its target's). Challenges may still be opened and answered after a slash, until `settle`.
 - **`settle`** (anyone): once every kept commitment has stood `checkWindow` and every timely challenge is answered or
   past its deadline. The **last good commitment** is the newest one with no timely challenge left unanswered against
-  its period or an earlier one. A late challenge, unanswered, slashes and is paid from the bond alone (its prover's
-  share to its opener if it is the challenge the slash names (a late `credited` challenge gets no more: an unanswered
-  one against a gone holder proves no loss, and the credit may sit in any leaf of the payee's); and for a `holds`
-  challenge of an owned leaf the
-  credits the leaf lost: the statement's `amount + debited` less the leaf's in the last good commitment, which the
-  challenger shows present there, set aside at `settle` for the leaf's owner: the Account ID the challenge opens
-  the key to (the salt and the owner's ids), whose holder may have no ledger account. The bond keeps a record of
-  the Account ID and the amount, claimed as a claimable leaf is ([§ 9.5](#95-distribution)): from a ledger account
-  holding that key, or with the key, a destination and its signature; what is unclaimed when the bond ends is
-  recycled with it. A leaf absent proves nothing, as an emptied account needn't keep one, and a
-  service's own leaf has no owner to pay), but never moves the last good commitment back: so what a
-  slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
+  its period or an earlier one. A late challenge, unanswered, slashes and pays its prover's share to its opener if it
+  is the challenge the slash names, and nothing more: lost credits found after the window are not paid, since a late
+  claim's only evidence is the owner's own signature or tree, which a slashed owner could fabricate for an accomplice
+  to take the stake back ([PG044](DECISIONS.md#pg044--lost-credits-found-after-the-check-window-are-not-paid)). It
+  never moves the last good commitment back: so what a slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
   window first, the remainder as their `held` pots. A tree deeper than a shard is split into one distribution per
   non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes `settle` carries. With no good commitment
   (none made, or a total of 0), a named account that is no longer there

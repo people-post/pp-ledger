@@ -648,6 +648,8 @@ earlier ones included); one salt for all periods (every leaf linked always).
 
 **Date:** 2026-12-14  
 **Status:** Accepted (Hongwei, 2026-12-14: a per-period cap was considered and dropped)  
+**Amended:** 2026-12-20 (PG044): a late challenge pays only its prover's share, so "less what a late
+challenge pays" is that share.  
 **Decision:** A vault pays every due payout, in any order, with no limit on what one period pays out. The bond's
 `held` bounds the slash, not the vault's withdrawals.  
 **Rationale:** The aim was to stop a holder moving balances to its own leaf and withdrawing them. For owners who check,
@@ -667,6 +669,8 @@ second clock).
 
 **Date:** 2026-12-14  
 **Status:** Accepted (Hongwei, 2026-12-14; bounded rollback and the challenger's share his decisions)  
+**Amended:** 2026-12-20 (PG044): a late challenge, unanswered, still slashes and pays its prover's share;
+the set-aside of a `holds` challenge's lost credits is dropped.  
 **Decision:** A bond's terms gain `checkWindow` (at least a network minimum): how long the holders of its series'
 leaves have to check a commitment. A challenge is timely when opened within `checkWindow` of the commitment it holds
 the holder to. A slash, for any fault, pays the prover's share at once (at most a network maximum) and marks the bond
@@ -710,6 +714,8 @@ holder naming a full share and slashing itself still gets its stake back).
 
 **Date:** 2026-12-14  
 **Status:** Accepted (Hongwei, 2026-12-15)  
+**Amended:** 2026-12-20 (PG044): a leaf breaking the sum rule or the floor is still a fault that slashes;
+its shortfall, late, is no longer set aside.  
 **Decision:** An owned leaf's content gains `creditedBefore` (its `amount + debited` before the period's credits),
 `creditsRoot`, a sum tree in the one tree format (PG027) of the credits it took in the period, each keyed by a credit
 id with its amount: a payer's authorization (`0x01 ‖ H(authorization)`), a vault's deposit (`0x02` and the deposit's
@@ -845,7 +851,7 @@ is never split); refusing a bond whose `payTo` is missing at creation (the accou
 ## PG043 — A set-aside is proven against the base once it can no longer move
 
 **Date:** 2026-12-20  
-**Status:** Accepted (Hongwei, 2026-12-20)  
+**Status:** Superseded by [PG044](#pg044--lost-credits-found-after-the-check-window-are-not-paid) (Hongwei, 2026-12-20); accepted the same day  
 **Decision:** What a late item sets aside for an owner (an unanswered late `holds` challenge's lost credits, a late
 leaf fault's shortfall, [PG039](#pg039--each-owned-leaf-lists-the-credits-of-its-period)) is proven against the last
 good commitment `settle` pays over, and only once nothing can move it. Five rules. (1) **The base fixes itself at a
@@ -884,3 +890,32 @@ proof (the caller picks what to leave out, and requiring all of them lets one un
 proving at each challenge's deadline and again at `settle` (two proofs for one amount); paying proofs as they come
 (first come takes all); the sum of an owner's set-asides (counts one loss twice); a separate window parameter (the
 answer window already bounds what must fit in it).
+
+## PG044 — Lost credits found after the check window are not paid
+
+**Date:** 2026-12-20  
+**Status:** Accepted (Hongwei, 2026-12-20)  
+**Decision:** No late set-aside. A late challenge left unanswered, and a leaf breaking the sum rule or the floor
+proven after the check window, still slash the bond and pay the prover's share (to the challenge's opener, or to the
+caller), as [PG038](#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check) has it; nothing more is
+paid for them. Lost credits found after the window are not paid by the ledger: the window is the protection, and an
+owner still takes its base leaf's share of everything a slash distributes. `settle` keeps PG038's condition as built
+(every kept commitment has stood the window, no timely challenge is open). This removes the set-aside from PG038 and
+PG039 and supersedes [PG043](#pg043--a-set-aside-is-proven-against-the-base-once-it-can-no-longer-move).  
+**Rationale:** A late claim's only evidence is the bond owner's own signature or the owner's own tree. The owner can
+sign a statement of any amount for an accomplice's owned leaf, or plant a chain with a shortfall of any size, and let
+the challenge go unanswered; the ledger can't tell that from a real lost credit. So whatever pool late claims are
+paid from, a slashed owner takes it back through the accomplice, ahead of the holders who checked in time: paid
+first, it beats the distributions; paid only from what is left above the base's total, it is still the stake (with
+a vault, the holders' leaves are the vault's to pay, and all the bond distributes is stake), and the real late
+claimants scale to nothing. That is the stake going back to its owner past
+[PG029](#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends), the path PG038 itself refuses. In the
+timely path a fabricated statement gains nothing beyond the committed tree, which cover already limits. Without
+set-asides, PG029 holds with no exception, and the proving method, its records, the wait for them and the claim
+order they needed are not built.  
+**Costs accepted:** an owner who doesn't check within the window loses what a fault took from its leaf, beyond its
+share of the slash; a watcher that checks for absent owners stays the follow-up (PG038).  
+**Alternatives rejected:** set-asides paid first (PG043: the owner takes the stake back); paid from what is left
+above the base's total (the same, as that is the stake); a late pool capped by a bond term under a network maximum
+(bounded, but the owner can always take that share back, so it protects only against a service at fault that doesn't
+bother).
