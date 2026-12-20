@@ -163,6 +163,24 @@ std::string contentHash(uint64_t debited, std::string_view lastAuth, uint64_t cr
   return taggedHash(kOwnedLeafTag, out.bytes());
 }
 
+Wide wideSum(uint64_t a, uint64_t b) {
+  const uint64_t low = a + b;
+  return Wide{low < a ? 1u : 0u, low};
+}
+
+bool keepsSumRule(uint64_t amount, uint64_t debited, uint64_t creditedBefore, uint64_t listTotal) {
+  return wideSum(amount, debited) == wideSum(creditedBefore, listTotal);
+}
+
+std::optional<uint64_t> creditedBeforeFor(uint64_t amount, uint64_t debited, uint64_t listTotal) {
+  const Wide all = wideSum(amount, debited);
+  const uint64_t before = all.low - listTotal; // the one u64 that can fit, modulo 2^64
+  if (wideSum(before, listTotal) != all) {
+    return std::nullopt;
+  }
+  return before;
+}
+
 std::string nextState(std::string_view state) {
   return taggedHash(kStateTag, state);
 }

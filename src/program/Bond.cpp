@@ -65,11 +65,6 @@ std::optional<series::Kept> keptFor(const series::State& state, uint64_t period)
   return std::nullopt;
 }
 
-/** `amount + debited`, all a leaf was ever credited: wide enough that no sum wraps. */
-unsigned __int128 creditedOf(uint64_t amount, uint64_t debited) {
-  return static_cast<unsigned __int128>(amount) + debited;
-}
-
 /** An owned leaf, opened, in the commitment the series keeps for its period, under `key`. */
 Roe<void> checkOpened(const series::State& state, const OpenedLeaf& l) {
   const auto kept = keptFor(state, l.period);
@@ -157,7 +152,7 @@ Roe<void> checkEquivocation(const Terms& t, const SeriesView& view, const Slash&
       }
       const OpenedLeaf& l = s.leaf;
       const uint64_t listTotal = l.credits.root().value().sum;
-      if (creditedOf(l.amount, l.debited) == static_cast<unsigned __int128>(l.creditedBefore) + listTotal) {
+      if (owned::keepsSumRule(l.amount, l.debited, l.creditedBefore, listTotal)) {
         return refused("The leaf keeps the sum rule");
       }
       return {};
@@ -178,7 +173,7 @@ Roe<void> checkEquivocation(const Terms& t, const SeriesView& view, const Slash&
       if (auto ok = checkOpened(view.state, b); !ok) {
         return ok;
       }
-      if (b.debited >= a.debited && b.creditedBefore >= creditedOf(a.amount, a.debited)) {
+      if (b.debited >= a.debited && owned::wideSum(b.creditedBefore, 0) >= owned::wideSum(a.amount, a.debited)) {
         return refused("The later leaf keeps the earlier one's debited and floor");
       }
       return {};

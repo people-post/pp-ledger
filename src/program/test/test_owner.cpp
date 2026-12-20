@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
 namespace pp::ledger::program {
@@ -221,6 +223,20 @@ TEST(OwnedTest, ACreditListOpensToItsRootAndTotal) {
     ASSERT_TRUE(root.isOk());
     EXPECT_EQ(root.value(), list.value().root()) << n << " credits";
   }
+}
+
+TEST(OwnedTest, TheSumRuleNeverWraps) {
+  constexpr uint64_t kMax = UINT64_MAX;
+  EXPECT_EQ(owned::wideSum(kMax, 1), (owned::Wide{1, 0}));
+  EXPECT_LT(owned::wideSum(kMax, 0), owned::wideSum(1, kMax));
+  EXPECT_TRUE(owned::keepsSumRule(640, 0, 590, 50));
+  EXPECT_FALSE(owned::keepsSumRule(640, 0, 590, 40));
+  EXPECT_FALSE(owned::keepsSumRule(kMax, 1, 0, 0)) << "2^64 is not 0";
+  EXPECT_TRUE(owned::keepsSumRule(kMax, 1, kMax, 1));
+  EXPECT_EQ(owned::creditedBeforeFor(640, 0, 50), std::optional<uint64_t>(590));
+  EXPECT_EQ(owned::creditedBeforeFor(kMax, 1, 1), std::optional<uint64_t>(kMax));
+  EXPECT_EQ(owned::creditedBeforeFor(kMax, 2, 1), std::nullopt) << "past a u64";
+  EXPECT_EQ(owned::creditedBeforeFor(5, 0, 6), std::nullopt) << "credits above the total";
 }
 
 } // namespace

@@ -487,7 +487,7 @@ Roe<void> ownerTest(const Terms& t, const Readings& r, const std::vector<std::st
   if (debited < o.debited) {
     return refused("The leaf's debited is below the statement's: debited never goes back");
   }
-  if (amount + debited < o.amount + o.debited) {
+  if (owned::wideSum(amount, debited) < owned::wideSum(o.amount, o.debited)) {
     return refused("The leaf holds less than the statement says, past what its owner lowered it by");
   }
   if (debited == o.debited) {
@@ -577,7 +577,7 @@ Roe<void> Program::answer(Host& host, std::string_view args) const {
     if (!reaches(a.path, leaf, t.commitment)) {
       return refused("The path does not reach the period's root from the payee's leaf");
     }
-    if (a.creditedBefore > a.amount + a.debited || a.amount + a.debited - a.creditedBefore != list.value().sum) {
+    if (!owned::keepsSumRule(a.amount, a.debited, a.creditedBefore, list.value().sum)) {
       return refused("The leaf breaks the sum rule: amount and debited are not creditedBefore and its credits");
     }
   } else if (t.opening.kind == Kind::Included) {
@@ -647,10 +647,11 @@ Roe<void> Program::answer(Host& host, std::string_view args) const {
         return refused("The path does not reach the period's root from that leaf");
       }
       // The sum rule, and the floor across periods (PG039).
-      if (a.creditedBefore > a.amount + a.debited || a.amount + a.debited - a.creditedBefore != list.value().sum) {
+      if (!owned::keepsSumRule(a.amount, a.debited, a.creditedBefore, list.value().sum)) {
         return refused("The leaf breaks the sum rule: amount and debited are not creditedBefore and its credits");
       }
-      if (t.commitment.period > t.statementPeriod && a.creditedBefore < o.amount + o.debited) {
+      if (t.commitment.period > t.statementPeriod &&
+          owned::wideSum(a.creditedBefore, 0) < owned::wideSum(o.amount, o.debited)) {
         return refused("The leaf breaks the floor: creditedBefore is below the statement's amount and debited");
       }
       if (auto test = ownerTest(t, r, keys, a.amount, a.debited, a.lastAuth, a.owner); !test) {

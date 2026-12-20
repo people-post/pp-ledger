@@ -6,6 +6,7 @@
 #include "common/ExtArea.h"
 #include "common/ResultOrError.hpp"
 
+#include <compare>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -75,6 +76,20 @@ std::string zeros();
  */
 std::string contentHash(uint64_t debited, std::string_view lastAuth, uint64_t creditedBefore,
                         std::string_view creditsRoot, std::string_view content);
+
+/** A sum of two u64s, which never wraps: `high` is its carry (no `__int128`: MSVC has none). */
+struct Wide {
+  uint64_t high{0};
+  uint64_t low{0};
+
+  auto operator<=>(const Wide&) const = default;
+};
+Wide wideSum(uint64_t a, uint64_t b);
+
+/** The sum rule (PG039): `amount + debited = creditedBefore + listTotal`, with no sum wrapping. */
+bool keepsSumRule(uint64_t amount, uint64_t debited, uint64_t creditedBefore, uint64_t listTotal);
+/** The `creditedBefore` that keeps the sum rule, when one fits in a u64. */
+std::optional<uint64_t> creditedBeforeFor(uint64_t amount, uint64_t debited, uint64_t listTotal);
 
 /** The chain of states (PG041): `H("pp-ledger/salt-state/v1" ‖ state)`, the next period's state. */
 std::string nextState(std::string_view state);

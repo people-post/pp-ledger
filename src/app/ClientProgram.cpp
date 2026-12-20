@@ -589,22 +589,24 @@ int ProgramCommands::runOwner() {
     f.debited = debited_;
     f.lastAuth = lastAuth.value();
     f.content = content.value();
-    unsigned __int128 credited = 0;
+    uint64_t credited = 0;
     for (const std::string& spec : credits_) {
       auto credit = creditArg(spec);
       if (!credit) {
         return fail(credit.error().message);
       }
+      if (prog::owned::wideSum(credited, credit.value().second).high != 0) {
+        return fail("its credits add up to more than a u64");
+      }
       credited += credit.value().second;
       f.credits.push_back(credit.value());
     }
-    const unsigned __int128 all = static_cast<unsigned __int128>(f.amount) + f.debited;
     if (creditedBefore_ >= 0) {
       f.creditedBefore = static_cast<uint64_t>(creditedBefore_);
-    } else if (credited > all) {
-      return fail("its credits are more than amount + debited: give --credited-before");
+    } else if (auto before = prog::owned::creditedBeforeFor(f.amount, f.debited, credited)) {
+      f.creditedBefore = *before; // the sum rule (PG039)
     } else {
-      f.creditedBefore = static_cast<uint64_t>(all - credited); // the sum rule (PG039)
+      return fail("no creditedBefore keeps the sum rule with these credits: give --credited-before");
     }
     auto leaf = f.leaf();
     if (!leaf) {

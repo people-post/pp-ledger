@@ -968,7 +968,7 @@ signature.
 owned leaf's keys run from the statement's period to the commitment's: with a target, the chain from `state` and
 `ids`; without, `key` alone. The commitment's key is the last. A form 3 answer passes the **sum rule** (`amount +
 debited` is `creditedBefore` plus the list's total) and, with a target, the **floor** (`creditedBefore` at least the
-statement's `amount + debited`). A form 2 answer names the commitment's key, or an earlier one of the chain with
+statement's `amount + debited`). These sums, and those of the slash forms, are exact: none wraps at 2⁶⁴. A form 2 answer names the commitment's key, or an earlier one of the chain with
 `amount` 0 (an account its owner emptied needn't keep a leaf). Either way: `debited` is at least the statement's, and
 `amount + debited` at least the statement's; and if `debited` is above the statement's, `owner` is there, with
 `prevDebited + decrease` its `debited` and its id `lastAuth`, naming one of the leaf's keys, and passing the owner's
