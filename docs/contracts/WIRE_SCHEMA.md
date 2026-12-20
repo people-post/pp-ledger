@@ -751,7 +751,8 @@ cover.
 **`commit`** (method 1, from `owner`): `u8 version (1) ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64 lastSequence ‖
 u8 final (0 or 1)`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63. For the next period, judged by the slot of the block that
 includes it: refused before the period's end, after a final commitment, past the grace's end (missed: never again),
-and when `lastSequence` is below the last commitment's. With a bond, read when the commitment is late or the series
+and when `lastSequence` is below the last commitment's. With a bond, `depth` ≤ `log2 shardLeaves + 10` (the
+distribution's parameter, its default where the network sets none): the deepest tree a slash splits. With a bond, read when the commitment is late or the series
 has cover, the bond must be an account running the bond program whose terms name this series. With cover, `total` ≤ `coverRatio × held` and ≤ the
 sum of the pledged accounts' native balances (a negative one counts 0). Late with a bond, the call's `amount` must be
 at least the fee `⌈lateFee × held × min(t, periodSlots) × slotDuration / (10 000 × 86 400)⌉`, `t` the slots past the
@@ -783,7 +784,7 @@ series' terms name the bond, the bond's the series, and each refuses the other o
 **Storage:** `"state"`: `u8 status (0 open, 1 slashed, 2 released) ‖ u32 openChallenges`.
 
 **`slash`** (method 1, anyone): `u8 version (1) ‖ u8 fault ‖ proof ‖ u32 count ‖ count × (Bytes32 hash ‖ u64 sum)`,
-the last part the shard nodes. Refused unless the bond is open and its terms slash for the fault. The proofs:
+the last part the shard nodes, `count` ≤ 2¹⁰. Refused unless the bond is open and its terms slash for the fault. The proofs:
 
 | Fault | Proof | Accepted when | Last good commitment |
 |---|---|---|---|
@@ -792,9 +793,9 @@ the last part the shard nodes. Refused unless the bond is open and its terms sla
 | 3 unanswered | `u64 challenge` | a challenge of this bond, not answered, its deadline before the finalized slot; settled in the same call if still open | the one the challenge copied before its own |
 
 Then: `held` is freed; the prover's share (`⌊held × proverShare / 10 000⌋`) goes to the caller; the rest goes to
-`payTo`, or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
+`payTo` (the recycle account when `payTo` is no longer an account), or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
 the rest goes to the recycle account. A tree no deeper than a shard (`log2 shardLeaves`, the distribution's parameter) makes one
-distribution, and the slash carries no nodes; a deeper one needs every node at the shard level, left to right, that
+distribution, and the slash carries no nodes; a deeper one (at most 10 levels deeper) needs every node at the shard level, left to right, that
 join up to the commitment's root and total, and each node with a sum above 0 makes one. Each distribution: terms as
 below, `onEnd` the recycle account, its bitmap's `capacity`, `held` its pot, and `rentPeriods × rentOf` above it. Pots are
 `⌊(rest − all rents) × sum / total⌋`; if the rents take all of the rest, it goes to the recycle account, as does what rounding

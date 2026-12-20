@@ -811,3 +811,33 @@ owner's choice, as before.
 **Alternatives rejected:** PG036's single chain (every salt reveal links forward); a fresh unlinked salt each period
 (no carry challenge, PG036's reason).
 
+
+## PG042 — A bond's owner can't make its slash fail
+
+**Date:** 2026-12-19  
+**Status:** Accepted (Hongwei, 2026-12-20)  
+**Decision:** Two rules. (1) A tree is split over at most 10 levels (`distribution::Params::MAX_SHARD_LEVELS`): a
+slash carries at most 2¹⁰ shard nodes, and a series that names a bond commits no tree deeper than the distribution's
+shard depth plus 10 (depth 30 at the default shard of 2²⁰ leaves, which is also what counts where a network sets no
+distribution parameters). A series with no bond keeps the tree format's own limit, 63. (2) When a slash's rest is owed
+to `payTo` and that account is no longer there, the rest goes to the recycle account.  
+**Rationale:** A slash is all or nothing, so whatever makes its last step fail makes the bond unslashable, and both of
+these were the owner's to arrange. The owner states a commitment's `depth` and nothing in a root contradicts it. As
+built, `commit` took any depth up to 63, while a slash over it must carry every node at the shard level: past a
+4 MiB block from 17 levels (2¹⁷ nodes of 40 bytes), and refused outright past 20. An owner who committed such a tree
+could sign two contents for one sequence and never be slashed for it, then make a final commitment and release the
+stake after the delay. A `payTo` is checked for its range only, and a transfer to a missing account fails: an owner
+naming an account it lets end got the same result. Ten levels is the scope PG016 already states (on-demand splitting
+"unneeded below about 2³⁰ leaves"): a billion leaves, 954 shards, 40 KiB of nodes in one call. The depth is refused at
+the commitment, where an honest owner learns of it at once and nobody else is hurt; the payee is settled at the
+slash, the only moment it matters.  
+**Costs accepted:** a series with a bond holds at most 2^(shard depth + 10) leaves until on-demand splitting is built
+(PG016). A config that lowers `shardLeaves` leaves a commitment kept deeper than the new limit unsplittable until it
+leaves the ring: the genesis quorum's change to weigh. Not solved here: an owner can still commit a tree with a leaf
+in each of 1024 shards, so that a small stake goes to the distributions' rents and is recycled (PG029); the owner
+loses the stake either way, but the holders get nothing.  
+**Alternatives rejected:** a slash that recycles the rest when the tree is too deep (the owner loses the stake, but
+so do the holders, where refusing the commitment costs them nothing); on-demand splitting now (the full answer past
+2³⁰ leaves, and a larger change than the gap needs, PG010); the limit as a network parameter (a new version of the
+distribution's parameters for a number nobody needs to tune); the same limit for every series (one that only anchors
+is never split); refusing a bond whose `payTo` is missing at creation (the account can end later).

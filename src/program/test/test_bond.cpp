@@ -361,6 +361,44 @@ TEST(BondTest, ADeepTreeIsSplitIntoShardsByItsNodes) {
   EXPECT_LE(paid, pots);
 }
 
+TEST(BondTest, ACommitmentIsNoDeeperThanASlashCanSplit) {
+  Scene s(2); // a shard is 2 leaves deep: depth 1
+  const uint8_t deepest = 1 + distribution::Params::MAX_SHARD_LEVELS;
+  // An owner states the depth, and the ledger can't check it against the root: a tree too deep to
+  // split in one call would be a bond no slash could pay out, whatever its owner signed.
+  series::Commit c{bytes32('r'), 1'000, static_cast<uint8_t>(deepest + 1), 1, false};
+  s.w.now.slot = *s.seriesTerms.endOf(0);
+  EXPECT_TRUE(has(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "deeper"));
+  c.depth = Path::MAX_DEPTH;
+  EXPECT_TRUE(has(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "deeper"));
+  c.depth = deepest;
+  EXPECT_EQ(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "");
+
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = s.statement(5, bytes32('a'));
+  slash.second = s.statement(5, bytes32('b'));
+  slash.shards.assign((size_t{1} << distribution::Params::MAX_SHARD_LEVELS) + 1, Node{bytes32('n'), 1});
+  EXPECT_FALSE(bond::Slash::decode(slash.encode()).isOk()) << "more nodes than the deepest tree has shards";
+}
+
+TEST(BondTest, ARestOwedToAnAccountThatIsGoneIsRecycled) {
+  Scene s;
+  bond::Terms terms = s.bondTerms;
+  terms.payTo = kElsewhere;
+  NewAccount account{BuiltIn::BOND, terms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
+  s.w.accounts.erase(kBond);
+  ASSERT_EQ(s.w.make(kOwner, kBond, account), "");
+  // The account the terms pay ended since (its rent, or it never was): the slash still goes through.
+  s.w.accounts.erase(kElsewhere);
+  s.w.finalized = *s.seriesTerms.graceEndOf(0) + 1;
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "");
+  EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
+  EXPECT_EQ(s.w.balance(kProver), 1'000 + 1'000);
+  EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000);
+  EXPECT_EQ(s.w.balance(kBond), 0);
+}
+
 TEST(BondTest, ReleaseWaitsForTheFinalCommitmentAndItsDelay) {
   Scene s;
   ASSERT_EQ(s.commit(s.standard(), 1), "");

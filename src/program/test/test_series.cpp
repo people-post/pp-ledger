@@ -1,7 +1,9 @@
 #include "ledger/common/Utilities.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Distribution.h"
 #include "ledger/program/Series.h"
+#include "ledger/program/Tree.h"
 
 #include <gtest/gtest.h>
 
@@ -331,6 +333,33 @@ TEST(SeriesTest, CoverBoundsATotalByTheBondAndThePledges) {
   host.pledges_ = {{kOwner, 250}, {kOther, 40}};
   EXPECT_TRUE(has(host.commit(*t.endOf(1), commitment(2, 291)), "290 pledged"));
   EXPECT_EQ(host.commit(*t.endOf(1), commitment(2, 290)), "");
+}
+
+TEST(SeriesTest, WithABondATreeIsNoDeeperThanASlashCanSplit) {
+  // The owner states the depth, and nothing in the root contradicts it. A slash splits the tree into
+  // shards in one call, so a series that a bond answers for commits no tree deeper than that.
+  const uint8_t deepest = distribution::Params{}.maxTreeDepth(); // this network sets no shard: the default's
+  EXPECT_EQ(deepest, 30u);
+  Terms t = terms(kBond);
+  FakeHost host(t);
+  Commit c = commitment(1);
+  c.depth = static_cast<uint8_t>(deepest + 1);
+  EXPECT_TRUE(has(host.commit(*t.endOf(0), c), "deeper than a slash can split"));
+  c.depth = deepest;
+  EXPECT_EQ(host.commit(*t.endOf(0), c), "");
+
+  host.network_.params[BuiltIn::DISTRIBUTION] = distribution::Params{uint64_t{1} << 10}.encode();
+  c = commitment(2);
+  c.depth = 21;
+  EXPECT_TRUE(has(host.commit(*t.endOf(1), c), "20 at most")) << "the network's shard, 10 deep";
+  c.depth = 20;
+  EXPECT_EQ(host.commit(*t.endOf(1), c), "");
+
+  // No bond, no slash: a series that only anchors keeps the tree format's own limit.
+  FakeHost plain(terms());
+  c = commitment(1);
+  c.depth = Path::MAX_DEPTH;
+  EXPECT_EQ(plain.commit(*t.endOf(0), c), "");
 }
 
 } // namespace

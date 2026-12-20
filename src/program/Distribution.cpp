@@ -4,6 +4,8 @@
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Bytes.h"
 
+#include <algorithm>
+
 namespace pp::ledger::program::distribution {
 
 namespace {
@@ -233,6 +235,10 @@ Roe<void> Program::claim(Host& host, std::string_view args) const {
 
 uint8_t Params::shardDepth() const {
   return shardDepthOf(shardLeaves);
+}
+
+uint8_t Params::maxTreeDepth() const {
+  return static_cast<uint8_t>(std::min<size_t>(Path::MAX_DEPTH, size_t{shardDepth()} + MAX_SHARD_LEVELS));
 }
 
 std::string Params::encode() const {
