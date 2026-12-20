@@ -845,7 +845,7 @@ is never split); refusing a bond whose `payTo` is missing at creation (the accou
 ## PG043 — A set-aside is proven against the base once it can no longer move
 
 **Date:** 2026-12-20  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-20)  
 **Decision:** What a late item sets aside for an owner (an unanswered late `holds` challenge's lost credits, a late
 leaf fault's shortfall, [PG039](#pg039--each-owned-leaf-lists-the-credits-of-its-period)) is proven against the last
 good commitment `settle` pays over, and only once nothing can move it. Five rules. (1) **The base fixes itself at a
