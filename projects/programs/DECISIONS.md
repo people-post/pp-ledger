@@ -1044,7 +1044,7 @@ bound reaches that far with a vault, or `release` closes the vault.
 ## PG047 — The vault joins the series and the bond as built, and § 9.6 is amended
 
 **Date:** 2026-12-21  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-21)  
 **Decision:** How the vault ([PG035](#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)) fits the series
 and bond as [PG045](#pg045--a-bond-answers-only-for-a-series-of-its-own-owner) and
 [PG046](#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window) left them (1–6, 9), and two
