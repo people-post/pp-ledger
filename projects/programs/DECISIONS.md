@@ -1040,3 +1040,108 @@ bound reaches that far with a vault, or `release` closes the vault.
 - Ids derived from their creator: closes every case of an id taken first, and changes a transaction that is built.
 - Proving an equivocation of two statements against a gone series from its terms' bytes: a path for a case (3) now
   keeps from arising.
+
+## PG047 — The vault joins the series and the bond as built, and § 9.6 is amended
+
+**Date:** 2026-12-21  
+**Status:** Accepted (Hongwei, 2026-12-21)  
+**Decision:** How the vault ([PG035](#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)) fits the series
+and bond as [PG045](#pg045--a-bond-answers-only-for-a-series-of-its-own-owner) and
+[PG046](#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window) left them (1–6, 9), and two
+amendments to PG035's design in [§ 9.6](DESIGN.md#96-vault) (7, 8).
+
+1. **The series and the bond both name the vault.** The series' terms gain `vault` (0 for none). With one, the series
+   has a bond and no cover ratio: the vault is its cover. The bond's terms gain `vault` too, and its creation refuses
+   one that isn't the series'. So the bond finds its vault without reading the series, which it doesn't after a slash.
+2. **The stake goes last: series, then vault, then bond.** The vault's creation reads the series and refuses unless it
+   is its owner's, names this vault, and hashes to the vault's `seriesTerms` (checked on every read, as the bond's).
+   The bond's creation reads the series and the vault, and with a vault refuses unless the vault names the series and
+   the bond and is its owner's, and the bond slashes for all three faults and pays its rest into distributions. The
+   series commits only once its bond and vault are there and name it; the vault takes no deposit until its bond is
+   there and names it. An id a stranger takes first costs the owner a remade account, never a stake.
+3. **The vault reads its bond instead of being told.** The bond keeps, exactly, how many timely challenges are open
+   against each period (8 below), and the vault reads it at `pay`. No call from the bond to the vault as a challenge
+   opens or ends.
+4. **Between the slash and the drain the vault moves nothing.** It reads its bond's status: once the bond is slashed,
+   `deposit`, `withdraw`, `return` and `pay` are refused until the bond's `settle` drains it. After the drain, `pay`
+   and `refund` read no series: every window has passed.
+5. **A bonded series lives through its release.** A final commitment's bound becomes its slot plus the bond's release
+   delay plus its `checkWindow`, so `release` and the vault's `close` find the series, with a check window left to call
+   `close` in. `release` is refused while the bond's vault is neither drained nor closed: the owner's stake waits on
+   the holders' money having gone out, and `close` stays anyone's, so the holders wait on nobody.
+6. **Everything a series with a bond needs stays alive.** Each commitment, and the bond's creation (made last, so the
+   one that knows the check window), needs the rent of the series, its bond and its vault paid through the bound, each
+   from its balance above `held`.
+   At its slash the bond keeps, from the stake and before the prover's share, its own rent and its vault's through the
+   later of the first slot `settle` can run (the newest commitment's slot plus `checkWindow`, an answer window and the
+   finality lag) and the slash's own slot, plus a `checkWindow` to call `settle` in, and pays the vault's part to it.
+   Where the stake can't cover that, it keeps what there is. At a drain or a close the vault keeps the bond's `rentPeriods` of its
+   own rent, from its balance above `held` first, then from what it holds, so refunds and owed payouts have as long as
+   a distribution's claims.
+7. **A payout waits for every timely challenge that could undo it** (amends § 9.6). A payout covered by period `p` is
+   payable once its commitment has stood `checkWindow` and no timely challenge against a period at or below `p` is
+   open, open meaning neither answered nor closed by a slash, however old. § 9.6's clamp by the commitment's age is
+   dropped.
+8. **The bond counts timely challenges by period, exactly** (with 7). It keeps a ring of `(period, count)` over the
+   periods that can still have an answerable timely challenge, sized at its creation from the series' terms (period,
+   deadline, grace) and its own `checkWindow` with the network's answer window, and one stuck period, the lowest whose
+   count left the ring unanswered (such a challenge can only end in a slash, and the first slash stops the vault, 4).
+   The vault reads the lowest period with a count, or the stuck one.
+9. **A commitment states the deposits it has credited** (amends § 9.6). A commitment of a series with a vault carries
+   `deposits`: the highest deposit number credited so far, at least the last due by its period and at most the last
+   recorded, never going back, checked by the series against the vault. The drain refunds every deposit above the last
+   good commitment's number and keeps none below it; a `credited` challenge holds the holder to every deposit at or
+   below the number of the commitment that first counts it. A deposit record stays until that commitment has stood
+   `checkWindow` with no timely challenge open against it or an earlier period, and no return of it is pending. Kept,
+   and the bond's copies of it, gain those 8 bytes.
+
+**Rationale:**
+- (1) and (2) are PG045 and PG046 applied to a third account. The stake goes last because a stranger taking the id of
+  an account made after the bond would leave the series unable to commit: period 0 missed and slashed, the share to
+  the stranger and the rest recycled. Made last, the bond risks nothing until everything it answers for exists.
+- (3) drops a chained call per challenge and a second copy of what the bond already counts.
+- (4) A payout paid after a slash and before the drain could be one the drain cancels, and a deposit or withdrawal
+  then would race the settlement. The drain keeps every payout the last good commitment covers.
+- (5) closes a gap PG046 left for every bond: `release` reads the final commitment at least the release delay after
+  it, and the bound reached only a check window. With a vault it was the holders' money, since `close` reads the
+  series too.
+- (6) A bond or vault that can't pay its rent ends into the recycle account, the vault with its holders' money. The
+  series reads both at every commitment, so it checks their rent where it checks its own. After a slash nothing may
+  depend on the owner paying, so the stake pays the rent through `settle`, with a check window to call it in: a slash
+  for a miss comes long after the newest commitment, and nobody is bound to settle at the first slot it can.
+- (7) § 9.6 freed a payout by its commitment's age, since "a timely challenge can't still be open against an older
+  commitment". It can: one left unanswered stays open until somebody calls `slash`, and at the moment the clamp
+  lifted it was slashable, not slashed. The owner commits a tree crediting an accomplice, signs the payout, leaves a
+  victim's timely challenge unanswered, and races `pay` against `slash`: paid first, the payout can't be cancelled
+  and the distributions are short by it, with no cap (PG037). Safety can't rest on who calls first.
+- (8) With no clamp, a stale lowest period would let an owner chain challenges against itself, keeping the count above
+  0, and freeze every payout with no fault. Exact counts hold a payout past its bound only for a challenge that is
+  already slashable, which the payee can slash itself. Counts by period cost nothing per challenge, so filling them
+  can't block challenges.
+- (9) § 9.6 kept for refunds only deposits recorded after the base's height. A deposit recorded a little before is due
+  only in the first period after it is final, so the base need not hold it: its money went to the distributions and
+  its depositor had neither a leaf nor a refund, on every slash. Cutting by the due period instead would refund a
+  deposit a holder had credited early, and pay it in the leaf too. The commitment saying what it credited is exact,
+  and early crediting is declared instead of invisible.
+
+**Costs accepted:**
+- The series' terms grow by 8 bytes; Kept, the commit call and the bond's copies by 8; the bond's terms by 8 and its
+  state by its ring of counts (12 bytes a period it covers, a few dozen for day-long periods). The formats change in
+  place, as no network has a program on.
+- A bonded series holds rent through the release delay after its final commitment, and the series' rent covers its
+  bond's and vault's: with a renewal of a year, still one renewal's rent each.
+- The holder keeps the vault's rent ahead, rings included (about 3.5 MB for the example in § 9.6).
+- Everything in the vault waits while a slash settles: at most the check window, as a payout already does.
+- A slash takes the rent through `settle` from the stake before the prover's share.
+- A config change that lengthens the answer window can age a count out of the bond's ring while its challenge is still
+  answerable: its answer then lowers the stuck count, and the stuck period holds payouts until that count is 0. That
+  costs liveness, never safety.
+
+**Alternatives rejected:**
+- Series, bond, then vault: the stake locked before everything it answers for exists.
+- The bond telling the vault as challenges open and end (§ 9.6 as written): a chained call per challenge for a count
+  the bond already has.
+- § 9.6's clamp by age, or a lowest period kept until no challenge is open: unsafe, and a freeze with no fault.
+- `release` closing the vault: `close` is anyone's, so the holders' money would wait on the owner.
+- The drain cutting deposits by height, or by due period: the first loses the last day's deposits, the second pays
+  early-credited ones twice.

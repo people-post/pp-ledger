@@ -60,6 +60,14 @@ private:
   Send challengeAnswer_;
   Send distributionCreate_;
   Send claim_;
+  Send vaultCreate_;
+  Send vaultDeposit_;
+  Send vaultWithdraw_;
+  Send vaultReturn_;
+  Send vaultPay_;
+  Send vaultRedirect_;
+  Send vaultRefund_;
+  Send vaultClose_;
 
   // show
   uint64_t account_{0};
@@ -167,4 +175,19 @@ private:
   std::string delegatePub_;
   uint64_t expirySlot_{0};
   std::string delegation_;
+  // vault
+  uint64_t vault_{0};
+  uint64_t deposits_{0};
+  uint32_t depositsKept_{0};
+  uint32_t payoutsKept_{0};
+  uint64_t minDeposit_{0};
+  std::string payout_;
+  std::string payeeFor_;
+  std::string refNonce_;
+  std::string reference_;
+  uint64_t depositNumber_{0};
+  uint64_t payoutNumber_{0};
+  int64_t vaultDepositNumber_{-1};
+  std::string redirectKey_;
+  std::string redirectPub_;
 };

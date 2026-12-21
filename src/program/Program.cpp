@@ -5,6 +5,7 @@
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
 #include "ledger/program/Series.h"
+#include "ledger/program/Vault.h"
 
 namespace pp::ledger::program {
 
@@ -57,6 +58,7 @@ const Registry& Registry::builtIn() {
     built.add(BuiltIn::BOND, std::make_shared<bond::Program>());
     built.add(BuiltIn::CHALLENGE, std::make_shared<challenge::Program>());
     built.add(BuiltIn::DISTRIBUTION, std::make_shared<distribution::Program>());
+    built.add(BuiltIn::VAULT, std::make_shared<vault::Program>());
     return built;
   }();
   return registry;

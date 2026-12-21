@@ -232,6 +232,8 @@ struct Consent {
 
 /** `u8 1 ‖ ML-DSA-65 signature` over `bytes` by `secretKey`, as consents and delegations carry it. */
 ResultOrError<std::string, RoeErrorBase> signTyped(const std::string& secretKey, const std::string& bytes);
+/** `signature` (`u8 alg ‖ bytes`) is `publicKey`'s (raw ML-DSA-65) over `bytes`. */
+bool verifyTyped(const std::string& publicKey, const std::string& bytes, const std::string& signature);
 
 } // namespace owned
 

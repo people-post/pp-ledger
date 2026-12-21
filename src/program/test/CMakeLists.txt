@@ -22,3 +22,8 @@ gtest_discover_tests(test_bond)
 add_executable(test_owner test_owner.cpp)
 target_link_libraries(test_owner PRIVATE pp_program GTest::gtest_main)
 gtest_discover_tests(test_owner)
+
+# The vault with its series and bond, without a chain (TestWorld.h).
+add_executable(test_vault test_vault.cpp)
+target_link_libraries(test_vault PRIVATE pp_program GTest::gtest_main)
+gtest_discover_tests(test_vault)

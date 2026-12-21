@@ -117,9 +117,26 @@ ResultOrError<std::optional<OwnerProof>, RoeErrorBase> readOwner(Reader& in) {
 
 } // namespace
 
+std::string OwnerProof::encode() const {
+  return proofBytes(*this);
+}
+
+ResultOrError<OwnerProof, RoeErrorBase> OwnerProof::decode(std::string_view bytes) {
+  return readProof(bytes);
+}
+
+uint64_t OwnerProof::maxBytes() {
+  return kMaxProofBytes;
+}
+
 std::string Opening::encode() const {
   Writer out;
   out.u8(VERSION).u8(static_cast<uint8_t>(kind));
+  if (kind == Kind::Deposit) {
+    const DepositCredit& d = *deposit;
+    out.u64(d.vault).u64(d.number).raw(d.accountId).raw(d.refNonce).u64(amount).lenBytes(d.consent.encode());
+    return out.take();
+  }
   if (kind == Kind::Credited) {
     const Credit& c = *credit;
     out.lenBytes(proofBytes(c.payer)).u8(c.byLeaf ? 2 : 1);
@@ -149,6 +166,25 @@ ResultOrError<Opening, RoeErrorBase> Opening::decode(std::string_view bytes) {
   }
   Opening o;
   const uint8_t kind = in.u8();
+  if (kind == static_cast<uint8_t>(Kind::Deposit)) {
+    o.kind = Kind::Deposit;
+    DepositCredit d;
+    d.vault = in.u64();
+    d.number = in.u64();
+    d.accountId = in.raw(kHashBytes);
+    d.refNonce = in.raw(kHashBytes);
+    o.amount = in.u64();
+    auto consent = owned::Consent::decode(in.lenBytes(kMaxConsentBytes));
+    if (!consent) {
+      return consent.error();
+    }
+    d.consent = std::move(consent).value();
+    if (!in.done()) {
+      return RoeErrorBase("A challenge does not read");
+    }
+    o.deposit = std::move(d);
+    return o;
+  }
   if (kind == static_cast<uint8_t>(Kind::Credited)) {
     o.kind = Kind::Credited;
     Credit c;
@@ -558,20 +594,32 @@ Roe<void> Program::answer(Host& host, std::string_view args) const {
   const Answer& a = decoded.value();
   const Statement& s = t.opening.statement;
 
-  if (t.opening.kind == Kind::Credited) {
-    // The credit in the payee's leaf of the debit's period, by its id, at least as the purpose says.
-    const Opening::Credit& c = *t.opening.credit;
+  if (t.opening.kind == Kind::Credited || t.opening.kind == Kind::Deposit) {
+    // The credit in the payee's leaf of the commitment held to, by its id, at least as the purpose or
+    // the deposit's record says.
+    const bool isDeposit = t.opening.kind == Kind::Deposit;
     if (a.form != Answer::Form::Credited) {
       return refused("A credited challenge is answered by the payee's leaf and the credit's path");
     }
-    if (a.creditAmount < c.purpose.credited) {
-      return refused("The credit is less than the purpose says");
+    const uint64_t least = isDeposit ? t.opening.amount : t.opening.credit->purpose.credited;
+    if (a.creditAmount < least) {
+      return refused(isDeposit ? "The credit is less than the deposit has left"
+                               : "The credit is less than the purpose says");
     }
-    auto list = a.creditPath.rootFrom(owned::creditEntry(owned::authCreditId(t.opening.lastAuth), a.creditAmount));
+    owned::Ids payee;
+    std::string creditId;
+    if (isDeposit) {
+      payee.accountId = t.opening.deposit->accountId;
+      creditId = owned::depositCreditId(t.opening.deposit->vault, t.opening.deposit->number);
+    } else {
+      payee = t.opening.credit->purpose.payee;
+      creditId = owned::authCreditId(t.opening.lastAuth);
+    }
+    auto list = a.creditPath.rootFrom(owned::creditEntry(creditId, a.creditAmount));
     if (!list || a.salt.size() != kHashBytes || a.lastAuth.size() != kHashBytes || a.content.size() != kHashBytes) {
       return refused("The credit's path does not read");
     }
-    const Leaf leaf{c.purpose.payee.keyFor(a.salt),
+    const Leaf leaf{payee.keyFor(a.salt),
                     owned::contentHash(a.debited, a.lastAuth, a.creditedBefore, list.value().hash, a.content),
                     a.amount};
     if (!reaches(a.path, leaf, t.commitment)) {
@@ -794,6 +842,8 @@ Lines Opening::describe() const {
     lines.emplace_back("Claim", "the statement is in its commitment");
   } else if (kind == Kind::Holds) {
     lines.emplace_back("Claim", "the leaf holds");
+  } else if (kind == Kind::Deposit) {
+    lines.emplace_back("Claim", "the deposit is in its payee's leaf");
   } else {
     lines.emplace_back("Claim", "the credit is in the payee's leaf");
   }
@@ -811,6 +861,10 @@ Lines Opening::describe() const {
     lines.emplace_back("Payee's leaf", credit->purpose.payee.kind == Leaf::KIND_HOLD ? "a hold" : "claimable");
     lines.emplace_back("Applied by", credit->byLeaf ? "the payer's leaf in period " + std::to_string(credit->period)
                                                     : "the debit statement");
+  } else if (kind == Kind::Deposit) {
+    lines.emplace_back("Vault", std::to_string(deposit->vault));
+    lines.emplace_back("Deposit", std::to_string(deposit->number));
+    lines.emplace_back("At least", std::to_string(amount));
   }
   return lines;
 }

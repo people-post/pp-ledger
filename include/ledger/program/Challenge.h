@@ -56,6 +56,11 @@ enum class Kind : uint8_t {
   Holds = 2,
   /** "This credit is in the payee's leaf, in the commitment that applied the debit" (PG039). */
   Credited = 3,
+  /**
+   * "This vault deposit is in its payee's claimable leaf, in the commitment that first counts it"
+   * (PG039, PG047 (9)).
+   */
+  Deposit = 4,
 };
 
 /**
@@ -67,6 +72,12 @@ struct OwnerProof {
   std::string publicKey;
   std::string salt;
   owned::Ids ids;
+
+  /** `LenBytes authorization ‖ LenBytes publicKey ‖ Bytes32 salt ‖ LenBytes ids`. */
+  std::string encode() const;
+  static ResultOrError<OwnerProof, RoeErrorBase> decode(std::string_view bytes);
+  /** The most bytes one encodes to, for a record that carries one as `LenBytes`. */
+  static uint64_t maxBytes();
 };
 
 /** What a challenge says, as its challenger asks the bond. */
@@ -124,10 +135,24 @@ struct Opening {
   };
   std::optional<Credit> credit;
 
+  /**
+   * `Deposit`: the bond's vault and the deposit's number, its reference opened (the payee's Account
+   * ID and the nonce the holder gave), and the payee's consent. `amount` is what the payee's leaf
+   * lists at least: at most the record's amount left, less returns queued.
+   */
+  struct DepositCredit {
+    uint64_t vault{0};
+    uint64_t number{0};
+    std::string accountId;
+    std::string refNonce;
+    owned::Consent consent;
+  };
+  std::optional<DepositCredit> deposit;
+
   std::string encode() const;
   static ResultOrError<Opening, RoeErrorBase> decode(std::string_view bytes);
-  /** It carries a statement: every kind but a credit applied by a leaf. */
-  bool hasStatement() const { return !credit || !credit->byLeaf; }
+  /** It carries a statement: every kind but a credit applied by a leaf and a deposit. */
+  bool hasStatement() const { return !deposit && (!credit || !credit->byLeaf); }
   /** What it claims, a line a part, as a person reads it. */
   Lines describe() const;
 };

@@ -75,6 +75,8 @@ struct Terms {
   uint32_t lateFee{0};
   /** With a bond, 0 for no cover: a commitment's total may not pass `coverRatio ×` the bond's `held`, nor what is pledged. */
   uint32_t coverRatio{0};
+  /** With a bond, 0 for none: the vault that holds the money behind its total, its cover (PG047). */
+  uint64_t vault{0};
 
   std::string encode() const;
   /** Exactly these bytes. */
@@ -101,6 +103,8 @@ struct Commit {
   uint64_t lastSequence{0};
   /** The series' last: nothing is due after it. */
   bool final{false};
+  /** With a vault: the highest deposit number credited so far, as a count (PG047); 0 without one. */
+  uint64_t deposits{0};
 
   std::string encode() const;
   static ResultOrError<Commit, RoeErrorBase> decode(std::string_view bytes);
@@ -108,13 +112,15 @@ struct Commit {
 
 /** A commitment as the series keeps it. */
 struct Kept {
-  constexpr static size_t BYTES = 8 + 32 + 8 + 1 + 8 + 8 + 8;
+  constexpr static size_t BYTES = 8 + 32 + 8 + 1 + 8 + 8 + 8 + 8;
 
   uint64_t period{0};
   std::string root;
   uint64_t total{0};
   uint8_t depth{0};
   uint64_t lastSequence{0};
+  /** The deposits it counts as credited (PG047). */
+  uint64_t deposits{0};
   /** The block it was written in, and that block's slot. */
   uint64_t height{0};
   uint64_t slot{0};
@@ -183,7 +189,22 @@ uint64_t rentBalanceOf(const AccountView& account);
  * renewals are at least `max(renewalSeconds, slotDuration)` apart, so `k` renewals' rent lasts at least
  * `k` of them.
  */
-Roe<void> checkRentThrough(uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent, const Network& network);
+/**
+ * The rent that pays an account's renewals from `slot` through `until` (PG046): `k × rent`, `k` the
+ * renewals at least `max(renewalSeconds, slotDuration)` apart that can come in between. None past range.
+ */
+std::optional<uint64_t> rentThrough(uint64_t until, uint64_t slot, uint64_t rent, const Network& network);
+
+Roe<void> checkRentThrough(std::string_view who, uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent,
+                           const Network& network);
+
+/**
+ * Refused unless the account `account` reads pays its rent from `slot` through `until` (PG046, PG047),
+ * `who` naming it in the refusal. Its rent is what `rentOf` gives for it as it stands.
+ */
+Roe<void> checkAccountRentThrough(std::string_view who, const Roe<AccountView>& account, uint64_t until, uint64_t slot,
+                                  const std::function<Roe<uint64_t>(const NewAccount&)>& rentOf,
+                                  const Network& network);
 
 class Program final : public program::Program {
 public:

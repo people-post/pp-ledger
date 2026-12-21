@@ -7,6 +7,7 @@
 #include "ledger/program/Distribution.h"
 #include "ledger/program/Owner.h"
 #include "ledger/program/Series.h"
+#include "ledger/program/Vault.h"
 
 #include <algorithm>
 #include <limits>
@@ -17,6 +18,8 @@ namespace pp::ledger::program::bond {
 namespace {
 
 constexpr std::string_view kStateKey = "state";
+/** With a vault, its timely challenges open by period (PG047). */
+constexpr std::string_view kTimelyKey = "timely";
 /**
  * Status, the two counts, the bad period and the commitment before it, and the newest commitment at
  * the slash, each with its flag.
@@ -49,8 +52,8 @@ Roe<SeriesView> seriesOf(const Roe<AccountView>& account, const Terms& t, uint64
     return refused("The bond's series " + std::to_string(t.series) + " is not there");
   }
   auto terms = series::Terms::decode(account.value().program->terms);
-  if (!terms || terms.value().bond != bondId) {
-    return refused("Series " + std::to_string(t.series) + " names another bond");
+  if (!terms || terms.value().bond != bondId || terms.value().vault != t.vault) {
+    return refused("Series " + std::to_string(t.series) + " names another bond or vault");
   }
   // An id is its creator's choice, and free again once its account ends: whoever holds the id the
   // bond names, the series it answers for is its owner's own (PG045).
@@ -80,29 +83,6 @@ std::optional<series::Kept> keptFor(const series::State& state, uint64_t period)
     }
   }
   return std::nullopt;
-}
-
-/** An owned leaf, opened, in the commitment the series keeps for its period, under `key`. */
-Roe<void> checkOpened(const series::State& state, const OpenedLeaf& l) {
-  const auto kept = keptFor(state, l.period);
-  if (!kept) {
-    return refused("Period " + std::to_string(l.period) + " is not one the series keeps");
-  }
-  auto list = l.credits.root();
-  if (!list) {
-    return refused(list.error().message);
-  }
-  const Leaf leaf{l.key, owned::contentHash(l.debited, l.lastAuth, l.creditedBefore, list.value().hash, l.content),
-                  l.amount};
-  if (l.lastAuth.size() != 32 || l.content.size() != 32 || !leaf.check() || !leaf.owned()) {
-    return refused("The leaf is not an owned leaf that reads");
-  }
-  auto root = l.path.rootFrom(leaf);
-  if (l.path.siblings.size() != kept->depth || !root || root.value().hash != kept->root ||
-      root.value().sum != kept->total) {
-    return refused("The leaf is not in period " + std::to_string(l.period) + "'s commitment");
-  }
-  return {};
 }
 
 /**
@@ -213,13 +193,98 @@ Roe<void> writeState(Host& host, const State& state) {
   return host.writeStorage(kStateKey, 0, state.encode());
 }
 
+/** What a slash keeps of the stake for rent: the bond's own, freed from `held`, and its vault's, paid to it. */
+struct RentKept {
+  uint64_t own{0};
+  uint64_t vault{0};
+  uint64_t total() const { return own + vault; }
+};
+
 /**
- * `rest` into distributions over `good` (§ 9.3, PG016): one over the whole tree when it fits a
+ * At a slash, what of the stake pays the bond's rent and its vault's through the slot `settle` may be
+ * needed by (PG047): the later of the first slot it can run (the newest commitment's slot plus the check
+ * window, an answer window and the finality lag) and the slash's, plus a check window to call it in. What
+ * each already has above `held` counts first; where the stake can't cover the rest, it keeps what there is.
+ */
+Roe<RentKept> rentToSettle(Host& host, const Terms& t, const State& state) {
+  const Network& net = host.network();
+  const uint64_t now = host.now().slot;
+  const uint64_t slot = std::max<uint64_t>(net.slotDuration, 1);
+  const uint64_t finality = (net.finalitySeconds + slot - 1) / slot;
+  const uint64_t from = state.newestAtSlash ? state.newestAtSlash->slot : now;
+  uint64_t until = from;
+  for (const uint64_t part : {t.checkWindowSlots, answerWindowSlots(net), finality}) {
+    until = part > std::numeric_limits<uint64_t>::max() - until ? std::numeric_limits<uint64_t>::max() : until + part;
+  }
+  until = std::max(until, now);
+  until = t.checkWindowSlots > std::numeric_limits<uint64_t>::max() - until ? std::numeric_limits<uint64_t>::max()
+                                                                            : until + t.checkWindowSlots;
+
+  // What `account` still needs through `until`, past what it has above `held`.
+  auto short_ = [&](const AccountView& view) -> Roe<uint64_t> {
+    const ProgramAccount& p = *view.program;
+    auto rent = host.rentOf(NewAccount{p.program, p.terms, p.onEnd, p.capacity, 0, p.held});
+    if (!rent) {
+      return rent.error();
+    }
+    const uint64_t needed = series::rentThrough(until, now, rent.value(), net).value_or(kMaxAmount);
+    const uint64_t has = series::rentBalanceOf(view);
+    return needed > has ? needed - has : 0;
+  };
+  const uint64_t stake = host.state().held;
+  RentKept kept;
+  auto self = host.readAccount(host.self());
+  if (!self) {
+    return self.error();
+  }
+  auto own = short_(self.value());
+  if (!own) {
+    return own.error();
+  }
+  kept.own = std::min(stake, own.value());
+  if (t.vault != 0) {
+    // A vault already gone needs nothing kept.
+    if (auto vault = host.readAccount(t.vault); vault && vault.value().program) {
+      auto needs = short_(vault.value());
+      if (!needs) {
+        return needs.error();
+      }
+      kept.vault = std::min(stake - kept.own, needs.value());
+    }
+  }
+  return kept;
+}
+
+/**
+ * With a vault, a timely challenge of `period` opened (`opened`) or ended in the count by period
+ * (PG047). Without one, nothing is counted by period.
+ */
+Roe<void> countTimely(Host& host, const Terms& t, uint64_t period, bool opened) {
+  if (t.vault == 0) {
+    return {};
+  }
+  auto read = Timely::read(host.state(), t.timelyPeriods);
+  if (!read) {
+    return refused(read.error().message);
+  }
+  Timely timely = std::move(read).value();
+  if (opened) {
+    timely.open(period);
+  } else if (!timely.close(period)) {
+    return refused("The bond counts no timely challenge of period " + std::to_string(period) + " open");
+  }
+  return host.writeStorage(kTimelyKey, 0, timely.encode());
+}
+
+} // namespace
+
+/**
+ * `rest` into distributions over `good` (§ 9.3, PG016), each with `rentPeriods` of rent: one over the whole tree when it fits a
  * shard, else one per non-empty node at the shard level, each given its rent for the bond's window
  * first and a pot pro rata to its sum. Too little to pay the rents: all of it to the recycle account,
  * as are what rounding leaves and, through their `onEnd`, what holders leave unclaimed (PG029).
  */
-Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const std::vector<Node>& shards,
+Roe<void> distribute(Host& host, uint32_t rentPeriods, const series::Kept& good, const std::vector<Node>& shards,
                      uint64_t rest) {
   auto shardParams = paramsOf<distribution::Params>(host.network(), BuiltIn::DISTRIBUTION);
   if (!shardParams) {
@@ -281,7 +346,7 @@ Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const
     if (!rent) {
       return rent.error();
     }
-    const auto window = mulDiv(rent.value(), t.rentPeriods, 1, false);
+    const auto window = mulDiv(rent.value(), rentPeriods, 1, false);
     if (!window || *window > kMaxAmount - rents) {
       return refused("The distributions' rent is out of range");
     }
@@ -308,7 +373,27 @@ Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const
   return left == 0 ? Roe<void>{} : host.transfer(AccountIds::ID_RECYCLE, kNative, left); // rounding
 }
 
-} // namespace
+Roe<void> checkOpened(const series::State& state, const OpenedLeaf& l) {
+  const auto kept = keptFor(state, l.period);
+  if (!kept) {
+    return refused("Period " + std::to_string(l.period) + " is not one the series keeps");
+  }
+  auto list = l.credits.root();
+  if (!list) {
+    return refused(list.error().message);
+  }
+  const Leaf leaf{l.key, owned::contentHash(l.debited, l.lastAuth, l.creditedBefore, list.value().hash, l.content),
+                  l.amount};
+  if (l.lastAuth.size() != 32 || l.content.size() != 32 || !leaf.check() || !leaf.owned()) {
+    return refused("The leaf is not an owned leaf that reads");
+  }
+  auto root = l.path.rootFrom(leaf);
+  if (l.path.siblings.size() != kept->depth || !root || root.value().hash != kept->root ||
+      root.value().sum != kept->total) {
+    return refused("The leaf is not in period " + std::to_string(l.period) + "'s commitment");
+  }
+  return {};
+}
 
 std::string Terms::encode() const {
   Writer out;
@@ -317,7 +402,7 @@ std::string Terms::encode() const {
     out.lenBytes(key);
   }
   out.u8(faults).u32(proverShare).u64(payTo).u64(releaseDelaySlots).u32(rentPeriods).u64(checkWindowSlots);
-  out.raw(seriesTerms);
+  out.raw(seriesTerms).u64(vault).u32(timelyPeriods);
   return out.take();
 }
 
@@ -343,6 +428,8 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
   t.rentPeriods = in.u32();
   t.checkWindowSlots = in.u64();
   t.seriesTerms = in.raw(kTermsHashBytes);
+  t.vault = in.u64();
+  t.timelyPeriods = in.u32();
   if (!in.done()) {
     return RoeErrorBase("A bond's terms do not read");
   }
@@ -413,8 +500,114 @@ std::string State::encode() const {
   return out.take();
 }
 
-uint64_t capacityNeeded() {
-  return ProgramAccount::kEntryOverhead + kStateKey.size() + kStateBytes;
+uint64_t capacityNeeded(const Terms& terms) {
+  const uint64_t state = ProgramAccount::kEntryOverhead + kStateKey.size() + kStateBytes;
+  if (terms.timelyPeriods == 0) {
+    return state;
+  }
+  return state + ProgramAccount::kEntryOverhead + kTimelyKey.size() + Timely::ENTRY_BYTES +
+         uint64_t{terms.timelyPeriods} * Timely::ENTRY_BYTES;
+}
+
+ResultOrError<Timely, RoeErrorBase> Timely::read(const ProgramAccount& account, uint32_t periods) {
+  Timely t;
+  t.ring.assign(periods, {0, 0});
+  const auto it = account.storage.find(std::string(kTimelyKey));
+  if (it == account.storage.end()) {
+    return t;
+  }
+  Reader in(it->second);
+  t.stuckPeriod = in.u64();
+  t.stuckCount = in.u32();
+  for (auto& [period, count] : t.ring) {
+    period = in.u64();
+    count = in.u32();
+  }
+  if (!in.done()) {
+    return RoeErrorBase("A bond's count of timely challenges does not read");
+  }
+  return t;
+}
+
+std::string Timely::encode() const {
+  Writer out;
+  out.u64(stuckPeriod).u32(stuckCount);
+  for (const auto& [period, count] : ring) {
+    out.u64(period).u32(count);
+  }
+  return out.take();
+}
+
+void Timely::open(uint64_t period) {
+  if (ring.empty()) {
+    return;
+  }
+  auto& [held, count] = ring[period % ring.size()];
+  if (count > 0 && held != period) {
+    // Its challenges are past answering: they end only in a slash, and the lowest of them holds.
+    stuckPeriod = stuckCount == 0 ? held : std::min(stuckPeriod, held);
+    stuckCount += count;
+    count = 0;
+  }
+  held = period;
+  count += 1;
+}
+
+bool Timely::close(uint64_t period) {
+  if (ring.empty()) {
+    return true;
+  }
+  auto& [held, count] = ring[period % ring.size()];
+  if (count > 0 && held == period) {
+    count -= 1;
+    return true;
+  }
+  if (stuckCount == 0) {
+    return false;
+  }
+  stuckCount -= 1;
+  if (stuckCount == 0) {
+    stuckPeriod = 0;
+  }
+  return true;
+}
+
+std::optional<uint64_t> Timely::lowest() const {
+  std::optional<uint64_t> low;
+  if (stuckCount > 0) {
+    low = stuckPeriod;
+  }
+  for (const auto& [period, count] : ring) {
+    if (count > 0 && (!low || period < *low)) {
+      low = period;
+    }
+  }
+  return low;
+}
+
+uint64_t answerWindowSlots(const Network& net) {
+  challenge::Params p; // a network that sets none: a new network's
+  if (const std::string* bytes = net.paramsOf(BuiltIn::CHALLENGE)) {
+    if (auto set = readParams<challenge::Params>(*bytes)) {
+      p = set.value();
+    }
+  }
+  const uint64_t slot = std::max<uint64_t>(net.slotDuration, 1);
+  return (p.answerWindowSeconds + slot - 1) / slot;
+}
+
+std::optional<uint64_t> timelyPeriodsNeeded(const series::Terms& s, uint64_t checkWindowSlots, const Network& net) {
+  if (s.periodSlots == 0) {
+    return std::nullopt;
+  }
+  uint64_t span = 0;
+  for (const uint64_t part : {s.deadlineSlots, s.graceSlots, checkWindowSlots, answerWindowSlots(net)}) {
+    if (part > std::numeric_limits<uint64_t>::max() - span) {
+      return std::nullopt;
+    }
+    span += part;
+  }
+  return span / s.periodSlots + 1;
 }
 
 namespace {
@@ -656,6 +849,22 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (t.faults == 0 || (t.faults & ~Terms::ALL_FAULTS) != 0) {
     return refused("A bond is slashed for at least one of the three faults, and no other");
   }
+  // With a vault the bond comes last (PG047): the vault is there, the series' owner's, naming the series
+  // and this bond; and the holders' money is never at a named account's mercy.
+  if (t.vault != 0) {
+    auto vaultAccount = creation.readAccount(t.vault);
+    if (!vaultAccount || !vaultAccount.value().program || vaultAccount.value().program->program != BuiltIn::VAULT) {
+      return refused("The bond's vault " + std::to_string(t.vault) + " is not there");
+    }
+    auto vaultTerms = vault::Terms::decode(vaultAccount.value().program->terms);
+    if (!vaultTerms || vaultTerms.value().series != t.series || vaultTerms.value().bond != creation.accountId ||
+        vaultTerms.value().owner != t.owner) {
+      return refused("Vault " + std::to_string(t.vault) + " backs another series or bond, or has another owner");
+    }
+    if (t.faults != Terms::ALL_FAULTS || t.payTo != 0) {
+      return refused("A bond with a vault is slashed for all three faults and pays its rest into distributions");
+    }
+  }
   if (t.payTo >= AccountIds::ID_LIMIT) {
     return refused("A bond pays the rest to an account, or to distributions (0)");
   }
@@ -683,8 +892,22 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
     return refused("A bond gives its distributions " + std::to_string(p.minRentPeriods) + " to " +
                    std::to_string(kMaxRentPeriods) + " periods of rent on this network");
   }
-  if (creation.account.capacity < capacityNeeded()) {
-    return refused("A bond needs a capacity of " + std::to_string(capacityNeeded()) + " bytes");
+  // With a vault, a count of its timely challenges by period over every period that can still have one
+  // answerable (PG047); without, none.
+  if (t.vault == 0 && t.timelyPeriods != 0) {
+    return refused("A bond counts its timely challenges by period only with a vault");
+  }
+  if (t.vault != 0) {
+    const auto needed = timelyPeriodsNeeded(series.value().terms, t.checkWindowSlots, net);
+    if (!needed || *needed > Timely::MAX_PERIODS || t.timelyPeriods < *needed ||
+        t.timelyPeriods > Timely::MAX_PERIODS) {
+      return refused("A bond with a vault counts its timely challenges over " +
+                     (needed ? std::to_string(*needed) : std::string("too many")) + " to " +
+                     std::to_string(Timely::MAX_PERIODS) + " periods");
+    }
+  }
+  if (creation.account.capacity < capacityNeeded(t)) {
+    return refused("A bond needs a capacity of " + std::to_string(capacityNeeded(t)) + " bytes");
   }
   // Its series lives through period 0's grace, its finality and a check window, as after a
   // commitment of the period before it (PG046).
@@ -692,13 +915,27 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (!until) {
     return refused("The series' windows run past any slot");
   }
-  const ProgramAccount& made = *seriesAccount.value().program;
-  auto rent = creation.rentOf(NewAccount{made.program, made.terms, made.onEnd, made.capacity, 0, made.held});
-  if (!rent) {
-    return rent.error();
+  const uint64_t now = creation.now.slot;
+  if (auto paid = series::checkAccountRentThrough("The series", seriesAccount, *until, now, creation.rentOf, net);
+      !paid) {
+    return paid;
   }
-  return series::checkRentThrough(*until, creation.now.slot, series::rentBalanceOf(seriesAccount.value()), rent.value(),
-                                  net);
+  // So does the bond itself, from what it is made with above its stake, and its vault (PG047).
+  auto ownRent = creation.rentOf(creation.account);
+  if (!ownRent) {
+    return ownRent.error();
+  }
+  if (auto paid = series::checkRentThrough(
+          "The bond", *until, now, creation.account.amount - std::min(creation.account.amount, creation.account.held),
+          ownRent.value(), net);
+      !paid) {
+    return paid;
+  }
+  if (t.vault != 0) {
+    return series::checkAccountRentThrough("The vault", creation.readAccount(t.vault), *until, now, creation.rentOf,
+                                           net);
+  }
+  return {};
 }
 
 Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) const {
@@ -803,6 +1040,9 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
     state.openChallenges -= 1;
     if (ct.value().timely) {
       state.openTimely -= 1;
+      if (auto counted = countTimely(host, t, ct.value().commitment.period, false); !counted) {
+        return counted;
+      }
       if (!state.badPeriod || ct.value().commitment.period < *state.badPeriod) {
         state.badPeriod = ct.value().commitment.period;
         state.beforeBad = ct.value().before;
@@ -816,6 +1056,7 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
 
   // The prover's share now; the rest stays held until `settle`.
   uint64_t share = 0;
+  RentKept rent;
   if (slashing) {
     state.status = Status::Slashed;
     // The series commits no more: what `settle` needs of it is kept now, so a series gone later takes
@@ -823,18 +1064,30 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
     if (auto series = readSeries(host, t); series && !series.value().state.kept.empty()) {
       state.newestAtSlash = series.value().state.kept.back();
     }
-    share = mulDiv(account.held, t.proverShare, kPartsPerWhole, false).value_or(0);
+    // Nothing after a slash depends on the owner paying: the stake pays the rent through `settle`
+    // first, its own and its vault's (PG047).
+    auto kept = rentToSettle(host, t, state);
+    if (!kept) {
+      return kept.error();
+    }
+    rent = kept.value();
+    share = mulDiv(account.held - rent.total(), t.proverShare, kPartsPerWhole, false).value_or(0);
   }
   if (auto wrote = writeState(host, state); !wrote) {
     return wrote;
   }
-  if (share == 0) {
+  if (share == 0 && rent.total() == 0) {
     return {};
   }
-  if (auto kept = host.setHeld(account.held - share); !kept) {
+  if (auto kept = host.setHeld(account.held - rent.total() - share); !kept) {
     return kept;
   }
-  return host.transfer(prover, kNative, share);
+  if (rent.vault > 0) {
+    if (auto paid = host.transfer(t.vault, kNative, rent.vault); !paid) {
+      return paid;
+    }
+  }
+  return share > 0 ? host.transfer(prover, kNative, share) : Roe<void>{};
 }
 
 Roe<void> Program::settle(Host& host, std::string_view args) const {
@@ -876,13 +1129,42 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
   } else {
     good = newest;
   }
-  const uint64_t rest = account.held;
+  uint64_t rest = account.held;
   state.status = Status::Settled;
   if (auto wrote = writeState(host, state); !wrote) {
     return wrote;
   }
   if (auto freed = host.setHeld(0); !freed) {
     return freed;
+  }
+  if (t.vault != 0) {
+    // The vault gives up what the good tree's leaves hold: it keeps the payouts that tree covers, the
+    // deposits it doesn't count and its own rent, and pays the rest here (§ 9.6, PG047). One already
+    // gone holds nothing.
+    if (auto vaultAccount = host.readAccount(t.vault); vaultAccount && vaultAccount.value().program) {
+      const auto nativeNow = [&host]() -> Roe<uint64_t> {
+        auto self = host.readAccount(host.self());
+        if (!self) {
+          return self.error();
+        }
+        const auto it = self.value().wallet.mBalances.find(kNative);
+        return it == self.value().wallet.mBalances.end() || it->second < 0 ? uint64_t{0}
+                                                                           : static_cast<uint64_t>(it->second);
+      };
+      auto before = nativeNow();
+      if (!before) {
+        return before.error();
+      }
+      const vault::DrainArgs drain{good.has_value(), good ? good->period : 0, good ? good->deposits : 0};
+      if (auto drained = host.call(t.vault, vault::M_DRAIN, drain.encode(), 0); !drained) {
+        return drained;
+      }
+      auto after = nativeNow();
+      if (!after) {
+        return after.error();
+      }
+      rest += after.value() > before.value() ? after.value() - before.value() : 0;
+    }
   }
   if (rest == 0) {
     return {};
@@ -896,7 +1178,7 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
   if (!good || good->total == 0) {
     return host.transfer(AccountIds::ID_RECYCLE, kNative, rest); // no tree to pay against
   }
-  return distribute(host, t, *good, decoded.value().shards, rest);
+  return distribute(host, t.rentPeriods, *good, decoded.value().shards, rest);
 }
 
 Roe<void> Program::release(Host& host) const {
@@ -932,6 +1214,18 @@ Roe<void> Program::release(Host& host) const {
   const uint64_t slot = host.now().slot;
   if (slot < finalSlot || slot - finalSlot < t.releaseDelaySlots) {
     return refused("The release delay runs to slot " + std::to_string(finalSlot + t.releaseDelaySlots));
+  }
+  // The holders' money goes out before the owner's stake: its vault is closed first, which anyone may
+  // do once the release delay has passed (PG047).
+  if (t.vault != 0) {
+    auto vaultAccount = host.readAccount(t.vault);
+    if (!vaultAccount || !vaultAccount.value().program) {
+      return refused("The bond's vault " + std::to_string(t.vault) + " is not there");
+    }
+    auto vaultState = vault::State::read(*vaultAccount.value().program);
+    if (!vaultState || vaultState.value().phase == vault::Phase::Open) {
+      return refused("The bond's vault " + std::to_string(t.vault) + " is not closed yet");
+    }
   }
   state.status = Status::Released;
   if (auto wrote = writeState(host, state); !wrote) {
@@ -978,7 +1272,57 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
   const SeriesView& view = series.value();
   // The period it holds the holder to: the statement's, or (a credit applied by a leaf) the leaf's.
   std::optional<series::Kept> period;
-  if (opening.hasStatement()) {
+  if (opening.deposit) {
+    // A deposit of the bond's vault, for the Account ID its reference opens to, held to the commitment
+    // that first counts it (PG039, PG047 (9)), with the payee's consent to show its leaf.
+    const challenge::Opening::DepositCredit& d = *opening.deposit;
+    if (t.vault == 0 || d.vault != t.vault) {
+      return refused("The deposit is not of the bond's vault");
+    }
+    auto vaultAccount = host.readAccount(t.vault);
+    if (!vaultAccount || !vaultAccount.value().program) {
+      return refused("The bond's vault " + std::to_string(t.vault) + " is not there");
+    }
+    const ProgramAccount& v = *vaultAccount.value().program;
+    auto vaultTerms = vault::Terms::decode(v.terms);
+    auto vaultState = vault::State::read(v);
+    if (!vaultTerms || !vaultState) {
+      return refused("The bond's vault does not read");
+    }
+    auto record = vault::depositAt(v, vaultTerms.value(), vaultState.value(), d.number);
+    if (!record) {
+      return refused(record.error().message);
+    }
+    if (d.accountId.size() != 32 || d.refNonce.size() != 32 ||
+        vault::depositReference(d.accountId, d.refNonce) != record.value().reference) {
+      return refused("The reference does not open to that Account ID");
+    }
+    const uint64_t left = record.value().left - record.value().returning;
+    if (opening.amount == 0 || opening.amount > left) {
+      return refused("Deposit " + std::to_string(d.number) + " has " + std::to_string(left) +
+                     " left: a challenge holds the holder to 1 to that");
+    }
+    for (const series::Kept& k : view.state.kept) {
+      if (k.deposits > d.number) {
+        period = k;
+        break;
+      }
+    }
+    if (!period) {
+      return refused("No commitment the series keeps counts deposit " + std::to_string(d.number) + " first");
+    }
+    if (period->period > 0 && period->period == view.state.kept.front().period) {
+      // A commitment the ring dropped may have counted it first: that one is no longer kept to answer for.
+      return refused("The commitment that first counts deposit " + std::to_string(d.number) +
+                     " may be one the series no longer keeps");
+    }
+    owned::Ids payee;
+    payee.accountId = d.accountId;
+    if (auto consent = d.consent.check(t.series, owned::depositCreditId(t.vault, d.number), payee, host.now().slot);
+        !consent) {
+      return refused(consent.error().message);
+    }
+  } else if (opening.hasStatement()) {
     if (t.signerOf(opening.statement) == nullptr) {
       return refused("The statement is not signed by one of the bond's keys");
     }
@@ -1091,6 +1435,11 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
   }
   state.openChallenges += 1;
   state.openTimely += ct.timely ? 1 : 0;
+  if (ct.timely) {
+    if (auto counted = countTimely(host, t, ct.commitment.period, true); !counted) {
+      return counted;
+    }
+  }
   return writeState(host, state);
 }
 
@@ -1114,6 +1463,15 @@ Roe<void> Program::answered(Host& host) const {
   }
   state.openChallenges -= 1;
   state.openTimely -= ct.value().timely ? 1 : 0;
+  if (ct.value().timely) {
+    auto terms = Terms::decode(host.state().terms);
+    if (!terms) {
+      return refused(terms.error().message);
+    }
+    if (auto counted = countTimely(host, terms.value(), ct.value().commitment.period, false); !counted) {
+      return counted;
+    }
+  }
   return writeState(host, state);
 }
 
@@ -1228,7 +1586,9 @@ Lines Program::describeTerms(std::string_view terms) const {
           {"Release delay (slots)", std::to_string(t.releaseDelaySlots)},
           {"Rent periods for each distribution", std::to_string(t.rentPeriods)},
           {"Check window (slots)", std::to_string(t.checkWindowSlots)},
-          {"Series' terms (hash)", hexOf(t.seriesTerms)}};
+          {"Series' terms (hash)", hexOf(t.seriesTerms)},
+          {"Vault", t.vault == 0 ? "none" : std::to_string(t.vault)},
+          {"Timely challenges counted over (periods)", std::to_string(t.timelyPeriods)}};
 }
 
 Lines Program::describeCall(uint16_t method, std::string_view args) const {
