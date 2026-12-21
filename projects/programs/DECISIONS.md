@@ -956,3 +956,41 @@ bond's format; decide it with (1), before any network switches programs on); `ch
 host's surface at creation, wider than this gap needs, PG010; worth deciding with (2)); the series checking at its
 creation that the bond is its owner's (the bond isn't there yet); ids derived from their creator (closes every case
 of an id taken first, and changes a transaction that is built).
+
+## PG046 — A bond is bound to its series' terms and settles without it
+
+**Date:** 2026-12-21  
+**Status:** Proposed  
+**Decision:** Three changes to the bond, closing what
+[PG045](#pg045--a-bond-answers-only-for-a-series-of-its-own-owner) left open. (1) **The series comes first, and the
+ledger says so.** A bond's creation reads the account at `series` and is refused unless it is a series whose `owner`
+is the bond's, whose terms name the bond's id, and whose terms hash to the bond's new term `seriesTerms`
+(`H("pp-ledger/series-terms/v1" ‖ terms)`, 32 bytes). A program's creation check gains a read of accounts, the one a
+call has: the state as of the transaction, nothing written. (2) **The bond answers only for those terms.** Every read
+of the series through the bond also checks the hash. A series made again at the id has other terms, since its start
+slot is at least its own creation's slot, so it answers for nothing. (3) **A slash copies what `settle` needs.** At
+its slash the bond copies the series' newest kept commitment into its state (`u8 has ‖ Kept`, 74 bytes). The series
+commits nothing once its bond is slashed, so the copy is what `settle` would have read; `settle` then reads no series:
+the check window runs from the copy's slot, and it pays over the copy, or over `beforeBad`
+([PG038](#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)), which a timely challenge already
+copied from its own. Settling an unanswered challenge after the slash reads no series either, as built.  
+**Rationale:** PG045 left three gaps. A bond could be made before its series, and a stranger who took the series' id
+left it answering for nothing; an owner whose series ended could make it again at the id, empty, give it a final
+commitment and release the stake past every fault of the old one; and a series gone after a slash took the holders'
+payout with it, since `settle` read the series, and the bond's stake was recycled instead
+([PG029](#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends)). (1) closes the first in the ledger, not
+only in pp-client. (2) closes the second: an id names an account, its terms hash names the series. (3) closes the
+third, and is small: the ring is frozen at the slash, `settle` needs only its newest entry and the one `beforeBad`
+already holds, so one commitment is copied, not the ring. A creation that reads is safe for nodes that hold only some
+accounts: a node warming up applies a creation as its record says and runs no check.  
+**Costs accepted:** the bond's terms grow by 32 bytes and its state by 74 (capacity 113 to 187), beside its terms'
+ML-DSA keys of 1 952 bytes each; the formats change in place, as no network has a program on. The creation check's
+surface widens by one read ([PG010](#pg010--no-wider-than-the-first-programs-need)). A series gone
+before any slash still leaves its bond unslashable for a miss or a leaf fault (no state, no trees) and unreleasable
+(no final commitment): its stake is recycled when its rent runs out, and its owner gains nothing.  
+**Alternatives rejected:** copying the whole ring at the slash (up to `maxKept` × 73 bytes, 2.2 KB by default, of
+which `settle` reads one entry); binding the bond to the series' creation slot or block (not in what a program
+reads); the hash without the creation read (a bond made first still answers for nothing); ids derived from their
+creator (closes every case of an id taken first, and changes a transaction that is built); proving an equivocation
+of two statements against a gone series from its terms' bytes, checked by the hash (a path for a case where the
+owner already loses the stake).
