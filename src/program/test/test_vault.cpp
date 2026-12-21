@@ -145,6 +145,17 @@ TEST(VaultTest, TermsAndRecordsReadBackExactly) {
   EXPECT_EQ(vault::Params::decode(vault::Params{77}.encode()).value().minDeposit, 77u);
 }
 
+TEST(VaultTest, KnownAnswers) {
+  // Computed apart from the code (WIRE_SCHEMA § The vault): SHA-256 of the tag and the bytes.
+  const auto fill = [](char c) { return std::string(32, c); };
+  const auto hex = [](const std::string& bytes) { return utl::hexEncode(bytes); };
+  EXPECT_EQ(hex(vault::depositReference(fill('a'), fill('n'))),
+            "cb118426a3685fcd3495b8aee12a4f258cbaa61c98bf2ed38735cdf61d6dce40");
+  EXPECT_EQ(hex(vault::payoutPurpose(9, 400, 7)), "b3706e985c126a097b5695591b27078f196dabec4100473771b3e10319504ed8");
+  EXPECT_EQ(hex(vault::debitOf(Leaf::holdKey(fill('s'), fill('p'), fill('q'), 1000), 5)),
+            "7d9cf3e2f45b273a124fab9d9216649a51664e3574397694439fece88e840d6c");
+}
+
 TEST(VaultTest, ASeriesWithAVaultHasABondAndNoCoverRatio) {
   Scene s;
   series::Terms& t = s.seriesTerms;

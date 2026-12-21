@@ -17,6 +17,7 @@
 #include "ledger/program/Series.h"
 #include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
+#include "ledger/program/Vault.h"
 #include "common/io/Json.h"
 
 #include <algorithm>
@@ -126,7 +127,7 @@ pp::Roe<uint64_t> rentOf(const pp::ledger::BlockChainConfig& config, const op::P
 } // namespace
 
 ProgramCommands::ProgramCommands(CLI::App& app) {
-  program_ = app.add_subcommand("program", "The built-in programs: series, bonds, challenges, distributions");
+  program_ = app.add_subcommand("program", "The built-in programs: series, bonds, challenges, distributions, vaults");
   program_->require_subcommand(1);
 
   show_ = program_->add_subcommand("show", "A program account: its program, terms and state, as the node says");
@@ -186,6 +187,7 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   ownerAuthorize_->add_option("--prev-debited", prevDebited_, "What the leaf was lowered by so far");
   ownerAuthorize_->add_option("--decrease", decrease_, "What it is lowered by now")->required();
   ownerAuthorize_->add_option("--purpose", purpose_, "What for: the service's 32 bytes (hex)");
+  ownerAuthorize_->add_option("--payout", payout_, "Or: a withdrawal through a vault, VAULT,AMOUNT,DESTINATION");
   ownerAuthorize_->add_option("--credit-to", creditTo_, "Or: a credit to another owned leaf, its ids");
   ownerAuthorize_->add_option("--credited", creditAmount_, "With --credit-to: what that leaf gains");
   ownerAuthorize_->add_option("--nonce", nonce_, "With --credit-to: 32 bytes (hex; default random)");
@@ -205,7 +207,10 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
       ->required();
   ownerConsent_->add_option("--pub", pub_, "Its public key (default: the .pub beside a .key file)");
   ownerConsent_->add_option("--series", series_, "The series account")->required();
-  ownerConsent_->add_option("--credit-id", creditId_, "The credit (33 bytes, hex)")->required();
+  ownerConsent_
+      ->add_option("--credit-id", creditId_,
+                   "The credit: 33 bytes (hex), auth:AUTHORIZATION_ID or deposit:VAULT:NUMBER")
+      ->required();
   ownerConsent_->add_option("--delegation", delegation_, "A delegation file the party signed");
   ownerConsent_->add_option("-o,--output", out_, "Consent file to write")->required();
 
@@ -225,6 +230,8 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   seriesCreate_.cmd->add_option("--bond", bond_, "The bond that answers for it (it names this series)");
   seriesCreate_.cmd->add_option("--late-fee", lateFee_, "With a bond: a day late, parts in 10 000 of its stake");
   seriesCreate_.cmd->add_option("--cover-ratio", coverRatio_, "With a bond: a total covers at most this × its stake");
+  seriesCreate_.cmd->add_option("--vault", vault_,
+                                "With a bond: the vault that holds what it owes, its cover (made next, then the bond)");
   seriesCreate_.cmd->add_option("--amount", amount_, "Native tokens it starts with: its rent")->required();
 
   seriesCommit_.cmd = series->add_subcommand("commit", "Commit a period's tree");
@@ -233,6 +240,8 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   seriesCommit_.cmd->add_option("--tree", treeFile_, "The period's tree file")->required();
   seriesCommit_.cmd->add_option("--last-sequence", lastSequence_, "The last statement the period covers")->required();
   seriesCommit_.cmd->add_flag("--final", final_, "The series' last commitment");
+  seriesCommit_.cmd->add_option("--deposits", deposits_,
+                                "With a vault: how many of its deposits the commitments have credited so far");
   seriesCommit_.cmd->add_option("--pay", pay_, "Paid in: a late commitment's fee (the rest comes back)");
 
   auto* bond = program_->add_subcommand("bond", "A bond answering for a series");
@@ -320,6 +329,11 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
                                  "With --credited, for a credit applied by a leaf: the payer's owned-leaf file");
   challengeOpen_.cmd->add_option("--period", period_, "With --payer-leaf: its period");
   challengeOpen_.cmd->add_option("--tree", treeFile_, "With --payer-leaf: its period's tree file");
+  challengeOpen_.cmd->add_option("--vault-deposit", vaultDepositNumber_,
+                                 "A deposit of the bond's vault is in its payee's leaf: its number (PG039)");
+  challengeOpen_.cmd->add_option("--for", payeeFor_,
+                                 "With --vault-deposit: the payee's Account ID (hex) or public key, as referenced");
+  challengeOpen_.cmd->add_option("--ref-nonce", refNonce_, "With --vault-deposit: the reference's nonce (hex)");
   challengeOpen_.cmd->add_option("--deposit", deposit_, "Paid in (default: the least, with its rent)");
   challengeOpen_.cmd->add_option("--id", newId_, "The challenge's account id (default: a random one)");
 
@@ -360,6 +374,72 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   claim_.cmd->add_option("--to", to_, "With --claim-key: the account paid");
   claim_.cmd->add_option("--hold-payee", holdPayee_, "A hold, claimed by its payer: the payee's Account ID (hex)");
   claim_.cmd->add_option("--hold-expiry", holdExpiry_, "With --hold-payee: the hold's expiry slot");
+
+  auto* vault = program_->add_subcommand("vault", "A vault: money held for a series' leaves, out only as owners sign");
+  vault->require_subcommand(1);
+  vaultCreate_.cmd = vault->add_subcommand("create", "Make a vault account: after its series, before its bond");
+  addSendOptions(vaultCreate_, "Its owner, the series'");
+  vaultCreate_.cmd->add_option("--id", newId_, "Its account id (default: the one its series names)");
+  vaultCreate_.cmd->add_option("--series", series_, "The series it backs: made first, naming it and a bond")
+      ->required();
+  vaultCreate_.cmd->add_option("--deposits-kept", depositsKept_, "Deposit records it keeps")->required();
+  vaultCreate_.cmd->add_option("--payouts-kept", payoutsKept_, "Payouts it keeps")->required();
+  vaultCreate_.cmd->add_option("--min-deposit", minDeposit_, "The least deposit (default: the network's)");
+  vaultCreate_.cmd->add_option("--amount", amount_, "Its rent, with its rings (default: 4 periods)");
+
+  vaultDeposit_.cmd = vault->add_subcommand("deposit", "Pay into a vault for a leaf owner");
+  addSendOptions(vaultDeposit_, "Who pays it in: a return or a refund goes back here");
+  vaultDeposit_.cmd->add_option("--vault", vault_, "The vault account")->required();
+  vaultDeposit_.cmd->add_option("--amount", amount_, "What it pays in")->required();
+  vaultDeposit_.cmd->add_option("--for", payeeFor_, "The leaf owner's Account ID (hex) or public key");
+  vaultDeposit_.cmd->add_option("--ref-nonce", refNonce_, "With --for: the nonce the holder gave (hex, 32 bytes)");
+  vaultDeposit_.cmd->add_option("--reference", reference_, "Or: the reference itself (hex, 32 bytes)");
+
+  vaultWithdraw_.cmd = vault->add_subcommand("withdraw", "Record a payout a leaf's owner signed for");
+  addSendOptions(vaultWithdraw_, "Anyone: the holder, or the leaf's owner");
+  vaultWithdraw_.cmd->add_option("--vault", vault_, "The vault account")->required();
+  vaultWithdraw_.cmd->add_option("--owner-say", ownerSay_, "The owner's-say file (owner authorize --payout)")
+      ->required();
+  vaultWithdraw_.cmd->add_option("--amount", amount_, "The payout")->required();
+  vaultWithdraw_.cmd->add_option("--to", to_, "Its destination")->required();
+  vaultWithdraw_.cmd->add_option("--statement", statementFile_, "The holder's debit statement file");
+  vaultWithdraw_.cmd->add_option("--leaf-amount", holdsAmount_, "With --statement: the amount it names");
+  vaultWithdraw_.cmd->add_option("--other", holdsOther_, "With --statement: the 32 bytes it names (hex)");
+  vaultWithdraw_.cmd->add_option("--owned", ownedFile_, "Or: the lowered leaf's owned-leaf file");
+  vaultWithdraw_.cmd->add_option("--tree", treeFile_, "With --owned: its period's tree file");
+  vaultWithdraw_.cmd->add_option("--period", period_, "With --owned: its period");
+
+  vaultReturn_.cmd = vault->add_subcommand("return", "Queue a deposit's return to its sender");
+  addSendOptions(vaultReturn_, "The vault's owner");
+  vaultReturn_.cmd->add_option("--vault", vault_, "The vault account")->required();
+  vaultReturn_.cmd->add_option("--deposit", depositNumber_, "The deposit's number")->required();
+  vaultReturn_.cmd->add_option("--amount", amount_, "What goes back")->required();
+
+  vaultPay_.cmd = vault->add_subcommand("pay", "Pay a payout that has come due");
+  addSendOptions(vaultPay_, "Anyone");
+  vaultPay_.cmd->add_option("--vault", vault_, "The vault account")->required();
+  vaultPay_.cmd->add_option("--payout", payoutNumber_, "The payout's number")->required();
+
+  vaultRedirect_.cmd = vault->add_subcommand("redirect", "Re-point an owed withdrawal, as its leaf's owner");
+  addSendOptions(vaultRedirect_, "Anyone");
+  vaultRedirect_.cmd->add_option("--vault", vault_, "The vault account")->required();
+  vaultRedirect_.cmd->add_option("--payout", payoutNumber_, "The payout's number")->required();
+  vaultRedirect_.cmd->add_option("--to", to_, "Its new destination")->required();
+  vaultRedirect_.cmd->add_option("--owner-say", ownerSay_, "The owner's-say file of the withdrawal")->required();
+  vaultRedirect_.cmd->add_option("--owner-key", redirectKey_, "The leaf owner's key file")->required();
+  vaultRedirect_.cmd->add_option("--owner-pub", redirectPub_, "Its public key (default: the .pub beside it)");
+
+  vaultRefund_.cmd =
+      vault->add_subcommand("refund", "Refund a deposit no good commitment counts, after a drain or a close");
+  addSendOptions(vaultRefund_, "Anyone: it goes to the deposit's sender");
+  vaultRefund_.cmd->add_option("--vault", vault_, "The vault account")->required();
+  vaultRefund_.cmd->add_option("--deposit", depositNumber_, "The deposit's number")->required();
+
+  vaultClose_.cmd = vault->add_subcommand(
+      "close", "Close a vault after its series' final commitment: distributions over the final tree");
+  addSendOptions(vaultClose_, "Anyone");
+  vaultClose_.cmd->add_option("--vault", vault_, "The vault account")->required();
+  vaultClose_.cmd->add_option("--tree", treeFile_, "The final tree, when it is split into shards");
 }
 
 void ProgramCommands::addSendOptions(Send& send, const std::string& fromHelp) {
@@ -380,8 +460,10 @@ bool ProgramCommands::needsNode() const {
 }
 
 const ProgramCommands::Send* ProgramCommands::parsedSend() const {
-  for (const Send* send : {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &bondSettle_,
-                           &challengeOpen_, &challengeAnswer_, &distributionCreate_, &claim_}) {
+  for (const Send* send :
+       {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &bondSettle_, &challengeOpen_,
+        &challengeAnswer_, &distributionCreate_, &claim_, &vaultCreate_, &vaultDeposit_, &vaultWithdraw_, &vaultReturn_,
+        &vaultPay_, &vaultRedirect_, &vaultRefund_, &vaultClose_}) {
     if (send->cmd->parsed()) {
       return send;
     }
@@ -512,11 +594,38 @@ std::string randomBytes(size_t size) {
   return bytes;
 }
 
-/** A credit of a leaf's period: `ID:AMOUNT` (33 bytes in hex) or `auth:AUTHORIZATION_ID:AMOUNT`. */
+/** A credit id: 33 bytes in hex, `auth:AUTHORIZATION_ID` or `deposit:VAULT:NUMBER` (PG039). */
+pp::Roe<std::string> creditIdArg(const std::string& id, const std::string& option) {
+  if (id.rfind("auth:", 0) == 0) {
+    auto auth = hexArg(id.substr(5), 32, option);
+    if (!auth) {
+      return auth.error();
+    }
+    return prog::owned::authCreditId(auth.value());
+  }
+  if (id.rfind("deposit:", 0) == 0) {
+    const std::string rest = id.substr(8);
+    const size_t colon = rest.find(':');
+    try {
+      if (colon == std::string::npos) {
+        throw std::invalid_argument(rest);
+      }
+      return prog::owned::depositCreditId(std::stoull(rest.substr(0, colon)), std::stoull(rest.substr(colon + 1)));
+    } catch (const std::exception&) {
+      return pp::Error(option + ": a deposit's credit id is deposit:VAULT:NUMBER, not " + id);
+    }
+  }
+  return hexArg(id, 33, option);
+}
+
+/**
+ * A credit of a leaf's period: `ID:AMOUNT`, the id 33 bytes in hex, `auth:AUTHORIZATION_ID` or
+ * `deposit:VAULT:NUMBER`.
+ */
 pp::Roe<std::pair<std::string, uint64_t>> creditArg(const std::string& spec) {
   const size_t at = spec.rfind(':');
   if (at == std::string::npos) {
-    return pp::Error("a credit is ID:AMOUNT or auth:AUTHORIZATION_ID:AMOUNT, not " + spec);
+    return pp::Error("a credit is ID:AMOUNT, auth:AUTHORIZATION_ID:AMOUNT or deposit:VAULT:NUMBER:AMOUNT, not " + spec);
   }
   uint64_t amount = 0;
   try {
@@ -524,19 +633,27 @@ pp::Roe<std::pair<std::string, uint64_t>> creditArg(const std::string& spec) {
   } catch (const std::exception&) {
     return pp::Error("a credit's amount is a number: " + spec);
   }
-  const std::string id = spec.substr(0, at);
-  if (id.rfind("auth:", 0) == 0) {
-    auto auth = hexArg(id.substr(5), 32, "--credit");
-    if (!auth) {
-      return auth.error();
-    }
-    return std::make_pair(prog::owned::authCreditId(auth.value()), amount);
+  auto id = creditIdArg(spec.substr(0, at), "--credit");
+  if (!id) {
+    return id.error();
   }
-  auto raw = hexArg(id, 33, "--credit");
-  if (!raw) {
-    return raw.error();
+  return std::make_pair(id.value(), amount);
+}
+
+/** A deposit's reference: `--reference`, or the one `--for` and `--ref-nonce` make. */
+pp::Roe<std::string> referenceArg(const std::string& reference, const std::string& payee, const std::string& nonce) {
+  if (!reference.empty()) {
+    return hexArg(reference, 32, "--reference");
   }
-  return std::make_pair(raw.value(), amount);
+  if (payee.empty() || nonce.empty()) {
+    return pp::Error("give --for and --ref-nonce (or --reference)");
+  }
+  auto id = accountIdArg(payee, "--for");
+  auto n = hexArg(nonce, 32, "--ref-nonce");
+  if (!id || !n) {
+    return !id ? id.error() : n.error();
+  }
+  return prog::vault::depositReference(id.value(), n.value());
 }
 
 /** The salt: `--salt`, or the one `--state` gives. */
@@ -650,10 +767,25 @@ int ProgramCommands::runOwner() {
           return fail(ok.error().message);
         }
       }
+    } else if (!payout_.empty()) {
+      // A withdrawal through a vault (§ 9.6): the payout's amount comes out of the decrease.
+      uint64_t vault = 0;
+      uint64_t amount = 0;
+      uint64_t to = 0;
+      char c1 = 0;
+      char c2 = 0;
+      std::istringstream in(payout_);
+      if (!(in >> vault >> c1 >> amount >> c2 >> to) || c1 != ',' || c2 != ',' || !in.eof()) {
+        return fail("--payout is VAULT,AMOUNT,DESTINATION, not " + payout_);
+      }
+      if (amount == 0 || amount > decrease_) {
+        return fail("--payout: the amount is 1 to the --decrease");
+      }
+      a.purpose = prog::vault::payoutPurpose(vault, amount, to);
     } else {
       auto purpose = hexArg(purpose_, 32, "--purpose");
       if (!purpose) {
-        return fail("give --purpose (32 bytes, hex) or --credit-to");
+        return fail("give --purpose (32 bytes, hex), --credit-to or --payout");
       }
       a.purpose = purpose.value();
     }
@@ -705,7 +837,7 @@ int ProgramCommands::runOwner() {
   }
   if (ownerConsent_->parsed()) {
     auto pair = keyPairArg(signingKey_, pub_, "-k");
-    auto creditId = hexArg(creditId_, 33, "--credit-id");
+    auto creditId = creditIdArg(creditId_, "--credit-id");
     if (!pair || !creditId) {
       return fail(!pair ? pair.error().message : creditId.error().message);
     }
@@ -804,6 +936,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     t.bond = bond_;
     t.lateFee = lateFee_;
     t.coverRatio = coverRatio_;
+    t.vault = vault_;
     op::ProgramAccountSpec spec;
     spec.id = newId;
     spec.program = prog::BuiltIn::SERIES;
@@ -822,6 +955,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     c.depth = tree.value().depth();
     c.lastSequence = lastSequence_;
     c.final = final_;
+    c.deposits = deposits_;
     call(series_, prog::BuiltIn::SERIES, prog::series::M_COMMIT, c.encode(), pay_, {});
   } else if (&send == &bondCreate_) {
     // The series first, by the same owner, naming the bond: a bond whose series is somebody else's
@@ -870,6 +1004,20 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     t.rentPeriods = rentPeriods_;
     t.checkWindowSlots = slotsOf(checkWindowSeconds_ != 0 ? checkWindowSeconds_ : params.value().checkWindowMinSeconds,
                                  config.slotDuration);
+    if (seriesTerms.value().vault != 0) {
+      // Its series' vault, made before it; it counts timely challenges by period for the vault (PG047).
+      t.vault = seriesTerms.value().vault;
+      prog::Network net;
+      net.slotDuration = config.slotDuration;
+      if (const std::string* cp = config.programs.paramsOf(prog::BuiltIn::CHALLENGE)) {
+        net.params[prog::BuiltIn::CHALLENGE] = *cp;
+      }
+      const auto needed = prog::bond::timelyPeriodsNeeded(seriesTerms.value(), t.checkWindowSlots, net);
+      if (!needed || *needed > prog::bond::Timely::MAX_PERIODS) {
+        return fail("series " + std::to_string(series_) + ": its periods are too short for its windows");
+      }
+      t.timelyPeriods = static_cast<uint32_t>(*needed);
+    }
     op::ProgramAccountSpec spec;
     spec.id = bondId.value();
     spec.program = prog::BuiltIn::BOND;
@@ -1020,6 +1168,45 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     for (uint64_t id : ids) {
       std::cout << "Distribution account, if one is made: " << id << "\n";
     }
+  } else if (&send == &challengeOpen_ && vaultDepositNumber_ >= 0) {
+    // A deposit of the bond's vault is in its payee's leaf (PG039, PG047): the payee and the nonce
+    // that open its reference, and the payee's consent.
+    auto bondAccount = readProgramAccount(client, bond_);
+    if (!bondAccount) {
+      return fail(bondAccount.error().message);
+    }
+    auto bt = termsOf<prog::bond::Terms>(bondAccount.value(), prog::BuiltIn::BOND, "bond");
+    if (!bt || bt.value().vault == 0) {
+      return fail(!bt ? bt.error().message : "the bond has no vault");
+    }
+    auto id = accountIdArg(payeeFor_, "--for");
+    auto nonce = hexArg(refNonce_, 32, "--ref-nonce");
+    auto consentBytes = readHexFile(consentFile_);
+    if (!id || !nonce || !consentBytes) {
+      return fail(!id ? id.error().message : (!nonce ? nonce.error().message : consentBytes.error().message));
+    }
+    auto consent = prog::owned::Consent::decode(consentBytes.value());
+    if (!consent) {
+      return fail(consentFile_ + ": " + consent.error().message);
+    }
+    prog::challenge::Opening o;
+    o.kind = prog::challenge::Kind::Deposit;
+    o.amount = holdsAmount_;
+    prog::challenge::Opening::DepositCredit d;
+    d.vault = bt.value().vault;
+    d.number = static_cast<uint64_t>(vaultDepositNumber_);
+    d.accountId = id.value();
+    d.refNonce = nonce.value();
+    d.consent = consent.value();
+    o.deposit = d;
+    if (o.amount == 0) {
+      return fail("--amount: what the payee's leaf lists at least, at most what the deposit has left");
+    }
+    if (deposit_ == 0) {
+      return fail("--deposit: what the challenge pays in, its deposit and its rent");
+    }
+    call(bond_, prog::BuiltIn::BOND, prog::bond::M_CHALLENGE, o.encode(), deposit_, {newId});
+    std::cout << "Challenge account " << newId << ", deposit " << deposit_ << "\n";
   } else if (&send == &challengeOpen_) {
     prog::challenge::Opening o;
     if (!statementFile_.empty()) {
@@ -1171,9 +1358,10 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       a.creditedBefore = l.creditedBefore;
       a.content = l.content;
       a.path = l.path;
-      if (o.kind == prog::challenge::Kind::Credited) {
-        // The credit in the payee's list: its id is the payer's authorization's.
-        const std::string id = prog::owned::authCreditId(o.lastAuth);
+      if (o.kind == prog::challenge::Kind::Credited || o.kind == prog::challenge::Kind::Deposit) {
+        // The credit in the payee's list: its id is the payer's authorization's, or the deposit's.
+        const std::string id = o.deposit ? prog::owned::depositCreditId(o.deposit->vault, o.deposit->number)
+                                         : prog::owned::authCreditId(o.lastAuth);
         auto credits = file.value().creditTree();
         if (!credits) {
           return fail(credits.error().message);
@@ -1336,6 +1524,170 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       c.signature = std::string(1, static_cast<char>(prog::Statement::ALG_ML_DSA_65)) + sig.value();
     }
     call(distribution_, prog::BuiltIn::DISTRIBUTION, prog::distribution::M_CLAIM, c.encode(), 0, {});
+  } else if (&send == &vaultCreate_) {
+    // After its series, which names it and a bond; before that bond, which stakes last (PG047).
+    auto seriesAccount = readProgramAccount(client, series_);
+    if (!seriesAccount) {
+      return fail(seriesAccount.error().message + ": make the series first, naming the vault and its bond");
+    }
+    auto seriesTerms = termsOf<prog::series::Terms>(seriesAccount.value(), prog::BuiltIn::SERIES, "series");
+    if (!seriesTerms) {
+      return fail("series " + std::to_string(series_) + ": " + seriesTerms.error().message);
+    }
+    const prog::series::Terms& st = seriesTerms.value();
+    if (st.vault == 0 || st.bond == 0 || st.owner != send.from) {
+      return fail("series " + std::to_string(series_) + " is not --from's with a vault and a bond");
+    }
+    if (newId_ != 0 && newId_ != st.vault) {
+      return fail("series " + std::to_string(series_) + " names vault " + std::to_string(st.vault));
+    }
+    auto params = paramsIn<prog::vault::Params>(config, prog::BuiltIn::VAULT);
+    if (!params) {
+      return fail(params.error().message);
+    }
+    prog::vault::Terms t;
+    t.owner = send.from;
+    t.series = series_;
+    t.bond = st.bond;
+    t.seriesTerms = prog::series::termsHash(seriesAccount.value().program.terms);
+    t.depositsKept = depositsKept_;
+    t.payoutsKept = payoutsKept_;
+    t.minDeposit = minDeposit_ != 0 ? minDeposit_ : params.value().minDeposit;
+    op::ProgramAccountSpec spec;
+    spec.id = st.vault;
+    spec.program = prog::BuiltIn::VAULT;
+    spec.terms = t.encode();
+    spec.capacity = prog::vault::capacityNeeded(t);
+    uint64_t rent = amount_;
+    if (rent == 0) {
+      auto period = rentOf(config, spec);
+      if (!period) {
+        return fail(period.error().message);
+      }
+      rent = 4 * period.value();
+    }
+    spec.amount = rent;
+    create(spec);
+  } else if (&send == &vaultDeposit_) {
+    auto reference = referenceArg(reference_, payeeFor_, refNonce_);
+    if (!reference) {
+      return fail(reference.error().message);
+    }
+    prog::vault::DepositArgs a;
+    a.reference = reference.value();
+    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_DEPOSIT, a.encode(), amount_, {});
+  } else if (&send == &vaultWithdraw_) {
+    auto say = readOwnerSay(ownerSay_);
+    if (!say) {
+      return fail(say.error().message);
+    }
+    prog::vault::WithdrawArgs a;
+    a.owner = say.value();
+    a.amount = amount_;
+    a.destination = to_;
+    if (a.owner.authorization.purpose != prog::vault::payoutPurpose(vault_, amount_, to_)) {
+      return fail(ownerSay_ + ": its authorization is not for this payout (owner authorize --payout " +
+                  std::to_string(vault_) + "," + std::to_string(amount_) + "," + std::to_string(to_) + ")");
+    }
+    if (!statementFile_.empty()) {
+      auto statement = readStatement(statementFile_);
+      auto other = hexArg(holdsOther_.empty() ? std::string(64, '0') : holdsOther_, 32, "--other");
+      if (!statement || !other) {
+        return fail(!statement ? statement.error().message : other.error().message);
+      }
+      a.proof = prog::vault::WithdrawArgs::Proof::Statement;
+      a.statement = statement.value();
+      a.leafAmount = holdsAmount_;
+      a.other = other.value();
+    } else if (!ownedFile_.empty()) {
+      auto file = OwnedLeafFile::read(ownedFile_);
+      auto tree = readTree(treeFile_);
+      if (!file || !tree || period_ < 0) {
+        return fail(!file ? file.error().message
+                          : (!tree ? tree.error().message : "--owned needs --tree and --period"));
+      }
+      auto leaf = file.value().opened(tree.value(), static_cast<uint64_t>(period_));
+      if (!leaf) {
+        return fail(ownedFile_ + ": " + leaf.error().message);
+      }
+      a.proof = prog::vault::WithdrawArgs::Proof::Leaf;
+      a.period = leaf.value().period;
+      a.leafAmount = leaf.value().amount;
+      a.creditedBefore = leaf.value().creditedBefore;
+      a.credits = leaf.value().credits;
+      a.content = leaf.value().content;
+      a.path = leaf.value().path;
+    } else {
+      return fail("give the proof the leaf was lowered: --statement, or --owned with --tree and --period");
+    }
+    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_WITHDRAW, a.encode(), 0, {});
+  } else if (&send == &vaultReturn_) {
+    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_RETURN, prog::vault::ReturnArgs{depositNumber_, amount_}.encode(),
+         0, {});
+  } else if (&send == &vaultPay_) {
+    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_PAY, prog::vault::PayArgs{payoutNumber_}.encode(), 0, {});
+  } else if (&send == &vaultRedirect_) {
+    auto say = readOwnerSay(ownerSay_);
+    auto pair = keyPairArg(redirectKey_, redirectPub_, "--owner-key");
+    auto account = readProgramAccount(client, vault_);
+    if (!say || !pair || !account) {
+      return fail(!say ? say.error().message : (!pair ? pair.error().message : account.error().message));
+    }
+    auto t = termsOf<prog::vault::Terms>(account.value(), prog::BuiltIn::VAULT, "vault");
+    auto st = prog::vault::State::read(account.value().program);
+    if (!t || !st) {
+      return fail(!t ? t.error().message : st.error().message);
+    }
+    auto payout = prog::vault::payoutAt(account.value().program, t.value(), st.value(), payoutNumber_);
+    if (!payout) {
+      return fail(payout.error().message);
+    }
+    const prog::Authorization& auth = say.value().authorization;
+    prog::vault::RedirectArgs a;
+    a.payout = payoutNumber_;
+    a.destination = to_;
+    a.key = auth.key;
+    a.prevDebited = auth.prevDebited;
+    a.publicKey = pair.value().publicKey;
+    a.salt = say.value().salt;
+    a.ids = say.value().ids;
+    auto signature = prog::owned::signTyped(
+        pair.value().secret,
+        prog::vault::redirectBytes(vault_, auth.key, auth.prevDebited, payout.value().destination, to_));
+    if (!signature) {
+      return fail(signature.error().message);
+    }
+    a.signature = signature.value();
+    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_REDIRECT, a.encode(), 0, {});
+  } else if (&send == &vaultRefund_) {
+    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_REFUND, prog::vault::RefundArgs{depositNumber_}.encode(), 0, {});
+  } else if (&send == &vaultClose_) {
+    // As a bond's settlement: one distribution, or one per non-empty shard node of the final tree.
+    prog::bond::Settlement s;
+    std::vector<uint64_t> ids;
+    if (!treeFile_.empty()) {
+      auto tree = readTree(treeFile_);
+      auto dp = paramsIn<prog::distribution::Params>(config, prog::BuiltIn::DISTRIBUTION);
+      if (!tree || !dp) {
+        return fail(!tree ? tree.error().message : dp.error().message);
+      }
+      const uint8_t shardDepth = dp.value().shardDepth();
+      if (tree.value().depth() > shardDepth) {
+        s.shards = tree.value().level(tree.value().depth() - shardDepth);
+      }
+      for (const auto& node : s.shards) {
+        if (node.sum != 0) {
+          ids.push_back(randomUserId());
+        }
+      }
+    }
+    if (ids.empty()) {
+      ids.push_back(randomUserId());
+    }
+    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_CLOSE, s.encode(), 0, ids);
+    for (uint64_t id : ids) {
+      std::cout << "Distribution account, if one is made: " << id << "\n";
+    }
   }
 
   if (!built) {

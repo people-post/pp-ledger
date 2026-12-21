@@ -31,8 +31,14 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   commitment from timely challenges), timely and late challenges, the share to an unanswered challenge's opener, the
   network's `proverShareMax` (no late set-aside, PG044); pp-client commands and the
   chain tests for all of it
-- [ ] **pg6** The vault ([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)):
-  deposits (numbered, checked by `credited`), withdrawals and returns, payouts gated by commitment, delay and standing, the vault's side of settlement (payouts held by timely challenges, `drain` from `settle`), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal
+- [x] **pg6** The vault ([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask),
+  joined to the series and the bond as [PG047](DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended) says):
+  the series and bond naming the vault and made series, vault, bond; rent through the release; deposits (numbered,
+  counted by each commitment, checked by `credited`), withdrawals and returns covered by a period, payouts gated by
+  commitment, check window, standing and the bond's timely challenges counted by period, redirects; the series' cover
+  by a vault; `drain` from `settle`, refunds and close; pp-client commands; a chain test of a deposit credited,
+  withdrawn and paid; the L1 smoke gains a vault, a deposit and a return (a withdrawal waits for a commitment and a
+  payment for a check window: the chain tests')
 - [ ] **pg7** Docs: WIRE_SCHEMA sections, this project closed into `docs/contracts/`
 - [ ] **pg8** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
   it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25

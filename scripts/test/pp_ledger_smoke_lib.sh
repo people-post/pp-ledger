@@ -1186,16 +1186,16 @@ run_programs_scenario() {
 
   # Funds for rent at this network's quick renewals, and the challenge's deposit.
   operation_flow fund-alice "${key_dir}/reserve1.key" "${key_dir}/reserve2.key" "${key_dir}/reserve3.key" -- \
-    transfer --from "$RESERVE_ACCOUNT_ID" --to "$alice" --amount 5000000 -f 1
+    transfer --from "$RESERVE_ACCOUNT_ID" --to "$alice" --amount 10000000 -f 1
   operation_flow fund-bob "${key_dir}/reserve1.key" "${key_dir}/reserve2.key" "${key_dir}/reserve3.key" -- \
     transfer --from "$RESERVE_ACCOUNT_ID" --to "$bob" --amount 30000000 -f 1
 
-  # The admin keys switch the four programs on, from the next epoch.
+  # The admin keys switch the five programs on, from the next epoch.
   operation_flow programs-on "${key_dir}/genesis1.key" "${key_dir}/genesis2.key" "${key_dir}/genesis3.key" -- \
-    programs-on --program series --program bond --program challenge --program distribution
+    programs-on --program series --program bond --program challenge --program distribution --program vault
   local deadline=$((SECONDS + 90))
   until run_pp_client -b --host "$(relay_multiaddr)" config 2>/dev/null | grep "^Config in force" |
-    grep -q "enabled: \[65537, 65538, 65539, 65540\]"; do
+    grep -q "enabled: \[65537, 65538, 65539, 65540, 65541\]"; do
     ((SECONDS < deadline)) || die "L-SMOKE-PROGRAMS: the programs are not on 90 s after the config update"
     sleep 2
   done
@@ -1218,7 +1218,7 @@ run_programs_scenario() {
   # Alice's series, answered for by her bond (they name each other).
   program_until "series create" 60 series create --from "$alice" -k "${key_dir}/alice.key" -f "$fee" --id "$series" \
     --domain "$domain" --period-seconds 4 --deadline-seconds 600 --grace-seconds 86400 --kept 2 --bond "$bond" \
-    --late-fee 100 --amount 20000 >/dev/null
+    --late-fee 100 --amount 400000 >/dev/null
   program_until "bond create" 60 bond create --from "$alice" -k "${key_dir}/alice.key" -f "$fee" --id "$bond" \
     --series "$series" --statement-key "${key_dir}/statements.pub" --stake 100000 --prover-share 1000 \
     --rent-periods 100 --amount 3000000 >/dev/null
@@ -1273,6 +1273,34 @@ run_programs_scenario() {
   carol_after=$(native_balance "$carol")
   ((carol_after > carol_before)) || die "L-SMOKE-PROGRAMS: carol's claim paid nothing"
   echo -e "${GREEN}✓ The pot claimed: from an account (${bob_before} → ${bob_after}), with a key (${carol_before} → ${carol_after})${NC}"
+
+  # A vault (projects/programs § 9.6, PG047): Alice's second series, its vault, then its bond, which
+  # stakes last; Bob pays in for his own leaf, and Alice queues a return of part of it. A withdrawal and
+  # its payment wait for commitments and a check window of a day at least: the chain tests run those.
+  local vault_series=$(((1 << 30) + 110)) vault_bond=$(((1 << 30) + 111)) vault=$(((1 << 30) + 112))
+  local nonce
+  nonce=$(printf '6e%.0s' {1..32}) # 32 bytes of 'n', hex: the nonce Alice gives Bob
+  program_until "vault series create" 60 series create --from "$alice" -k "${key_dir}/alice.key" -f "$fee" \
+    --id "$vault_series" --domain "smoke:vault" --period-seconds 3600 --deadline-seconds 600 --grace-seconds 86400 \
+    --kept 2 --bond "$vault_bond" --vault "$vault" --late-fee 100 --amount 400000 >/dev/null
+  wait_for_program "$vault_series" "program 65537, series" "the vault's series was not made"
+  program_until "vault create" 60 vault create --from "$alice" -k "${key_dir}/alice.key" -f "$fee" \
+    --series "$vault_series" --deposits-kept 4 --payouts-kept 4 --amount 200000 >/dev/null
+  wait_for_program "$vault" "Phase: open" "the vault was not made"
+  program_until "vault bond create" 60 bond create --from "$alice" -k "${key_dir}/alice.key" -f "$fee" \
+    --id "$vault_bond" --series "$vault_series" --statement-key "${key_dir}/statements.pub" --stake 100000 \
+    --rent-periods 100 --amount 3000000 >/dev/null
+  wait_for_program "$vault_bond" "Status: open" "the vault's bond was not made"
+  echo -e "${GREEN}✓ A series, its vault and its bond made in that order${NC}"
+
+  program_until "vault deposit" 60 vault deposit --from "$bob" -k "${key_dir}/bob.key" -f "$fee" --vault "$vault" \
+    --amount 5000 --for "${key_dir}/bob.pub" --ref-nonce "$nonce" >/dev/null
+  wait_for_program "$vault" "Deposits recorded: 1" "the deposit was not recorded"
+  wait_for_program "$vault" "Held: 5000" "the vault does not hold the deposit"
+  program_until "vault return" 60 vault return --from "$alice" -k "${key_dir}/alice.key" -f "$fee" \
+    --vault "$vault" --deposit 0 --amount 1000 >/dev/null
+  wait_for_program "$vault" "Payouts recorded: 1" "the return was not queued"
+  echo -e "${GREEN}✓ Bob's deposit held in the vault, and part of it queued to go back to him${NC}"
 }
 
 # Wait until account $1's JSON (spaces removed) matches the regex $2; die with $3 after $4 s.

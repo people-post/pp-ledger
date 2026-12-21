@@ -18,6 +18,7 @@
 #include "ledger/program/Tree.h"
 #include "ledger/program/Program.h"
 #include "ledger/program/Series.h"
+#include "ledger/program/Vault.h"
 #include "ledger/ledger/ProgramAccount.h"
 
 #include <gtest/gtest.h>
@@ -1656,6 +1657,132 @@ TEST(SeriesOnChainTest, AnOwnedLeafBreakingTheSumRuleIsSlashedAndSettled) {
   const auto pot = distribution::Terms::decode(net.state(OwnedScene::kPotId).terms);
   ASSERT_TRUE(pot.isOk());
   EXPECT_EQ(pot.value().root, tree.root().hash);
+}
+
+TEST(VaultOnChainTest, ADepositIsCreditedWithdrawnAndPaidAfterTheCheckWindow) {
+  // § 9.6, PG047: series, vault, then bond; Bob's deposit credited to his leaf, his withdrawal of part of
+  // it recorded by the leaf's proof and paid once its commitment stood the check window.
+  using program::BuiltIn;
+  namespace series = program::series;
+  namespace bond = program::bond;
+  namespace vault = program::vault;
+  namespace owned = program::owned;
+  Net net([](Chain::BlockChainConfig& config) {
+    config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION,
+                               BuiltIn::VAULT};
+    shortWindows(config);
+    config.maxCustomMetaSize = 64 * 1024;
+  });
+  net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
+  net.registry.add(BuiltIn::BOND, std::make_shared<bond::Program>());
+  net.registry.add(BuiltIn::CHALLENGE, std::make_shared<program::challenge::Program>());
+  net.registry.add(BuiltIn::DISTRIBUTION, std::make_shared<program::distribution::Program>());
+  net.registry.add(BuiltIn::VAULT, std::make_shared<vault::Program>());
+  net.addUser(kAlice, 1'000'000);
+  net.addUser(kBob, 1'000'000);
+  constexpr uint64_t kBondId = kP;
+  constexpr uint64_t kSeriesId = kP + 1;
+  constexpr uint64_t kVaultId = kP + 2;
+
+  series::Terms terms;
+  terms.owner = kAlice;
+  terms.startSlot = net.nextSlot() + 4;
+  terms.periodSlots = 40;
+  terms.deadlineSlots = 1;
+  terms.graceSlots = 2;
+  terms.kept = 2;
+  terms.domain = "example:balance";
+  terms.bond = kBondId;
+  terms.lateFee = 100;
+  terms.vault = kVaultId;
+  Ledger::TxProgramCreate making = net.creation(kAlice, kSeriesId, kSeriesRent);
+  making.program = BuiltIn::SERIES;
+  making.meta = terms.encode();
+  making.capacity = std::max<uint64_t>(terms.capacityNeeded(0), 200);
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
+
+  vault::Terms vt;
+  vt.owner = kAlice;
+  vt.series = kSeriesId;
+  vt.bond = kBondId;
+  vt.seriesTerms = series::termsHash(terms.encode());
+  vt.depositsKept = 4;
+  vt.payoutsKept = 4;
+  vt.minDeposit = vault::Params{}.minDeposit;
+  Ledger::TxProgramCreate vaultMaking = net.creation(kAlice, kVaultId, kSeriesRent);
+  vaultMaking.program = BuiltIn::VAULT;
+  vaultMaking.meta = vt.encode();
+  vaultMaking.capacity = vault::capacityNeeded(vt);
+  vaultMaking.fee = 100;
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, vaultMaking)), "");
+
+  Ledger::TxProgramCreate bondMaking = bondCreation(net, kAlice, kBondId, kSeriesId, terms);
+  auto bt = bond::Terms::decode(bondMaking.meta).value();
+  bt.vault = kVaultId;
+  program::Network pn;
+  pn.slotDuration = 5;
+  pn.params[BuiltIn::CHALLENGE] =
+      program::challenge::Params{100, program::challenge::Params::MIN_ANSWER_WINDOW_SECONDS}.encode();
+  bt.timelyPeriods = static_cast<uint32_t>(*bond::timelyPeriodsNeeded(terms, bt.checkWindowSlots, pn));
+  bondMaking.meta = bt.encode();
+  bondMaking.capacity = bond::capacityNeeded(bt);
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondMaking)), "");
+
+  // Bob pays 1 000 in for himself, with a nonce Alice gave him.
+  const std::string bobId = utl::accountIdOf(net.keys.at(kBob).publicKey);
+  vault::DepositArgs deposit;
+  deposit.reference = vault::depositReference(bobId, std::string(32, 'n'));
+  Ledger::TxProgramCall paying = net.calling(kBob, kVaultId, vault::M_DEPOSIT, deposit.encode());
+  paying.amount = 1'000;
+  ASSERT_EQ(net.run(net.signedBy(kBob, Ledger::T_PROGRAM_CALL, paying)), "");
+  EXPECT_EQ(net.state(kVaultId).held, 1'000u);
+
+  // Period 0: Bob's leaf lists the deposit and his lowering of 400 for a payout to himself.
+  owned::Ids ids;
+  ids.accountId = bobId;
+  const std::string salt(32, 's');
+  program::Authorization lowering;
+  lowering.series = kSeriesId;
+  lowering.domain = terms.domain;
+  lowering.key = ids.keyFor(salt);
+  lowering.decrease = 400;
+  lowering.purpose = vault::payoutPurpose(kVaultId, 400, kBob);
+  ASSERT_TRUE(lowering.sign(net.keys.at(kBob).privateKey).isOk());
+  const program::Tree credits = owned::creditList({{owned::depositCreditId(kVaultId, 0), 1'000}}).value();
+  const std::string content(32, 'c');
+  const program::Leaf bobs{lowering.key, owned::contentHash(400, lowering.id(), 0, credits.root().hash, content), 600};
+  const program::Tree tree = treeOf({bobs});
+  const auto commit = [&](uint64_t period) {
+    net.nextAt = *terms.endOf(period);
+    return net.call(kAlice, kSeriesId, series::M_COMMIT,
+                    series::Commit{tree.root().hash, tree.root().sum, tree.depth(), 1, false, 1}.encode());
+  };
+  ASSERT_EQ(commit(0), "");
+
+  vault::WithdrawArgs w;
+  w.owner = program::challenge::OwnerProof{lowering, net.keys.at(kBob).publicKey, salt, ids};
+  w.amount = 400;
+  w.destination = kBob;
+  w.proof = vault::WithdrawArgs::Proof::Leaf;
+  w.leafAmount = 600;
+  w.period = 0;
+  w.creditedBefore = 0;
+  w.credits = owned::openingOf(credits);
+  w.content = content;
+  w.path = tree.path(0);
+  ASSERT_EQ(net.call(kBob, kVaultId, vault::M_WITHDRAW, w.encode()), "");
+
+  // Paid once period 0's commitment stood the check window, the series current.
+  const std::string early = net.callRefusal(kBob, kVaultId, vault::M_PAY, vault::PayArgs{0}.encode());
+  EXPECT_TRUE(contains(early, "check window")) << early;
+  for (uint64_t period = 1; period <= 4; ++period) {
+    ASSERT_EQ(commit(period), "") << period;
+  }
+  const int64_t before = net.balance(kBob);
+  net.nextAt = *terms.endOf(4) + 1;
+  ASSERT_EQ(net.call(kBob, kVaultId, vault::M_PAY, vault::PayArgs{0}.encode()), "");
+  EXPECT_EQ(net.balance(kBob), before - 20 + 400);
+  EXPECT_EQ(net.state(kVaultId).held, 600u);
 }
 
 } // namespace

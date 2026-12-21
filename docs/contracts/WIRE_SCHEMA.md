@@ -626,7 +626,7 @@ block; an absent domain is proven absent. `pp-client domain NAME`, `verified-dom
 ## Programs (records 24 and 25)
 
 Design and reasons: [projects/programs](../../projects/programs/DESIGN.md). **No network has a program on**: the
-built-in registry holds the four programs, and until a `T_CONFIG` adds a program id to `programs.enabled`, both
+built-in registry holds the five programs, and until a `T_CONFIG` adds a program id to `programs.enabled`, both
 types are refused like an unknown record. The formats below are what a network that switches one on will carry.
 
 **Program account.** An account in the user range with no keys (`publicKeys` empty, `minSignatures` 0) whose
@@ -679,8 +679,8 @@ section below. An entry must name a program the node runs; every program that is
 one. A new network starts with every built-in program's defaults, on or not. A program reads its own and others'
 parameters from `Network::params`.
 
-**Built-in program ids:** series `2¹⁶ + 1`, bond `2¹⁶ + 2`, challenge `2¹⁶ + 3`, distribution `2¹⁶ + 4`
-(`ledger/program/BuiltIn.h`).
+**Built-in program ids:** series `2¹⁶ + 1`, bond `2¹⁶ + 2`, challenge `2¹⁶ + 3`, distribution `2¹⁶ + 4`,
+vault `2¹⁶ + 5` (`ledger/program/BuiltIn.h`).
 
 **What a program sees of the network** (`program::Network`): the parameters above, `slotDuration`, the renewal period
 (`checkpoint.minAgeSeconds`) and the `networkId`. **The finalized slot** (`Host::finalizedSlot`): the slot of the
@@ -795,34 +795,40 @@ Program `2¹⁶ + 1` (design § 9.2). Code: `program::series`.
 
 **Terms** (the creation's `meta`), times in slots (a client converts seconds as `⌈s / slotDuration⌉`): `u8 version (1)
 ‖ u64 owner ‖ u64 startSlot ‖ u64 periodSlots ‖ u64 deadlineSlots ‖ u64 graceSlots ‖ u32 kept ‖ LenUtf8 domain ‖
-u64 bond ‖ u32 lateFee ‖ u32 coverRatio`. Period `n` covers slots `[startSlot + n·periodSlots, startSlot +
+u64 bond ‖ u32 lateFee ‖ u32 coverRatio ‖ u64 vault`. Period `n` covers slots `[startSlot + n·periodSlots, startSlot +
 (n+1)·periodSlots)`; its deadline is `deadlineSlots` after its end, its grace's end `graceSlots` after that. Creation
 is refused unless: the creator is `owner`; `startSlot` ≥ the creation's slot; `periodSlots` 1 to 2⁴⁰, `deadlineSlots`
 and `graceSlots` ≤ 2⁴⁰; `graceSlots` within `⌈graceMinSeconds / slotDuration⌉` to `⌈graceMaxSeconds /
-slotDuration⌉`; `kept` 1 to `maxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee` and `coverRatio` 0;
-with one, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
-day); `coverRatio` a whole multiple, 0 for no cover; `capacity` ≥ `38 + (20 + 73 × kept)`, plus `8 × maxPledges` with
+slotDuration⌉`; `kept` 1 to `maxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee`, `coverRatio` and `vault` 0;
+with a vault ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)), `vault` a user-range id other than the bond and the series, and
+`coverRatio` 0; with a bond, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
+day); `coverRatio` a whole multiple, 0 for no cover; `capacity` ≥ `38 + (20 + 81 × kept)`, plus `8 × maxPledges` with
 cover.
 
 **`commit`** (method 1, from `owner`): `u8 version (1) ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64 lastSequence ‖
-u8 final (0 or 1)`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63. For the next period, judged by the slot of the block that
+u8 final (0 or 1) ‖ u64 deposits`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63; `deposits` 0 with no vault, and never below the
+last commitment's. For the next period, judged by the slot of the block that
 includes it: refused before the period's end, after a final commitment, past the grace's end (missed: never again),
 and when `lastSequence` is below the last commitment's. With a bond, `depth` ≤ `log2 shardLeaves + 10` (the
 distribution's parameter, its default where the network sets none): the deepest tree a settlement splits. With a bond,
 read on every commitment, the bond must be an account running the bond program whose terms name this series, whose
 `owner` is the series' and which is open (not slashed). With cover, `total` ≤ `coverRatio × held` and ≤ the
-sum of the pledged accounts' native balances (a negative one counts 0). Late with a bond, the call's `amount` must be
+sum of the pledged accounts' native balances (a negative one counts 0). With a vault, it must be a vault account whose
+terms name this series, its bond and its owner; `deposits` at most the deposits it has recorded and at least every one
+recorded more than `⌈finalitySeconds / slotDuration⌉` slots before the period's start; and `total` ≤ its `held` less
+every payout it owes. Late with a bond, the call's `amount` must be
 at least the fee `⌈lateFee × held × min(t, periodSlots) × slotDuration / (10 000 × 86 400)⌉`, `t` the slots past the
 deadline; the fee goes to the fee account. The rest of `amount` goes back to the caller. With a bond, the series then
 pays its rent through every window the commitment may need ([PG046](../../projects/programs/DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)): its native balance above its
 `held` is at least `k × rentOf(series)`, `k = ⌈(until − slot) × slotDuration / max(renewalSeconds, slotDuration)⌉`
 (renewals come at least that far apart), where `until` is `graceEnd(next + 1) + ⌈finalitySeconds / slotDuration⌉ +`
-the bond's `checkWindowSlots`, or for a final commitment the call's slot plus `checkWindowSlots`. Nothing but rent
-leaves a series' balance; anyone may fund it with a transfer.
+the bond's `checkWindowSlots`, or for a final commitment the call's slot plus the bond's `releaseDelaySlots` and
+`checkWindowSlots` ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)); the bond's balance above its `held`, and the vault's, each cover their own
+rent through the same `until`. Nothing but rent leaves a series' balance; anyone may fund it with a transfer.
 
 **Storage.** `"state"`: `u64 next ‖ u8 ended ‖ u64 floor` (`floor`: the `lastSequence` of the newest commitment no
-longer kept). `"ring"`: commitment `p` at byte `(p mod kept) × 73`: `u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth
-‖ u64 lastSequence ‖ u64 height ‖ u64 slot` (the block it was written in, and that block's slot). A statement's period is the oldest kept commitment whose `lastSequence` ≥ its
+longer kept). `"ring"`: commitment `p` at byte `(p mod kept) × 81`: `u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth
+‖ u64 lastSequence ‖ u64 deposits ‖ u64 height ‖ u64 slot` (the block it was written in, and that block's slot). A statement's period is the oldest kept commitment whose `lastSequence` ≥ its
 sequence; none at or below `floor` once a commitment was dropped; past the newest, the final one once the series
 ended, else none yet. Standing (read, never stored): `closed` after a final commitment, else for the next period
 `current` up to its deadline, `late` up to its grace's end, `missed` after.
@@ -836,14 +842,15 @@ ended, else none yet. Standing (read, never stored): `closed` after a final comm
 Program `2¹⁶ + 2` (design § 9.3). Code: `program::bond`.
 
 **Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u8 keyCount (1–8) ‖ keyCount × LenBytes key ‖ u8 faults ‖
-u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots ‖ Bytes32 seriesTerms`.
+u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots ‖ Bytes32 seriesTerms ‖
+u64 vault ‖ u32 timelyPeriods`.
 Each key is a raw
 ML-DSA-65 public key (1 952 bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one);
 `proverShare` in parts in 10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless:
 the creator is `owner`; the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id;
 `proverShare` ≤ `proverShareMax`; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
 `checkWindowSlots` from `⌈checkWindowMinSeconds / slotDuration⌉` to 2⁴⁰; `rentPeriods` from `minRentPeriods` to
-100; `capacity` ≥ 187; and the series comes first ([PG046](../../projects/programs/DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)): the account at `series`, as the
+100; `capacity` ≥ 203, plus `34 + 12 × timelyPeriods` with a vault; and the series comes first ([PG046](../../projects/programs/DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)): the account at `series`, as the
 transaction finds it, is a series whose `owner` is the bond's, whose terms name this bond, and whose terms hash to
 `seriesTerms` (`SHA-256("pp-ledger/series-terms/v1" ‖ terms)`), and it pays its rent as a commitment's above, through
 `graceEnd(0) + ⌈finalitySeconds / slotDuration⌉ + checkWindowSlots`. Every read of the series through the bond checks
@@ -851,14 +858,27 @@ the hash too: a series made again at the id with other terms answers for nothing
 other: a series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it. Each also refuses the other when their `owner`s
 differ ([PG045](../../projects/programs/DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)): an
 id is its creator's choice and free again once its account ends, so naming alone doesn't say who made the account
-there. A series commits only while its bond is open.
+there. A series commits only while its bond is open. The bond's own native balance above `held` pays its rent
+through the same slot.
 
-**Storage:** `"state"`, 166 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
-u32 openTimely ‖ u8 hasBad ‖ u64 badPeriod ‖ u8 hasBefore ‖ beforeBad (73 bytes, as the series' ring; zeros when
-hasBefore is 0) ‖ u8 hasNewest ‖ newestAtSlash (73 bytes, the same; zeros when hasNewest is 0)`. `newestAtSlash` is
+**With a vault** ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)), `vault` is the series' (a series naming another vault or none
+refuses), and the bond comes last: the account at `vault` is a vault whose terms name this series, this bond and
+the bond's `owner`, whose own balance above `held` pays its rent through the same slot; `faults` is all three and
+`payTo` 0; `timelyPeriods` is at least `⌊(deadlineSlots + graceSlots + checkWindowSlots + ⌈answerWindowSeconds /
+slotDuration⌉) / periodSlots⌋ + 1`, the series' and the challenge's (its default where the network sets none), and at
+most 2²⁰. Without a vault, `timelyPeriods` is 0.
+
+**Storage:** `"state"`, 182 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
+u32 openTimely ‖ u8 hasBad ‖ u64 badPeriod ‖ u8 hasBefore ‖ beforeBad (81 bytes, as the series' ring; zeros when
+hasBefore is 0) ‖ u8 hasNewest ‖ newestAtSlash (81 bytes, the same; zeros when hasNewest is 0)`. `newestAtSlash` is
 the series' newest kept commitment as the slash found it ([PG046](../../projects/programs/DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)). `openTimely` counts the open challenges that are timely; `badPeriod` is the earliest period a timely
 challenge was left unanswered on, and `beforeBad` the commitment that challenge copied before it, if any
 ([PG038](../../projects/programs/DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
+With a vault, `"timely"`: `u64 stuckPeriod ‖ u32 stuckCount ‖ timelyPeriods × (u64 period ‖ u32 count)`, the open
+timely challenges by the period of the commitment each copied, period `p` at entry `p mod timelyPeriods` (a count of 0
+is empty). A challenge opening on an entry held by another period with a count moves that count to the stuck one (the
+lowest period such a count had): those challenges are past answering. An end lowers its period's entry, or else the
+stuck count. The vault reads the lowest period with a count, the stuck one included.
 
 **`slash`** (method 1, anyone): `u8 version (2) ‖ u8 fault ‖ proof`. Version 1, from before the leaf faults, still
 reads: its fault 1 has no form byte and is form 1. Refused unless the bond's terms slash for the fault, and the bond is
@@ -886,8 +906,12 @@ LenBytes credits (the list opened) ‖ Bytes32 content ‖ path` (an owned leaf,
 
 For fault 3 the bond settles the challenge in the same call (its whole balance back to its challenger), counts it
 closed and, if it is timely and its period is below `badPeriod` (or there is none), sets `badPeriod` to its period
-and `beforeBad` to the commitment it copied before it. Then, if the bond was open: it is slashed, and the prover's
-share (`⌊held × proverShare / 10 000⌋`) leaves `held` for the account above; the rest stays held for `settle`. A bond
+and `beforeBad` to the commitment it copied before it. Then, if the bond was open: it is slashed, and first `held`
+keeps the rent of the bond and of its vault through `max(newest slot + checkWindowSlots + answer window + finality lag,
+the call's slot) + checkWindowSlots` (`newest` the commitment copied below; the call's slot with none), less what each
+has above `held`, at most what `held` has: the bond's part is freed, the vault's paid to it
+([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)). Then the prover's share (`⌊rest × proverShare / 10 000⌋`) leaves `held` for the
+account above; the rest stays held for `settle`. A bond
 already slashed or settled pays no share: such a call only settles its challenge.
 
 The call that slashes an open bond copies the series' newest kept commitment into `newestAtSlash`, if the series is
@@ -898,7 +922,9 @@ empty.
 `count` ≤ 2¹⁰.
 Refused unless the bond is slashed, `openTimely` is 0, and the call's slot is past `newestAtSlash`'s slot plus
 `checkWindowSlots` (no wait with none). The last good commitment is `beforeBad` when `badPeriod` is set (none if it
-has none), or else `newestAtSlash`. It reads no series. `held` is freed, the bond is settled, and the rest goes to
+has none), or else `newestAtSlash`. It reads no series. `held` is freed and the bond is settled. With a vault still
+there, the bond calls its `drain` with that commitment's period and `deposits` (or none), and adds what the vault pays
+it to the rest. The rest goes to
 `payTo` (the recycle account when `payTo` is no longer an account), or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
 the rest goes to the recycle account. A tree no deeper than a shard (`log2 shardLeaves`, the distribution's parameter) makes one
 distribution, and the call carries no nodes; a deeper one (at most 10 levels deeper) needs every node at the shard level, left to right, that
@@ -908,8 +934,8 @@ below, `onEnd` the recycle account, its bitmap's `capacity`, `held` its pot, and
 leaves. Nothing a slash or a settlement moves reaches the bond's `onEnd`. The call names an id for each new account.
 
 **`release`** (method 2, the owner): refused unless the bond is open, no challenge is open, the series has made a final
-commitment, and the call's slot is at least `releaseDelaySlots` after that commitment's slot. Pays the bond's whole
-native balance to the owner.
+commitment, the call's slot is at least `releaseDelaySlots` after that commitment's slot, and, with a vault, the vault
+is drained or closed. Pays the bond's whole native balance to the owner.
 
 **`challenge`** (method 3, anyone; the call's `amount` is the deposit): `u8 version (1) ‖ u8 kind ‖ LenBytes statement
 ‖ (holds only) LenBytes key ‖ u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ Bytes32 other ‖ u8 hasTarget ‖ (if 1)
@@ -937,10 +963,19 @@ period's commitment. Makes a challenge account
 (terms below, `onEnd` the challenger, `capacity` 22) funded with the whole `amount`, which must be at least
 the challenge's `minDeposit` plus `(⌈answerWindowSeconds / renewal⌉ + 1) × rentOf` (every renewal the window can meet);
 `held` is `amount` less that rent. The deadline is the call's slot plus `⌈answerWindowSeconds / slotDuration⌉`.
-`openChallenges` counts it, and `openTimely` if it is timely.
+`openChallenges` counts it, and `openTimely` if it is timely (with a vault, also `"timely"` by its commitment's period).
+
+Kind 4 `deposit` ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)): `u8 version (1) ‖ u8 4 ‖ u64 vault ‖ u64 number ‖
+Bytes32 accountId ‖ Bytes32 refNonce ‖ u64 amount ‖ LenBytes consent`. Refused unless `vault` is the bond's; the
+vault keeps deposit `number`, its reference is `depositReference(accountId, refNonce)`, and `amount` is above 0 and at
+most its amount left less what is returning; the commitment held to is the series' oldest kept one whose `deposits`
+is above `number`, and not the ring's oldest past period 0 (a dropped one may have counted it first); and `consent` is
+the payee's (`accountId`'s) for the credit id `depositCreditId(vault, number)`. The challenge copies that commitment
+and the one before it.
 
 **`answered`** (method 4): only from a challenge of this bond, once it is answered; `openChallenges` goes down by one,
-and `openTimely` too if it is timely.
+and `openTimely` too if it is timely (with a vault, also its period's count in `"timely"`). An unanswered timely
+challenge's slash ends its count the same way.
 
 **Parameters** (`bond::Params`): `u8 2 ‖ u64 releaseDelayMinSeconds ‖ u32 minRentPeriods ‖ u64 checkWindowMinSeconds ‖
 u32 proverShareMax`. `releaseDelayMinSeconds` ≤ one year (default 604 800); `minRentPeriods` 1–100 (default 1);
@@ -953,8 +988,8 @@ config it updates.
 Program `2¹⁶ + 3` (design § 9.4). Code: `program::challenge`. Made only by its bond (creation refused when the creator
 is the signer, or not the bond its terms name).
 
-**Terms:** `u8 version (1) ‖ u64 bond ‖ u64 challenger ‖ LenBytes opening ‖ commitment (73 bytes, as the series' ring) ‖
-u8 hasBefore ‖ (if 1) the commitment before (73 bytes) ‖ u64 statementPeriod ‖ u64 deadlineSlot ‖ u8 timely (0 or
+**Terms:** `u8 version (1) ‖ u64 bond ‖ u64 challenger ‖ LenBytes opening ‖ commitment (81 bytes, as the series' ring) ‖
+u8 hasBefore ‖ (if 1) the commitment before (81 bytes) ‖ u64 statementPeriod ‖ u64 deadlineSlot ‖ u8 timely (0 or
 1)`, the opening as the bond's `challenge` arguments. **Storage:** `"state"`: `u8 status (0 open, 1 answered, 2 settled)`.
 
 **`answer`** (method 1, anyone, up to the deadline slot): `u8 version (1) ‖ u8 form ‖ …`:
@@ -971,10 +1006,11 @@ u8 hasBefore ‖ (if 1) the commitment before (73 bytes) ‖ u64 statementPeriod
   credits ‖ Bytes32 content ‖ path ‖ owner`, `credits` the leaf's credit list opened
   ([§ Owned leaves](#owned-leaves)). The leaf is the commitment's key with the owned content hash of these, and the
   path reaches the commitment's root and total.
-- form 4, `credited`: `Bytes32 salt ‖ u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ u64 creditedBefore ‖ Bytes32
+- form 4, `credited` or `deposit`: `Bytes32 salt ‖ u64 amount ‖ u64 debited ‖ Bytes32 lastAuth ‖ u64 creditedBefore ‖ Bytes32
   content ‖ path ‖ u64 creditAmount ‖ creditPath`. The credit entry (`0x01 ‖` the authorization's id, `creditAmount`,
-  at least the purpose's `credited`) and `creditPath` give the list's root and total; the payee's leaf is the
-  purpose's ids' key with `salt`, its owned content hash of these and that root, and its path reaches the
+  at least the purpose's `credited`; for `deposit`, the entry `depositCreditId(vault, number)` with at least the
+  opening's `amount`) and `creditPath` give the list's root and total; the payee's leaf is the purpose's ids' key
+  (for `deposit`, the claimable key of `accountId`) with `salt`, its owned content hash of these and that root, and its path reaches the
   commitment's root and total; it passes the sum rule with that total.
 
 `owner` is `u8 has ‖ (if 1) LenBytes proof`. An **owner's proof** is `LenBytes authorization ‖ LenBytes publicKey ‖
@@ -1021,6 +1057,92 @@ LenUtf8 networkId ‖ u64 distribution ‖ u64 leafIndex ‖ u64 destination`; t
 bit set by a one-byte write); the share is `⌊pot × amount / total⌋`, out of `held`.
 
 **Parameters** (`distribution::Params`): `u8 1 ‖ u64 shardLeaves`. A power of two, 1 to 2²³ (default 2²⁰).
+
+### The vault
+
+Program `2¹⁶ + 5` (design § 9.6,
+[PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)).
+Code: `program::vault`. Made between its series and its bond.
+
+**Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u64 bond ‖ Bytes32 seriesTerms ‖ u32 depositsKept ‖ u32
+payoutsKept ‖ u64 minDeposit`. Creation is refused unless: the creator is `owner`; `onEnd` is the recycle account;
+`held` is 0; `series` and `bond` are user-range ids, apart and not the vault's; `depositsKept` and `payoutsKept` are 1
+to 2²⁰; `minDeposit` is at least the network's, at most 2⁶³ − 1; `capacity` ≥ `93 + 64 × depositsKept + 65 ×
+payoutsKept`; and the account at `series`, as the transaction finds it, is a series whose terms name this vault and
+`bond`, whose `owner` is the vault's, and whose terms hash to `seriesTerms` (checked again on every read).
+
+**Storage:** `"state"`, 25 bytes: `u64 deposits ‖ u64 payouts ‖ u8 phase (0 open, 1 drained, 2 closed) ‖ u64
+refundFrom` (how many of each it has recorded; after a drain or a close, the first deposit refunded). `"deposits"`:
+deposit `n` at byte `(n mod depositsKept) × 64`: `u64 sender ‖ u64 left ‖ u64 returning ‖ u64 slot ‖ Bytes32
+reference`. `"payouts"`: payout `n` at byte `(n mod payoutsKept) × 65`: `u8 status (1 owed, 2 paid, 3 cancelled) ‖
+u64 amount ‖ u64 destination ‖ Bytes32 debit (zeros for a return) ‖ u64 period ‖ u64 deposit (a return's number + 1;
+0 for a withdrawal)`. Every method but `drain`, `refund` and `pay` after a drain reads the series and the bond (the
+bond there, naming the vault and the series, the series' owner's); `deposit`, `withdraw`, `return` and `pay` are
+refused while the bond is slashed and the vault not yet drained.
+
+**Hashes**, each `SHA-256(tag ‖ bytes)`: a deposit's `reference` is `depositReference(accountId, refNonce)`, tag
+`"pp-ledger/deposit-ref/v1"` over `Bytes32 accountId ‖ Bytes32 refNonce`; a withdrawal's authorization `purpose` is
+`payoutPurpose(vault, amount, destination)`, tag `"pp-ledger/payout/v1"` over `u64 vault ‖ u64 amount ‖ u64
+destination`; a payout's `debit` is `debitOf(key, prevDebited)`, tag `"pp-ledger/payout-debit/v1"` over `LenBytes key ‖
+u64 prevDebited`. A redirect is signed over `"pp-ledger:payout-redirect" ‖ 00 ‖ u8 1 ‖ u64 vault ‖ LenBytes key ‖ u64
+prevDebited ‖ u64 from ‖ u64 to`.
+
+**`deposit`** (method 1, anyone; the call's `amount` is the deposit): `u8 version (1) ‖ Bytes32 reference`. Refused
+unless the vault is open, `amount` ≥ `minDeposit`, the bond is open, and the series is neither `missed` nor
+`closed`. A full ring drops its oldest record only when no return of it is pending, the series' oldest kept commitment
+whose `deposits` is above its number has stood `checkWindowSlots`, and the bond's lowest open timely period is above
+that commitment's. Records `(caller, amount, 0, slot, reference)` and holds `amount`.
+
+**`withdraw`** (method 2, anyone): `u8 version (1) ‖ LenBytes owner ‖ u64 amount ‖ u64 destination ‖ u8 proof ‖ u64
+leafAmount ‖ …`, `owner` an owner's proof ([§ The challenge](#the-challenge)) of a claimable leaf. Proof 1, a
+statement: `LenBytes statement ‖ Bytes32 other`, signed by one of the bond's keys in the series' domain, its content
+hash the leaf-statement hash of the authorization's key, `leafAmount`, `prevDebited + decrease` and the
+authorization's id; its period is the oldest kept commitment whose `lastSequence` reaches its sequence. Proof 2, the
+leaf: `u64 period ‖ u64 creditedBefore ‖ LenBytes credits ‖ Bytes32 content ‖ path`, the authorization's key with the
+owned content hash of these (`debited` `prevDebited + decrease`, `lastAuth` the authorization's id), its path reaching
+that period's kept commitment. Refused unless the owner's check passes in that period, the authorization's purpose is
+`payoutPurpose(vault, amount, destination)`, `0 < amount ≤ decrease`, `destination` is an account, and no kept payout
+has its `debit`. Records an owed payout of that period. The payout ring drops its oldest only when it is paid or
+cancelled and, for a withdrawal, its period is below the series' oldest kept.
+
+**`return`** (method 3, the owner): `u8 version (1) ‖ u64 deposit ‖ u64 amount`, `0 < amount ≤ left − returning`.
+Records an owed payout to the deposit's sender, its period the series' `next`, and adds `amount` to `returning`.
+
+**`pay`** (method 4, anyone): `u8 version (1) ‖ u64 payout`, an owed one. While the vault is open: the series stands
+`current` or `closed`; the payout's period is below the series' `next`; the call's slot is past that commitment's slot
+plus `checkWindowSlots` (for a period the ring dropped, the smaller of the oldest kept's slot and the period's grace
+end); and the bond's lowest open timely period is above the payout's. After a drain or a close none of these is read.
+Pays `amount` from `held` to `destination`; for a return, lowers the deposit's `left` and `returning` by it.
+
+**`redirect`** (method 5, anyone): `u8 version (1) ‖ u64 payout ‖ u64 destination ‖ LenBytes key ‖ u64 prevDebited ‖
+LenBytes publicKey ‖ Bytes32 salt ‖ LenBytes ids ‖ LenBytes signature`. An owed withdrawal whose `debit` is
+`debitOf(key, prevDebited)`; `salt` and `ids` rebuild `key`, `publicKey`'s Account ID is the leaf's owner's, and it
+signed the redirect from the payout's `destination` to the new one, which must be an account.
+
+**`drain`** (method 6, only from its bond's `settle`): `u8 version (1) ‖ u8 hasGood ‖ u64 period ‖ u64 deposits`. Owed
+payouts of a later period (all of them without `hasGood`) are cancelled, a cancelled return's amount leaving its
+deposit's `returning`. `held` keeps every owed payout plus every deposit from `deposits` on (0 without `hasGood`)
+`left − returning`, at most what it held; the vault keeps the bond's `rentPeriods × rentOf(vault)` from its balance
+above that, or from the rest of `held`. The phase is drained, `refundFrom` is `deposits`, and the rest of its native
+balance goes to the bond.
+
+**`refund`** (method 7, anyone, after a drain or a close): `u8 version (1) ‖ u64 deposit`, from `refundFrom` on. Pays
+`left − returning` from `held` to its sender.
+
+**`close`** (method 8, anyone): the bond's `settle` arguments (shard nodes). Refused unless the vault is open, the bond
+open with no challenge open, and the series has made a final commitment at least `max(releaseDelaySlots,
+checkWindowSlots + 1)` slots ago. As a `drain` over the final commitment, phase closed; what is free then goes into
+distributions over it as a settlement's would, or to the recycle account when its total is 0.
+
+**Parameters** (`vault::Params`): `u8 1 ‖ u64 minDeposit`, 1 to 2⁶³ − 1 (default 100).
+
+Known answers (`src/program/test/test_vault.cpp`, computed apart from the code):
+
+| Input | Output (hex) |
+|---|---|
+| deposit reference, account 32 × `a`, nonce 32 × `n` | `cb118426a3685fcd3495b8aee12a4f258cbaa61c98bf2ed38735cdf61d6dce40` |
+| payout purpose, vault 9, amount 400, destination 7 | `b3706e985c126a097b5695591b27078f196dabec4100473771b3e10319504ed8` |
+| payout debit, the hold key above, prevDebited 5 | `7d9cf3e2f45b273a124fab9d9216649a51664e3574397694439fece88e840d6c` |
 
 ## Producer statistics
 
