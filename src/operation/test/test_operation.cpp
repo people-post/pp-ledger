@@ -569,7 +569,7 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
   spec.id = alice + 1;
   spec.program = program::BuiltIn::SERIES;
   spec.terms = terms.encode();
-  spec.capacity = terms.capacityNeeded(16);
+  spec.capacity = terms.capacityNeeded();
   spec.amount = 500;
   auto made = programCreate(common(keys, 2, alice), spec, 3);
   ASSERT_TRUE(made) << made.error().message;

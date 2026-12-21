@@ -144,8 +144,6 @@ public:
   std::optional<DomainEntry> findDomain(const std::string& domain) const;
   /** Account recovery state, in place (as setMinerState): the account's blockId does not move. */
   Roe<void> setRecovery(uint64_t accountId, const Client::AccountRecovery& recovery);
-  /** The account's pledge, in place (as setMinerState): the program account it names, or 0. */
-  Roe<void> setPledgedTo(uint64_t accountId, uint64_t programAccountId);
   /**
    * A program account's state after a call, in place (as setMinerState): its attachment hash
    * follows, its blockId does not move.

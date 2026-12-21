@@ -46,14 +46,14 @@ inline constexpr uint64_t kMaxFinalitySeconds = 30ULL * 24 * 3600;
  */
 Roe<void> validateFinality(const BlockChainConfig& config);
 
-/** The deepest a network may let calls chain, and the most pledges it may let one account take. */
+/** The deepest a network may let calls chain; the bound on the reserved `maxPledges` (PG048). */
 inline constexpr uint32_t kMaxProgramCallDepth = 16;
 inline constexpr uint32_t kMaxProgramPledges = 1024;
 /**
  * Program settings, at genesis init and in every T_CONFIG (projects/programs): `enabled` ascending
  * without repeats, every id a built-in program's (`AccountIds::isBuiltInProgram`); `closed` likewise
- * and within `enabled`; the call depth from 1 to `kMaxProgramCallDepth`, the pledges up to
- * `kMaxProgramPledges`; `params` ascending by program, each a built-in program's whose bytes it accepts
+ * and within `enabled`; the call depth from 1 to `kMaxProgramCallDepth`, the reserved
+ * `maxPledges` up to `kMaxProgramPledges`; `params` ascending by program, each a built-in program's whose bytes it accepts
  * (`program::Program::checkParams`), and one for every program that is on and takes parameters (PG030);
  * `costs` ascending by program then method, each for a program that is on.
  */

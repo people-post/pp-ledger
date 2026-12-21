@@ -80,7 +80,6 @@ std::string Terms::encode() const {
       .lenUtf8(domain)
       .u64(bond)
       .u32(lateFee)
-      .u32(coverRatio)
       .u64(vault);
   return out.take();
 }
@@ -100,7 +99,6 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
   t.domain = in.lenUtf8(Statement::MAX_DOMAIN_BYTES);
   t.bond = in.u64();
   t.lateFee = in.u32();
-  t.coverRatio = in.u32();
   t.vault = in.u64();
   if (!in.done()) {
     return RoeErrorBase("A series' terms do not read");
@@ -130,11 +128,10 @@ std::optional<uint64_t> Terms::graceEndOf(uint64_t period) const {
   return deadline ? add(*deadline, graceSlots) : std::nullopt;
 }
 
-uint64_t Terms::capacityNeeded(uint32_t maxPledges) const {
+uint64_t Terms::capacityNeeded() const {
   const uint64_t state = ProgramAccount::kEntryOverhead + kStateKey.size() + kStateBytes;
   const uint64_t ring = ProgramAccount::kEntryOverhead + kRingKey.size() + uint64_t{kept} * Kept::BYTES;
-  const uint64_t pledges = coverRatio > 0 ? uint64_t{maxPledges} * ProgramAccount::kPledgeBytes : 0;
-  return state + ring + pledges;
+  return state + ring;
 }
 
 std::string Commit::encode() const {
@@ -297,21 +294,18 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
     return refused("A series starts no earlier than the slot it is made in");
   }
   if (t.bond == 0) {
-    if (t.lateFee != 0 || t.coverRatio != 0 || t.vault != 0) {
-      return refused("A late fee, cover and a vault are a bond's: a series with none states none of them");
+    if (t.lateFee != 0 || t.vault != 0) {
+      return refused("A late fee and a vault are a bond's: a series with none states neither");
     }
   } else {
     if (t.bond < AccountIds::ID_FIRST_USER || t.bond >= AccountIds::ID_LIMIT) {
       return refused("A series' bond is a program account");
     }
-    // A vault is the series' cover: the money behind its total is there, not pledged (PG047).
+    // A vault is the series' cover: the money behind its total is there (PG047).
     if (t.vault != 0) {
       if (t.vault < AccountIds::ID_FIRST_USER || t.vault >= AccountIds::ID_LIMIT || t.vault == t.bond ||
           t.vault == creation.accountId || t.bond == creation.accountId) {
         return refused("A series' vault is a program account of its own");
-      }
-      if (t.coverRatio != 0) {
-        return refused("A series with a vault has no cover ratio: the vault is its cover");
       }
     }
     if (t.lateFee < p.lateFeeMin || t.lateFee > kPartsPerWhole) {
@@ -319,8 +313,8 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
                      std::to_string(kPartsPerWhole) + " parts in 10 000 a day");
     }
   }
-  if (creation.account.capacity < t.capacityNeeded(net.maxPledges)) {
-    return refused("A series needs a capacity of " + std::to_string(t.capacityNeeded(net.maxPledges)) + " bytes");
+  if (creation.account.capacity < t.capacityNeeded()) {
+    return refused("A series needs a capacity of " + std::to_string(t.capacityNeeded()) + " bytes");
   }
   return {};
 }
@@ -329,30 +323,7 @@ Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) cons
   if (method == M_COMMIT) {
     return commit(host, args);
   }
-  if (method == M_PLEDGE || method == M_UNPLEDGE) {
-    return pledge(host, args, method == M_PLEDGE);
-  }
   return refused("A series has no method " + std::to_string(method));
-}
-
-Roe<void> Program::pledge(Host& host, std::string_view args, bool pledged) const {
-  if (!args.empty()) {
-    return refused("A pledge takes no arguments");
-  }
-  // Only a series with cover counts pledges, and only its capacity has room for them. Lifting one is
-  // always the pledger's to do.
-  if (pledged) {
-    auto terms = Terms::decode(host.state().terms);
-    if (!terms) {
-      return refused(terms.error().message);
-    }
-    if (terms.value().coverRatio == 0) {
-      return refused("A series with no cover takes no pledges");
-    }
-  }
-  // The host checks the rest: the signer's own call, an ordinary account, no other pledge that counts,
-  // room in this account (PG021).
-  return host.setPledge(pledged);
 }
 
 Roe<void> Program::commit(Host& host, std::string_view args) const {
@@ -416,7 +387,7 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     }
   }
 
-  // The bond: for cover, for a late fee, and to stop once it is slashed. A slash settles once every kept
+  // The bond: for a late fee, and to stop once it is slashed. A slash settles once every kept
   // commitment has stood the bond's check window (PG038): a series committing on would put it off.
   const bool late = standing == Standing::Late;
   uint64_t held = 0;
@@ -487,26 +458,6 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     if (c.total > backing) {
       return refused("A total of " + std::to_string(c.total) + " passes the " + std::to_string(backing) +
                      " the vault holds for it");
-    }
-  }
-  if (t.coverRatio > 0) {
-    // What a commitment owes is no more than the bond backs, nor what the accounts pledged to it hold.
-    const auto backed = mulDivUp(held, t.coverRatio, 1); // none: past any total
-    if (backed && c.total > *backed) {
-      return refused("A total of " + std::to_string(c.total) + " passes " + std::to_string(t.coverRatio) +
-                     " times the bond's " + std::to_string(held));
-    }
-    auto pledges = host.pledges();
-    if (!pledges) {
-      return pledges.error();
-    }
-    uint64_t pledged = 0;
-    for (const Pledge& p : pledges.value()) {
-      pledged = std::min(kMaxAmount, pledged + static_cast<uint64_t>(std::max<int64_t>(p.balance, 0)));
-    }
-    if (c.total > pledged) {
-      return refused("A total of " + std::to_string(c.total) + " passes the " + std::to_string(pledged) +
-                     " pledged to the series");
     }
   }
 
@@ -723,15 +674,12 @@ Lines Program::describeTerms(std::string_view terms) const {
   } else {
     lines.emplace_back("Bond", std::to_string(t.bond));
     lines.emplace_back("Late fee (parts in 10 000 of the bond a day)", std::to_string(t.lateFee));
-    lines.emplace_back("Cover", t.coverRatio == 0 ? "none" : std::to_string(t.coverRatio) + " × the bond");
+    lines.emplace_back("Vault", t.vault == 0 ? "none" : std::to_string(t.vault));
   }
   return lines;
 }
 
 Lines Program::describeCall(uint16_t method, std::string_view args) const {
-  if (method == M_PLEDGE || method == M_UNPLEDGE) {
-    return {{"Method", method == M_PLEDGE ? "pledge" : "unpledge"}};
-  }
   if (method != M_COMMIT) {
     return {};
   }

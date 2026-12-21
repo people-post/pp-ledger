@@ -6,9 +6,9 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [PR
   programs (this folder)
 - [x] **pg1** The slot: the program account in the attachment, `T_PROGRAM_CREATE`, `T_PROGRAM_CALL` with `outcome` and
   `effects`, host functions, chained calls, Full recompute and warm-up apply, ranged writes within `capacity`, pledges
-  (`pledgedTo`), renewal above `held` and `onEnd`; no program switched on; unit tests with a test-only program
+  (`pledgedTo`; dropped since, [PG048](DECISIONS.md#pg048--cover-by-pledges-is-dropped)), renewal above `held` and `onEnd`; no program switched on; unit tests with a test-only program
 - [x] **pg2** The shared formats (statement, the leaf kinds, plain and sum trees) and the series, with `lastSequence`,
-  its cover check over pledges, late commitments within `grace` for the late fee, and the final commitment
+  its cover check (over pledges then; by a vault since PG048), late commitments within `grace` for the late fee, and the final commitment
 - [x] **pg3** Bond, challenge (`included` and `holds`) and distribution: the three faults read at the finalized slot
   (from headers), the answer window and the commitments a challenge carries, slash (shards by subtree), release after
   the final commitment, claim (from an account holding the key, or with the key)
@@ -40,8 +40,9 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [PR
   withdrawn and paid; the L1 smoke gains a vault, a deposit and a return (a withdrawal waits for a commitment and a
   payment for a check window: the chain tests')
 - [x] **pg7** Docs: the design checked against the code and promoted to
-  [docs/contracts/PROGRAMS.md](../../docs/contracts/PROGRAMS.md), the bytes in WIRE_SCHEMA § Programs; the series'
-  `pledge` and `unpledge` (PG021's pledge had no method that set it), with a chain test and pp-client commands
+  [docs/contracts/PROGRAMS.md](../../docs/contracts/PROGRAMS.md), the bytes in WIRE_SCHEMA § Programs. Then cover
+  by pledges dropped ([PG048](DECISIONS.md#pg048--cover-by-pledges-is-dropped)): a series' cover is its vault, and
+  the wallet's `pledgedTo` and the config's `maxPledges` stay, reserved, until a rule epoch
 - [ ] **pg8** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
   it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25
   are refused, so nodes on mixed versions never fork. **No program is switched on, on any network people use, before pg5

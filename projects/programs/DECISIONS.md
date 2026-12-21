@@ -162,7 +162,8 @@ of judgment, and a challenge turns "it was left out", which can't be proven, int
 **Date:** 2026-12-11  
 **Status:** Accepted (Hongwei, 2026-12-13)  
 **Amended:** 2026-12-13 (PG024): a commitment may come late within the series' grace, so the deadline that is
-final is deadline + grace.  
+final is deadline + grace. 2026-12-21 ([PG048](#pg048--cover-by-pledges-is-dropped)): the cover terms are dropped; a
+series' cover is its vault.  
 **Decision:** A series commits its periods in order, each before its deadline, so a missed deadline is final and
 provable from the series alone. It may carry cover terms: then a commitment's declared total may not exceed the
 native balance of the accounts pledged to it (PG021) in the block that includes it, nor a ratio times its bond's
@@ -310,7 +311,7 @@ service's own rule, not the ledger's, for now).
 ## PG021 — Cover is pledged by the accounts that give it
 
 **Date:** 2026-12-13  
-**Status:** Accepted (Hongwei, 2026-12-13)  
+**Status:** Superseded by [PG048](#pg048--cover-by-pledges-is-dropped) (Hongwei, 2026-12-21); first accepted (Hongwei, 2026-12-13)  
 **Amended:** 2026-12-13, in pg1 (accepted, Hongwei, 2026-12-13): the pledge is recorded on both sides.  
 **Decision:** An ordinary account pledges itself to one program account at a time, by its own call: a `pledgedTo` field
 the ledger changes in place, set only while it has no pledge that counts, and cleared by the account. The program
@@ -1147,3 +1148,36 @@ amendments to PG035's design in [§ 9.6](../../docs/contracts/PROGRAMS.md#96-vau
 - `release` closing the vault: `close` is anyone's, so the holders' money would wait on the owner.
 - The drain cutting deposits by height, or by due period: the first loses the last day's deposits, the second pays
   early-credited ones twice.
+
+## PG048 — Cover by pledges is dropped
+
+**Date:** 2026-12-21  
+**Status:** Accepted (Hongwei, 2026-12-21)  
+**Decision:** A series' cover is its vault ([PG047](#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended))
+and nothing else. The series' terms lose `coverRatio` and the series its `pledge` and `unpledge` methods; the program
+account loses `pledges`, the host its `pledges` and `setPledge`, and a call's effects their `pledgedTo` and `pledges`
+parts. This supersedes [PG021](#pg021--cover-is-pledged-by-the-accounts-that-give-it) and the cover terms of
+[PG012](#pg012--a-series-commits-in-order-and-checks-cover-when-written). Two fields stay, reserved, because networks
+that run already carry them:
+- the wallet's `pledgedTo` (`UserAccount` version 6, hashed into the state root): always 0. No transaction sets it,
+  and an account update or creation that changes it is refused, as before;
+- the config's `programs.maxPledges`: nothing reads it, and `T_CONFIG` still bounds it.
+
+Both go at the next change of those formats, which is a consensus change and takes a rule epoch.  
+**Rationale:** A pledge moves no money: the pledger spends freely, and a short series is found out only at its next
+commitment, after the money is gone (PG035 rejected pledged cover alone for that reason). The vault holds the money
+behind a total and pays it back to the holders. With two kinds of cover, the weaker one carried most of the machinery:
+a list in every program account, a field in every wallet, two host functions and two effect parts. The ratio to the
+bond's `held` went with it, since a series with a vault never had one.  
+**Costs accepted:**
+- A series with a bond and no vault has no cover check. Its total is the owner's word, as with no bond, and the bond
+  still answers for a miss, an equivocation and a false balance.
+- The two reserved fields stay until a rule epoch.
+- The program formats change in place, as no network has a program on:
+  - the series' terms are 4 bytes shorter;
+  - the program account's attachment loses one list;
+  - effect parts 16 and 32 are gone (a record that carries them doesn't read back as written, so it is refused).
+
+**Alternatives rejected:**
+- Keeping pledges beside the vault: two covers, and the weaker one needs the most code.
+- Removing the reserved fields now: a consensus change on every running network, to save 12 bytes.

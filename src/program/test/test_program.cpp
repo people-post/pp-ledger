@@ -57,7 +57,6 @@ public:
   Roe<AccountView> readAccount(uint64_t accountId) override {
     return Error(1, "Account not found: " + std::to_string(accountId));
   }
-  Roe<std::vector<Pledge>> pledges() override { return std::vector<Pledge>{}; }
   Roe<void> transfer(uint64_t, uint64_t, uint64_t) override { return refused(); }
   Roe<void> setHeld(uint64_t) override { return refused(); }
   Roe<void> writeStorage(std::string_view key, uint64_t offset, std::string_view bytes) override {
@@ -68,7 +67,6 @@ public:
   }
   Roe<uint64_t> create(const NewAccount&) override { return refused(); }
   Roe<void> call(uint64_t, uint16_t, std::string_view, uint64_t) override { return refused(); }
-  Roe<void> setPledge(bool) override { return refused(); }
 
 private:
   static Error refused() { return Error(2, "The ledger refuses"); }

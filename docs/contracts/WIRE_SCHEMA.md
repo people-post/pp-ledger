@@ -27,7 +27,7 @@ Genesis `previousHash` is `utl::zeroHash()` (32 zero bytes).
 `Ledger::Block::CURRENT_VERSION` is the on-disk/header version prefix: **11** (7: state roots commit
 to account attachments, account leaf v2; 8: `finalAt`; 9: `producerSignatures`; 10: miner producer
 keys, account leaf v3; 11: [programs](#programs-records-24-and-25) — records 24 and 25, the wallet's
-`pledgedTo`, `T_END_USER`'s destination, account leaf v4). A block of another version is not read.
+`pledgedTo` (reserved), `T_END_USER`'s destination, account leaf v4). A block of another version is not read.
 
 ### Header (hashed)
 
@@ -632,16 +632,16 @@ types are refused like an unknown record. The formats below are what a network t
 **Program account.** An account in the user range with no keys (`publicKeys` empty, `minSignatures` 0) whose
 attachment (`UserAccount.meta`) is `ProgramAccount`: `uint32` tag `0x70670001` (never an ordinary attachment's
 version), then `program` (`uint64`), `terms` (bytes), `onEnd` (`uint64` account id), `capacity` (`uint64`), `held`
-(`uint64`), `pledges` (`uint64[]`, ascending, each once), `storage` (`map<bytes, bytes>`). Read as exact bytes; the
-state (16 + key + value per storage entry, 8 per pledge) is within `capacity`. Its rent is the size fee on
-60 + `terms` + `capacity` bytes, whatever the state takes. The account's leaf holds the hash of these bytes
-(`attachmentHash`), which follows every change; a call changes `held`, `pledges` and `storage` in place and does not
+(`uint64`), `storage` (`map<bytes, bytes>`). Read as exact bytes; the state (16 + key + value per storage entry) is
+within `capacity`. Its rent is the size fee on
+52 + `terms` + `capacity` bytes, whatever the state takes. The account's leaf holds the hash of these bytes
+(`attachmentHash`), which follows every change; a call changes `held` and `storage` in place and does not
 move the account's `blockId`.
 
-**Pledge.** `Wallet.pledgedTo` (`uint64`, last wallet field, `UserAccount` version **6**; 0: none) names the program
-account an ordinary account is pledged to. It counts only while that account's `pledges` lists it back. Only a
-program call the account signs sets or clears it: a new account carries 0, and an update or renewal carries it as
-held.
+**Reserved: `pledgedTo`.** `Wallet.pledgedTo` (`uint64`, last wallet field, `UserAccount` version **6**) is always 0,
+left from cover by pledges, which was dropped
+([PG048](../../projects/programs/DECISIONS.md#pg048--cover-by-pledges-is-dropped)). A new account carries 0, an update
+or renewal carries it as held, and nothing sets it. It goes at the next wallet format, by a rule epoch.
 
 **`T_PROGRAM_CREATE`** (`TxProgramCreate`): `fromWalletId` (signer and payer), `toWalletId` (the new account, a free
 user id), `program`, `onEnd` (the recycle account or a user account, not the new one), `capacity`, `amount` (native
@@ -659,8 +659,8 @@ new accounts take, in order; each used), `fee`, `meta` (the arguments), `idempot
   method the call runs (chained calls included), plus, per account it creates, that account's rent + `newAccountFee`.
 - **`ProgramEffects`**: accounts by ascending id; each `id`, a `uint8` of the parts present, then those parts in
   order: 1 `created` (the new account's `UserAccount`, no balances), 2 `deltas` (`map<tokenId, int64>`, none 0),
-  4 `held` (`uint64`), 8 `writes` (`{key, offset, bytes}[]`, in the order made), 16 `pledgedTo` (`uint64`),
-  32 `pledges` (`uint64[]`). The fee is not among them.
+  4 `held` (`uint64`), 8 `writes` (`{key, offset, bytes}[]`, in the order made). The fee is not
+  among them.
 - **Full** runs the call and refuses the record unless its effects are these bytes; a node warming up from a
   checkpoint applies them to the accounts it holds.
 - Both records are read as exact bytes (`Record::decode` refuses trailing or non-canonical bytes). The genesis account
@@ -668,7 +668,7 @@ new accounts take, in order; each used), `fee`, `meta` (the arguments), `idempot
 
 **`programs`** (`ProgramsConfig`, in `BlockChainConfig`): `enabled` and `closed` (`uint64[]`, ascending; built-in
 program ids are `[2¹⁶, 2²⁰)`; `closed` within `enabled`), `maxCallDepth` (`uint32`, 1–16, default 4), `maxPledges`
-(`uint32`, ≤ 1024, default 16), `params` (`{program uint64, bytes}[]`, ascending by program, each once), `costs`
+(`uint32`, ≤ 1024, default 16; reserved, read by nothing, PG048), `params` (`{program uint64, bytes}[]`, ascending by program, each once), `costs`
 (`{program, method, cost}[]`, by program then method). A `T_CONFIG` never takes a program out of `enabled` or `closed`
 (`chain_tx::validatePrograms`, `validateProgramsChange`). Genesis meta version **17**.
 
@@ -795,15 +795,14 @@ Program `2¹⁶ + 1` ([PROGRAMS § 9.2](PROGRAMS.md#92-series)). Code: `program:
 
 **Terms** (the creation's `meta`), times in slots (a client converts seconds as `⌈s / slotDuration⌉`): `u8 version (1)
 ‖ u64 owner ‖ u64 startSlot ‖ u64 periodSlots ‖ u64 deadlineSlots ‖ u64 graceSlots ‖ u32 kept ‖ LenUtf8 domain ‖
-u64 bond ‖ u32 lateFee ‖ u32 coverRatio ‖ u64 vault`. Period `n` covers slots `[startSlot + n·periodSlots, startSlot +
+u64 bond ‖ u32 lateFee ‖ u64 vault`. Period `n` covers slots `[startSlot + n·periodSlots, startSlot +
 (n+1)·periodSlots)`; its deadline is `deadlineSlots` after its end, its grace's end `graceSlots` after that. Creation
 is refused unless: the creator is `owner`; `startSlot` ≥ the creation's slot; `periodSlots` 1 to 2⁴⁰, `deadlineSlots`
 and `graceSlots` ≤ 2⁴⁰; `graceSlots` within `⌈graceMinSeconds / slotDuration⌉` to `⌈graceMaxSeconds /
-slotDuration⌉`; `kept` 1 to `maxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee`, `coverRatio` and `vault` 0;
-with a vault ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)), `vault` a user-range id other than the bond and the series, and
-`coverRatio` 0; with a bond, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
-day); `coverRatio` a whole multiple, 0 for no cover; `capacity` ≥ `38 + (20 + 81 × kept)`, plus `8 × maxPledges` with
-cover.
+slotDuration⌉`; `kept` 1 to `maxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee` and `vault` 0;
+with a vault ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)), `vault` a user-range id other than the bond and the series;
+with a bond, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
+day); `capacity` ≥ `38 + (20 + 81 × kept)`.
 
 **`commit`** (method 1, from `owner`): `u8 version (1) ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64 lastSequence ‖
 u8 final (0 or 1) ‖ u64 deposits`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63; `deposits` 0 with no vault, and never below the
@@ -812,8 +811,7 @@ includes it: refused before the period's end, after a final commitment, past the
 and when `lastSequence` is below the last commitment's. With a bond, `depth` ≤ `log2 shardLeaves + 10` (the
 distribution's parameter, its default where the network sets none): the deepest tree a settlement splits. With a bond,
 read on every commitment, the bond must be an account running the bond program whose terms name this series, whose
-`owner` is the series' and which is open (not slashed). With cover, `total` ≤ `coverRatio × held` and ≤ the
-sum of the pledged accounts' native balances (a negative one counts 0). With a vault, it must be a vault account whose
+`owner` is the series' and which is open (not slashed). With a vault, it must be a vault account whose
 terms name this series, its bond and its owner; `deposits` at most the deposits it has recorded and at least every one
 recorded more than `⌈finalitySeconds / slotDuration⌉` slots before the period's start; and `total` ≤ its `held` less
 every payout it owes. Late with a bond, the call's `amount` must be
@@ -825,13 +823,6 @@ pays its rent through every window the commitment may need ([PG046](../../projec
 the bond's `checkWindowSlots`, or for a final commitment the call's slot plus the bond's `releaseDelaySlots` and
 `checkWindowSlots` ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)); the bond's balance above its `held`, and the vault's, each cover their own
 rent through the same `until`. Nothing but rent leaves a series' balance; anyone may fund it with a transfer.
-
-**`pledge`** (method 2) and **`unpledge`** (method 3): no arguments, the signer's own call (not through another
-program), [PG021](../../projects/programs/DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it). `pledge`
-is refused when `coverRatio` is 0, when the signer is a program account or has a pledge that counts, or when the
-series has `maxPledges` pledges that count or no room in its `capacity` (entries that no longer count are dropped
-first); it sets the signer's `pledgedTo` to the series and adds it to the series' `pledges`. `unpledge` is refused
-unless the signer is pledged to the series, and clears both.
 
 **Storage.** `"state"`: `u64 next ‖ u8 ended ‖ u64 floor` (`floor`: the `lastSequence` of the newest commitment no
 longer kept). `"ring"`: commitment `p` at byte `(p mod kept) × 81`: `u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth

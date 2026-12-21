@@ -116,9 +116,8 @@ struct Wallet {
    */
   std::string domain;
   /**
-   * The program account this account is pledged to (projects/programs PG021); 0: none. Chain-owned,
-   * changed in place: set and cleared only by the account's own call to that program account, one at
-   * a time. A pledge moves no money, and counts only while that account lists this one back.
+   * Reserved, always 0 (projects/programs PG048): left from pledges, which were dropped. It stays in
+   * the format the state root hashes until a rule epoch changes it; no transaction sets it.
    */
   uint64_t pledgedTo{0};
 
@@ -134,7 +133,7 @@ struct Wallet {
 };
 
 struct UserAccount {
-  // 6: the wallet carries `pledgedTo` (projects/programs)
+  // 6: the wallet carries `pledgedTo` (projects/programs; reserved since PG048)
   constexpr static const uint32_t VERSION = 6;
 
   Wallet wallet;

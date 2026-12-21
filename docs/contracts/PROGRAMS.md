@@ -3,7 +3,7 @@
 Rules the ledger runs on accounts: five generic programs built in (series, bond, challenge, distribution, vault),
 behind two transactions, and the slot where contracts go later. Exact bytes are in
 [WIRE_SCHEMA § Programs](WIRE_SCHEMA.md#programs-records-24-and-25); operator commands in
-[OPERATION_FILE § Programs](OPERATION_FILE.md#programs). Why each rule is as it is: the decisions PG001–PG047 in
+[OPERATION_FILE § Programs](OPERATION_FILE.md#programs). Why each rule is as it is: the decisions PG001–PG048 in
 [projects/programs](../../projects/programs/DECISIONS.md). Built; **no network has a program on** until one switches
 it on by `T_CONFIG` ([§ 3](#3-program-ids-and-methods), [§ 12](#12-network-parameters)).
 
@@ -31,8 +31,7 @@ model](WIRE_SCHEMA.md#account--ledger-model)) whose record also holds:
 | `terms` | at creation, never changed | the program's parameters for this account, in the program's own format |
 | `held` | at creation (at most its funding), then by the program | native balance the account holds for others: renewal never takes it ([§ 7](#7-renewal-and-state)). Native only; other tokens later, at a rule epoch |
 | `storage` | by the program | the account's state, keyed, in the program's own format; written in ranges ([§ 6](#6-effects-in-the-record)) |
-| `pledges` | by the accounts that pledge | the accounts pledged to this one, ascending (below) |
-| `capacity` | at creation, never changed | the most bytes `storage` and `pledges` may hold (16 beside each entry's key and value, 8 a pledge); the account's rent is charged as if they were full ([§ 7](#7-renewal-and-state)) |
+| `capacity` | at creation, never changed | the most bytes `storage` may hold (16 beside each entry's key and value); the account's rent is charged as if they were full ([§ 7](#7-renewal-and-state)) |
 | `onEnd` | at creation, never changed | where the balances go if the account ends: an account id, the recycle account by default. Any other user account may be named (the creator names itself); never an issuer, whose own token would leave circulation |
 
 They live in the account's attachment (`UserAccount.meta`), so the state root covers them through `attachmentHash` as it
@@ -48,18 +47,10 @@ and who makes it), so the account's first record follows from the request alone.
 An account proof (`ACCOUNT_PROOF`'s path, and the attachment its hash names) proves a program account's state like
 any other, so a light client can check, say, a series' latest root without running anything.
 
-**Pledges** ([PG021](../../projects/programs/DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)). An ordinary account may
-pledge itself to one program account at a time: `pledgedTo`, a field in its record that the ledger changes in place,
-as it does the miner state. It is set only by the account's own call of the program account's pledge method (a series
-with cover has `pledge` and `unpledge`, [§ 9.2](#92-series)), signed by its keys, its consent; only while it has no
-pledge that counts; and cleared by its own call of the unpledge method. No account update or creation sets or lifts
-it. **A pledge is recorded on both sides and counts only while both agree**: the account names the program account
-(`pledgedTo`), and the program account lists it (`pledges`). So when either account ends nothing is swept, and an id
-taken anew after its account ended inherits nothing: the new account lists nobody, and the accounts that named the old
-one are free to pledge elsewhere. Entries left behind in a list take no place: they are dropped when the next pledge
-is set. A pledge moves no money: the account spends freely, and what reads it (a series' cover, [§ 9.2](#92-series))
-reads its native balance when it checks. One field, so one account's money never backs two promises. A program account
-takes at most `maxPledges` pledges.
+**No pledges** ([PG048](../../projects/programs/DECISIONS.md#pg048--cover-by-pledges-is-dropped)). An account record
+still carries `pledgedTo`, and a network's config `maxPledges`, from cover by pledges, which was dropped before any
+network ran a program. Both are reserved: `pledgedTo` is always 0 (an account update or creation that changes it is
+refused), and nothing reads `maxPledges`. They go at the next change of those formats, by a rule epoch.
 
 ## 3. Program ids and methods
 
@@ -120,20 +111,18 @@ A program reaches the ledger only through the **host functions**
 
 | Function | Does |
 |---|---|
-| `self`, `state` | the account whose program runs, and its program, terms, `held`, pledges and storage as the call has left them |
-| `readAccount` | an account's keys, balances and `pledgedTo`, and, for a program account, its program, terms, `held`, pledges (as listed; `pledges` gives the ones that count) and storage, as the transaction has left them so far |
-| `pledges` | the accounts pledged to the running account (each naming it back), and their native balances |
+| `self`, `state` | the account whose program runs, and its program, terms, `held` and storage as the call has left them |
+| `readAccount` | an account's keys and balances, and, for a program account, its program, terms, `held` and storage, as the transaction has left them so far |
 | `now` | the block's height, slot, slot time and epoch, for deadlines read lazily ([LS002](../../projects/ledger-services/DECISIONS.md#ls002--expiry-is-lazy-read-at-a-stated-height)) |
 | `finalizedSlot` | the slot of the highest block whose `finalAt` is at or before the start of the call's slot, from the headers: what a fault past a deadline is read at ([§ 9.3](#93-bond)) |
 | `signerKey` | one of the signer's keys, only when it signed the transaction: a claim from an account ([§ 9.5](#95-distribution)) |
 | `rentOf` | what one renewal period's rent would be for an account of a given program, terms, `onEnd`, capacity and `held`: what a challenge's deposit and a distribution's window must cover |
-| `network` | the network's slot duration, renewal period, finality bound (`finalitySeconds`), `maxPledges`, id, and each program's parameters ([§ 12](#12-network-parameters)) |
+| `network` | the network's slot duration, renewal period, finality bound (`finalitySeconds`), id, and each program's parameters ([§ 12](#12-network-parameters)) |
 | `transfer` | moves tokens out of the account whose program runs, to any account that exists; never below its `held`, and never more than it has |
 | `setHeld`, `writeStorage` | the running account's own `held` (at most its native balance), and a range of its storage (`key`, `offset`, `bytes`) |
 | `create` | a program account, at the next id the transaction named, funded from the running account |
 | `call` | another program account's method, paying `value` native tokens into it first ([chained calls](#chained-calls)) |
 | `caller`, `callerIsSigner`, `value` | who called (the signer, or the program account that called), whether the signer called directly, and what it paid in with the call |
-| `setPledge` | the signer's own pledge: to the running account, or cleared; only when the signer called directly |
 
 Programs check statements and paths with the ledger's own code for the shared formats ([§ 8](#8-shared-formats)),
 not through the host. Programs read **current state only**, never past blocks: a node started from a checkpoint doesn't have them. Anything a
@@ -206,8 +195,7 @@ amounts are in the record, and `T_END_USER` carries the balances it moves for th
 
 So **a call record carries its effects** ([PG007](../../projects/programs/DECISIONS.md#pg007--a-call-record-carries-its-effects)), in a fixed
 order: per account touched, by ascending id, and only the parts the call changed: the account's whole first record
-if the call created it, its token deltas, its `held`, its storage writes in the order they were made, its `pledgedTo`
-(an ordinary account) or its `pledges` (a program account). The fee is the transaction's own and not among them. A
+if the call created it, its token deltas, its `held`, and its storage writes in the order they were made. The fee is the transaction's own and not among them. A
 call ends no account: only renewal does ([§ 7](#7-renewal-and-state)).
 
 **A storage write is a range:** `key`, `offset`, `bytes`
@@ -367,7 +355,7 @@ Exact bytes are in [WIRE_SCHEMA § Programs](WIRE_SCHEMA.md#programs-records-24-
 | Need | Program | Used by |
 |---|---|---|
 | A commitment the ledger checks, one per period, on time | series | anything anchoring a batch ([LS001](../../projects/ledger-services/DECISIONS.md#ls001--services-anchor-on-the-ledger-the-ledger-does-not-host-them)): sequencers, logs, metering, custodians' books |
-| Liabilities declared and covered | series (cover terms) | anyone holding others' money: custodians, prepaid service credit |
+| Liabilities declared and covered | series with a vault | anyone holding others' money: custodians, prepaid service credit |
 | Money at stake against stated faults | bond | custodians, sequencers, keepers, oracles, relays |
 | "You left this out" | challenge | anyone committing to what it signed: receipts, batches, service records |
 | A pay-out anyone claims by proof | distribution | a slash's victims, refunds, insurance, pro-rata grants |
@@ -381,15 +369,14 @@ A sequence of commitments by one account, one per period.
   period's end, the `grace` after the deadline (within the network's bounds, [§ 12](#12-network-parameters)), all in
   slots (a client converts seconds as ⌈s / slotDuration⌉), *K* (how many commitments it keeps, up to a network maximum), the `domain` of the
   statements it commits (numbered in one sequence, whichever of the bond's keys signs), and optionally its **bond**.
-  It may name a **vault** ([§ 9.6](#96-vault)) instead of cover by ratio and pledges, and then has a bond: a
+  It may name a **vault** ([§ 9.6](#96-vault)), its cover, and then has a bond: a
   commitment is refused when its `total` exceeds the vault's `held` less every payout the vault still owes, and it
   states `deposits`, how many of the vault's deposits it has credited: never fewer than before, no more than the
   vault has recorded, and at least every deposit final before the period starts
   ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)).
   With a bond it states `lateFee`, what a day of lateness costs in parts in 10 000 of the bond's `held` (at least the
-  network's minimum), and it may state **cover**: a ratio to the bond's `held` (a whole multiple), and that the accounts pledged to the
-  series cover the declared total ([§ 2](#2-program-accounts),
-  [PG021](../../projects/programs/DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)).
+  network's minimum). A vault is a series' only cover
+  ([PG048](../../projects/programs/DECISIONS.md#pg048--cover-by-pledges-is-dropped)).
 - **`commit`** (from the owner): `root`, `total`, the tree's `depth` (`u8`), `lastSequence`, the last statement
   sequence the period covers, `final`, whether it is the series' last, and `deposits` (0 without a vault); for the
   series' next period, in order. The
@@ -397,16 +384,11 @@ A sequence of commitments by one account, one per period.
   ledger finds a statement's period
   ([PG018](../../projects/programs/DECISIONS.md#pg018--a-statements-period-comes-from-the-commitments)), and may not go back. Refused
   before that period has ended; with a bond, refused when the tree is deeper than a settlement can split, 10 levels below a
-  shard ([PG042](../../projects/programs/DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)); with cover, refused when `total`
-  exceeds the native balance of the accounts pledged to the series in the block that includes it, or `ratio ×` the
-  bond's `held`. So a party that is short can't commit
+  shard ([PG042](../../projects/programs/DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)); with a vault, refused when `total`
+  exceeds what the vault holds for it (above). So a party that is short can't commit
   ([PG012](../../projects/programs/DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)). The bond it reads, on
   every commitment, is one that names the series back and has the series' owner: a bond somebody else made at the
   id backs nothing ([PG045](../../projects/programs/DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
-- **`pledge`, `unpledge`** (an ordinary account, by its own call, no arguments): the account pledges itself to a
-  series with cover, or lifts its pledge ([§ 2](#2-program-accounts),
-  [PG021](../../projects/programs/DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)). A series with no cover takes no
-  pledge; lifting one is always the pledger's to do.
 - **With a bond, the series lives through every window** that may need it ([PG046](../../projects/programs/DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)). A commitment is
   refused unless the series' rent is paid through the end of the next period's grace, the finality lag and the bond's
   `checkWindow`; a final one, through the bond's release delay and its `checkWindow`, so `release` and a vault's
@@ -669,7 +651,7 @@ where a leaf's owner signed, or back to whoever paid it in. As built, it joins t
   deposit (at least the network's). Its `onEnd` must be the recycle account
   ([PG029](../../projects/programs/DECISIONS.md#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends)). Its owner is the series'.
   Its payout delay is the bond's `checkWindow`: one clock for checking and paying.
-- **Made between the series and the bond.** The series names the vault (and so has a bond and no cover ratio), the
+- **Made between the series and the bond.** The series names the vault (and so has a bond), the
   vault is made next and refuses a series that isn't its owner's or doesn't name it, and the bond, the stake, comes
   last: it names the vault too, refuses one that doesn't name the series and the bond, and is refused unless it
   slashes for all three faults and puts its rest into distributions. The series commits only once both are there;
@@ -769,7 +751,7 @@ What is fixed now, on the wire, and what waits for contracts
 | Fixed now | Open until contracts |
 |---|---|
 | `T_PROGRAM_CREATE` and `T_PROGRAM_CALL`, with `outcome` and `effects` | the engine (WebAssembly or another) |
-| the program account (`program`, `terms`, `onEnd`, `capacity`, `held`, `pledges`, `storage`) | metering |
+| the program account (`program`, `terms`, `onEnd`, `capacity`, `held`, `storage`) | metering |
 | program ids in the account id space; methods | deploying code, and how code accounts pay their rent |
 | who moves what: a signer its own, a program its account's | user program ids in practice |
 | chained calls: caller identity, no re-entry, all or nothing | |
@@ -790,8 +772,8 @@ as today.
 ## 12. Network parameters
 
 Per network ([LS010](../../projects/ledger-services/DECISIONS.md#ls010--every-feature-is-per-network)), changed by `T_CONFIG` at an
-epoch boundary like any config. The ledger's own (the programs on and closed, call depth, `maxPledges`, the cost table)
-are config fields. Every other parameter belongs to one program, which owns its bytes, defaults, bounds and description
+epoch boundary like any config. The ledger's own (the programs on and closed, call depth, the cost table)
+are config fields; so is `maxPledges`, reserved and read by nothing ([§ 2](#2-program-accounts)). Every other parameter belongs to one program, which owns its bytes, defaults, bounds and description
 ([PG030](../../projects/programs/DECISIONS.md#pg030--each-program-owns-its-network-parameters)); the config carries them as one entry per
 program, and a program added later brings its own without changing the chain. The owner is named in brackets:
 
@@ -806,7 +788,6 @@ program, and a program added later brings its own without changing the chain. Th
 | A series' `lateFee`, least (series `lateFeeMin`) | 100 parts in 10 000 (1 %) of the bond's `held` a day |
 | A bond's release delay, least (bond `releaseDelayMinSeconds`) | 7 days |
 | The most leaves one distribution covers (distribution `shardLeaves`) | 2²⁰ |
-| `maxPledges`, the most accounts pledged to one program account | 16 |
 | The least renewal periods of rent a bond gives each distribution it makes (bond `minRentPeriods`, [PG013](../../projects/programs/DECISIONS.md#pg013--a-distributions-window-is-its-paid-rent)) | 1 |
 | A bond's `checkWindow`, least (bond `checkWindowMinSeconds`) | 24 hours |
 | A bond's prover's share, most (bond `proverShareMax`) | 1 000 parts in 10 000 (10 %) |

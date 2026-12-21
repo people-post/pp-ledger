@@ -287,17 +287,6 @@ pp::ledger::Meta Ledger::ProgramEffects::ltsToMeta() const {
       }
       a.set("writes", pp::ledger::Meta::array(std::move(writes)));
     }
-    if (account.pledgedTo) {
-      a.setUIntForJson("pledgedTo", *account.pledgedTo);
-    }
-    if (account.pledges) {
-      std::vector<pp::ledger::Meta::Value> pledges;
-      pledges.reserve(account.pledges->size());
-      for (uint64_t id : *account.pledges) {
-        pledges.emplace_back(std::to_string(id));
-      }
-      a.set("pledges", pp::ledger::Meta::array(std::move(pledges)));
-    }
     list.push_back(std::make_shared<pp::ledger::Meta>(std::move(a)));
   }
   pp::ledger::Meta m;

@@ -229,7 +229,6 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   seriesCreate_.cmd->add_option("--kept", kept_, "Commitments it keeps")->required();
   seriesCreate_.cmd->add_option("--bond", bond_, "The bond that answers for it (it names this series)");
   seriesCreate_.cmd->add_option("--late-fee", lateFee_, "With a bond: a day late, parts in 10 000 of its stake");
-  seriesCreate_.cmd->add_option("--cover-ratio", coverRatio_, "With a bond: a total covers at most this × its stake");
   seriesCreate_.cmd->add_option("--vault", vault_,
                                 "With a bond: the vault that holds what it owes, its cover (made next, then the bond)");
   seriesCreate_.cmd->add_option("--amount", amount_, "Native tokens it starts with: its rent")->required();
@@ -243,14 +242,6 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   seriesCommit_.cmd->add_option("--deposits", deposits_,
                                 "With a vault: how many of its deposits the commitments have credited so far");
   seriesCommit_.cmd->add_option("--pay", pay_, "Paid in: a late commitment's fee (the rest comes back)");
-
-  seriesPledge_.cmd =
-      series->add_subcommand("pledge", "Pledge your account to a series with cover: its balance covers it");
-  addSendOptions(seriesPledge_, "The account that pledges: it signs, its consent");
-  seriesPledge_.cmd->add_option("--series", series_, "The series account")->required();
-  seriesUnpledge_.cmd = series->add_subcommand("unpledge", "Lift your account's pledge to a series");
-  addSendOptions(seriesUnpledge_, "The account pledged");
-  seriesUnpledge_.cmd->add_option("--series", series_, "The series account")->required();
 
   auto* bond = program_->add_subcommand("bond", "A bond answering for a series");
   bond->require_subcommand(1);
@@ -468,10 +459,10 @@ bool ProgramCommands::needsNode() const {
 }
 
 const ProgramCommands::Send* ProgramCommands::parsedSend() const {
-  for (const Send* send : {&seriesCreate_,       &seriesCommit_, &seriesPledge_,  &seriesUnpledge_, &bondCreate_,
-                           &bondRelease_,        &bondSlash_,    &bondSettle_,    &challengeOpen_,  &challengeAnswer_,
-                           &distributionCreate_, &claim_,        &vaultCreate_,   &vaultDeposit_,   &vaultWithdraw_,
-                           &vaultReturn_,        &vaultPay_,     &vaultRedirect_, &vaultRefund_,    &vaultClose_}) {
+  for (const Send* send :
+       {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &bondSettle_, &challengeOpen_,
+        &challengeAnswer_, &distributionCreate_, &claim_, &vaultCreate_, &vaultDeposit_, &vaultWithdraw_, &vaultReturn_,
+        &vaultPay_, &vaultRedirect_, &vaultRefund_, &vaultClose_}) {
     if (send->cmd->parsed()) {
       return send;
     }
@@ -572,9 +563,6 @@ int ProgramCommands::run(pp::ledger::Client* client) {
               << a.program.held << "\n"
               << "  If it ends, its balances go to: " << a.program.onEnd << "\n"
               << "  Capacity: " << a.program.capacity << " bytes, " << a.program.stateBytes() << " used\n";
-    if (!a.program.pledges.empty()) {
-      std::cout << "  Pledged to it: " << a.program.pledges.size() << " account(s)\n";
-    }
     if (program) {
       std::cout << "Terms:\n";
       printLines(program->describeTerms(a.program.terms));
@@ -943,13 +931,12 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     t.domain = domain_;
     t.bond = bond_;
     t.lateFee = lateFee_;
-    t.coverRatio = coverRatio_;
     t.vault = vault_;
     op::ProgramAccountSpec spec;
     spec.id = newId;
     spec.program = prog::BuiltIn::SERIES;
     spec.terms = t.encode();
-    spec.capacity = t.capacityNeeded(config.programs.maxPledges);
+    spec.capacity = t.capacityNeeded();
     spec.amount = amount_;
     create(spec);
   } else if (&send == &seriesCommit_) {
@@ -1632,9 +1619,6 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
   } else if (&send == &vaultReturn_) {
     call(vault_, prog::BuiltIn::VAULT, prog::vault::M_RETURN, prog::vault::ReturnArgs{depositNumber_, amount_}.encode(),
          0, {});
-  } else if (&send == &seriesPledge_ || &send == &seriesUnpledge_) {
-    call(series_, prog::BuiltIn::SERIES, &send == &seriesPledge_ ? prog::series::M_PLEDGE : prog::series::M_UNPLEDGE,
-         "", 0, {});
   } else if (&send == &vaultPay_) {
     call(vault_, prog::BuiltIn::VAULT, prog::vault::M_PAY, prog::vault::PayArgs{payoutNumber_}.encode(), 0, {});
   } else if (&send == &vaultRedirect_) {

@@ -67,7 +67,6 @@ struct Scene {
 
   explicit Scene(uint64_t shardLeaves = 4) {
     w.network.slotDuration = 5;
-    w.network.maxPledges = 4;
     w.network.params[BuiltIn::SERIES] = series::Params{30, 3600, 86'400, 100}.encode();
     w.network.params[BuiltIn::BOND] = bond::Params{3600, 1, 3600, 1'000}.encode();
     w.network.params[BuiltIn::CHALLENGE] = challenge::Params{100, 3600}.encode();
@@ -95,7 +94,7 @@ struct Scene {
     NewAccount series{BuiltIn::SERIES,
                       seriesTerms.encode(),
                       AccountIds::ID_RECYCLE,
-                      seriesTerms.capacityNeeded(w.network.maxPledges),
+                      seriesTerms.capacityNeeded(),
                       kSeriesRent, // its rent through every window (PG046)
                       0};
     EXPECT_EQ(w.make(kOwner, kSeries, series), "");
@@ -554,8 +553,7 @@ TEST(BondTest, ASeriesOfAnotherOwnerDoesNotAnswerForTheBond) {
   s.w.accounts.erase(kSeries); // taken before the owner made its own, or after its rent ran out
   series::Terms theirs = s.seriesTerms;
   theirs.owner = kProver;
-  NewAccount account{
-      BuiltIn::SERIES, theirs.encode(), AccountIds::ID_RECYCLE, theirs.capacityNeeded(s.w.network.maxPledges), 0, 0};
+  NewAccount account{BuiltIn::SERIES, theirs.encode(), AccountIds::ID_RECYCLE, theirs.capacityNeeded(), 0, 0};
   ASSERT_EQ(s.w.make(kProver, kSeries, account), "");
 
   // The stranger's series can't commit with the owner's bond: the series reads its bond on every
@@ -607,8 +605,8 @@ TEST(BondTest, ItAnswersOnlyForTheSeriesTermsItWasMadeFor) {
   series::Terms again = s.seriesTerms;
   again.startSlot = s.w.now.slot + 1;
   ASSERT_EQ(s.w.make(kOwner, kSeries,
-                     NewAccount{BuiltIn::SERIES, again.encode(), AccountIds::ID_RECYCLE,
-                                again.capacityNeeded(s.w.network.maxPledges), kSeriesRent, 0}),
+                     NewAccount{BuiltIn::SERIES, again.encode(), AccountIds::ID_RECYCLE, again.capacityNeeded(),
+                                kSeriesRent, 0}),
             "");
   s.w.now.slot = *again.endOf(0);
   series::Commit last{s.standard().root().hash, s.standard().root().sum, s.standard().depth(), 1, true};

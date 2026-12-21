@@ -85,7 +85,7 @@ inline constexpr uint64_t kMinerMaxMissedSlots = 3;
 inline constexpr uint64_t kRecoveryDelaySeconds = 30ULL * 24 * 60 * 60; ///< about a month
 inline constexpr uint64_t kFinalitySeconds = 24ULL * 3600;              ///< a day (FN001)
 inline constexpr uint32_t kProgramCallDepth = 4;                        ///< projects/programs PG005
-inline constexpr uint32_t kProgramMaxPledges = 16;                      ///< projects/programs PG021
+inline constexpr uint32_t kProgramMaxPledges = 16;                      ///< reserved (projects/programs PG048)
 /** Genesis miners without a stake share 1/kGenesisMinerStakeShare of the supply. */
 inline constexpr uint64_t kGenesisMinerStakeShare = 10;
 } // namespace defaults

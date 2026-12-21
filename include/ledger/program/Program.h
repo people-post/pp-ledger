@@ -57,8 +57,6 @@ struct Now {
  */
 struct Network {
   uint64_t slotDuration{0};
-  /** The most accounts pledged to one program account. */
-  uint32_t maxPledges{0};
   /** How often an account renews and pays its rent, in seconds (the checkpoint's least age). */
   uint64_t renewalSeconds{0};
   /** How long a block may take to become final at most, in seconds (PG046). */
@@ -77,16 +75,10 @@ struct Network {
 
 /** An account as a program reads it: current state only. */
 struct AccountView {
-  /** Its keys, balances and `pledgedTo`. */
+  /** Its keys and balances. */
   Wallet wallet;
-  /** A program account's program, terms, `held`, pledges and storage; none for any other account. */
+  /** A program account's program, terms, `held` and storage; none for any other account. */
   std::shared_ptr<const ProgramAccount> program;
-};
-
-/** An account pledged to the running account, and the native balance it holds now. */
-struct Pledge {
-  uint64_t accountId{0};
-  int64_t balance{0};
 };
 
 /** A program account to make. */
@@ -139,8 +131,6 @@ public:
   virtual const ProgramAccount& state() const = 0;
   /** Any account, as the transaction has left it so far. */
   virtual Roe<AccountView> readAccount(uint64_t accountId) = 0;
-  /** The accounts pledged to the running account (each names it back), ascending. */
-  virtual Roe<std::vector<Pledge>> pledges() = 0;
 
   /** Moves the running account's tokens to an account that exists; never its `held` native balance. */
   virtual Roe<void> transfer(uint64_t toAccountId, uint64_t tokenId, uint64_t amount) = 0;
@@ -159,12 +149,6 @@ public:
    * transaction (no re-entry) and past the network's call depth.
    */
   virtual Roe<void> call(uint64_t accountId, uint16_t method, std::string_view args, uint64_t value) = 0;
-  /**
-   * The signer's pledge: to the running account, or cleared. Only when the signer called directly:
-   * its signature is its consent. Setting needs the signer to be an ordinary account with no pledge
-   * that counts, and room in the running account (its capacity, the network's `maxPledges`).
-   */
-  virtual Roe<void> setPledge(bool pledged) = 0;
 };
 
 /** What a program is asked before an account running it is made. */

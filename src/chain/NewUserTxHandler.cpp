@@ -204,7 +204,7 @@ chain_tx::Roe<void> NewUserTxHandler::applyNewUser(const Ledger::TxNewUser& tx, 
                              "A new account cannot carry miner state (register with T_MINER_REGISTER)");
   }
 
-  // A pledge is made by a program call, never carried in (projects/programs).
+  // `pledgedTo` is reserved, always 0 (projects/programs PG048).
   if (userAccount.wallet.pledgedTo != 0) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION, "A new account carries no pledge");
   }
