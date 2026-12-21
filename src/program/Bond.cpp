@@ -1272,7 +1272,57 @@ Roe<void> Program::challenge(Host& host, std::string_view args) const {
   const SeriesView& view = series.value();
   // The period it holds the holder to: the statement's, or (a credit applied by a leaf) the leaf's.
   std::optional<series::Kept> period;
-  if (opening.hasStatement()) {
+  if (opening.deposit) {
+    // A deposit of the bond's vault, for the Account ID its reference opens to, held to the commitment
+    // that first counts it (PG039, PG047 (9)), with the payee's consent to show its leaf.
+    const challenge::Opening::DepositCredit& d = *opening.deposit;
+    if (t.vault == 0 || d.vault != t.vault) {
+      return refused("The deposit is not of the bond's vault");
+    }
+    auto vaultAccount = host.readAccount(t.vault);
+    if (!vaultAccount || !vaultAccount.value().program) {
+      return refused("The bond's vault " + std::to_string(t.vault) + " is not there");
+    }
+    const ProgramAccount& v = *vaultAccount.value().program;
+    auto vaultTerms = vault::Terms::decode(v.terms);
+    auto vaultState = vault::State::read(v);
+    if (!vaultTerms || !vaultState) {
+      return refused("The bond's vault does not read");
+    }
+    auto record = vault::depositAt(v, vaultTerms.value(), vaultState.value(), d.number);
+    if (!record) {
+      return refused(record.error().message);
+    }
+    if (d.accountId.size() != 32 || d.refNonce.size() != 32 ||
+        vault::depositReference(d.accountId, d.refNonce) != record.value().reference) {
+      return refused("The reference does not open to that Account ID");
+    }
+    const uint64_t left = record.value().left - record.value().returning;
+    if (opening.amount == 0 || opening.amount > left) {
+      return refused("Deposit " + std::to_string(d.number) + " has " + std::to_string(left) +
+                     " left: a challenge holds the holder to 1 to that");
+    }
+    for (const series::Kept& k : view.state.kept) {
+      if (k.deposits > d.number) {
+        period = k;
+        break;
+      }
+    }
+    if (!period) {
+      return refused("No commitment the series keeps counts deposit " + std::to_string(d.number) + " first");
+    }
+    if (period->period > 0 && period->period == view.state.kept.front().period) {
+      // A commitment the ring dropped may have counted it first: that one is no longer kept to answer for.
+      return refused("The commitment that first counts deposit " + std::to_string(d.number) +
+                     " may be one the series no longer keeps");
+    }
+    owned::Ids payee;
+    payee.accountId = d.accountId;
+    if (auto consent = d.consent.check(t.series, owned::depositCreditId(t.vault, d.number), payee, host.now().slot);
+        !consent) {
+      return refused(consent.error().message);
+    }
+  } else if (opening.hasStatement()) {
     if (t.signerOf(opening.statement) == nullptr) {
       return refused("The statement is not signed by one of the bond's keys");
     }

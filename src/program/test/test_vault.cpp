@@ -459,8 +459,13 @@ struct Paying : Scene {
   std::string other = std::string(32, 'o');
   std::string key;
   Tree tree = Tree::build({}).value();
+  /** The deposits each commitment counts. */
+  uint64_t counted = 1;
 
-  Paying() {
+  explicit Paying(uint32_t kept = 3) {
+    seriesTerms.kept = kept;
+    vaultTerms.seriesTerms = series::termsHash(seriesTerms.encode());
+    bondTerms.seriesTerms = vaultTerms.seriesTerms;
     bondTerms.keys = {holder.publicKey};
     EXPECT_EQ(makeSeries(), "");
     EXPECT_EQ(makeVault(), "");
@@ -497,8 +502,9 @@ struct Paying : Scene {
     tree = Tree::build(leaves).value();
     const auto read = series::State::read(seriesTerms, w.state(kSeries));
     w.now.slot = std::max(w.now.slot, *seriesTerms.endOf(read.value().next));
-    return w.call(kOwner, kSeries, series::M_COMMIT,
-                  series::Commit{tree.root().hash, tree.root().sum, tree.depth(), lastSequence, final, 1}.encode());
+    return w.call(
+        kOwner, kSeries, series::M_COMMIT,
+        series::Commit{tree.root().hash, tree.root().sum, tree.depth(), lastSequence, final, counted}.encode());
   }
   /** Commits every period ending by `slot` on time, each a tree of `leaves`, and moves the clock to `slot`. */
   std::string commitUntil(uint64_t slot, const std::vector<Leaf>& leaves) {
@@ -814,6 +820,71 @@ TEST(VaultTest, ACloseAfterTheFinalCommitmentDistributesItself) {
   EXPECT_EQ(s.w.balance(kDest), 250);
   EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_CLOSE, bond::Settlement{}.encode()), "drained or closed"));
   ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "") << "the holders' money went out first";
+}
+
+TEST(VaultTest, ACreditedChallengeHoldsTheHolderToADepositAndHoldsItsPeriodsPayouts) {
+  // PG039, PG047 (9): the deposit's payee's leaf lists it, in the commitment that first counts it.
+  Paying s(10);
+  const std::string nonce(32, 'n');
+  const std::string creditId = owned::depositCreditId(kVault, 1);
+  vault::DepositArgs forClaimant;
+  forClaimant.reference = vault::depositReference(s.ids.accountId, nonce);
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_DEPOSIT, forClaimant.encode(), 500), "");
+  ASSERT_EQ(s.w.call(kOwner, kVault, vault::M_RETURN, vault::ReturnArgs{0, 100}.encode()), "");
+
+  const Tree credits = owned::creditList({{creditId, 500}}).value();
+  const std::string content(32, 'c');
+  const Leaf leaf{s.key, owned::contentHash(0, owned::zeros(), 0, credits.root().hash, content), 500};
+  challenge::Opening o;
+  o.kind = challenge::Kind::Deposit;
+  o.amount = 500;
+  challenge::Opening::DepositCredit d;
+  d.vault = kVault;
+  d.number = 1;
+  d.accountId = s.ids.accountId;
+  d.refNonce = nonce;
+  d.consent.publicKey = s.claimant.publicKey;
+  d.consent.signature = owned::signTyped(s.claimant.privateKey, owned::consentBytes(kSeries, creditId)).value();
+  o.deposit = d;
+  const auto open = [&](const challenge::Opening& opening) {
+    return s.w.call(kStranger, kBond, bond::M_CHALLENGE, opening.encode(), 200);
+  };
+  EXPECT_TRUE(has(open(o), "No commitment the series keeps counts deposit 1")) << "not counted yet";
+
+  s.counted = 2;
+  ASSERT_EQ(s.commitTree({leaf}), "");
+  challenge::Opening wrong = o;
+  wrong.deposit->refNonce = std::string(32, 'x');
+  EXPECT_TRUE(has(open(wrong), "does not open"));
+  wrong = o;
+  wrong.amount = 501;
+  EXPECT_TRUE(has(open(wrong), "has 500 left"));
+  wrong = o;
+  wrong.deposit->consent.signature =
+      owned::signTyped(s.holder.privateKey, owned::consentBytes(kSeries, creditId)).value();
+  EXPECT_FALSE(open(wrong).empty()) << "the payee's consent, no one else's";
+  constexpr uint64_t kChallenge = AccountIds::ID_FIRST_USER + 300;
+  s.w.newIds = {kChallenge};
+  s.w.now.slot = 210;
+  ASSERT_EQ(open(o), ""); // its deadline is slot 930
+
+  // Timely, it holds the return period 0 covers, past the check window, until it is answered.
+  ASSERT_EQ(s.commitUntil(925, {leaf}), "");
+  EXPECT_TRUE(has(s.pay(0), "timely challenge of period 0"));
+  challenge::Answer a;
+  a.form = challenge::Answer::Form::Credited;
+  a.salt = s.salt;
+  a.amount = 500;
+  a.lastAuth = owned::zeros();
+  a.content = content;
+  a.path = s.tree.path(0);
+  a.creditAmount = 499;
+  a.creditPath = credits.path(0);
+  EXPECT_TRUE(has(s.w.call(kOwner, kChallenge, challenge::M_ANSWER, a.encode()), "less than the deposit has left"));
+  a.creditAmount = 500;
+  ASSERT_EQ(s.w.call(kOwner, kChallenge, challenge::M_ANSWER, a.encode()), "");
+  ASSERT_EQ(s.pay(0), "");
+  EXPECT_EQ(s.w.balance(kStranger), 100'000 - 1000 - 500 - 200 + 100);
 }
 
 } // namespace
