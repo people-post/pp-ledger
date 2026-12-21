@@ -386,13 +386,13 @@ A sequence of commitments by one account, one per period.
   depth is what a path already shows, and what a distribution needs to shard over the tree; `lastSequence` is how the
   ledger finds a statement's period
   ([PG018](DECISIONS.md#pg018--a-statements-period-comes-from-the-commitments)), and may not go back. Refused
-  before that period has ended; with a bond, refused when the tree is deeper than a slash can split, 10 levels below a
+  before that period has ended; with a bond, refused when the tree is deeper than a settlement can split, 10 levels below a
   shard ([PG042](DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)); with cover, refused when `total`
   exceeds the native balance of the accounts pledged to the series in the block that includes it, or `ratio ×` the
   bond's `held`. So a party that is short can't commit
-  ([PG012](DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)). The bond it reads, for
-  cover or a late fee, is one that names the series back and has the series' owner: a bond somebody else made at the
-  id backs nothing (proposed, [PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
+  ([PG012](DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)). The bond it reads, on
+  every commitment, is one that names the series back and has the series' owner: a bond somebody else made at the
+  id backs nothing ([PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
 - **On time, late, missed.** Up to its period's deadline a commitment is on time. After the deadline and up to
   deadline + `grace` it is **late**: accepted when the call's `amount` ([§ 4](#4-two-transactions)) covers the late
   fee, refused when it doesn't. After deadline + `grace` it is refused and the series can never commit again: a missed
@@ -435,13 +435,13 @@ Money locked against faults, in `held`.
   back and states the bond's owner as its own: otherwise `slash`, `challenge` and `release` are refused. An account
   id is its creator's choice and free again once its account ends, so the id could hold a series somebody else made,
   and whoever commits to a bond's series chooses what the bond is paid out over. The series is made first, then the
-  bond that names it (proposed, [PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
+  bond that names it; `pp-client` makes a bond only for the signer's series that names it ([PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
 - **Faults**, each checked by the ledger alone, with no judge
   ([PG011](DECISIONS.md#pg011--faults-are-checked-by-the-ledger-alone)):
 
 | Fault | Proof | The ledger checks |
 |---|---|---|
-| Equivocation | two signed statements, or committed leaves | one of the bond's keys, the same domain and sequence, different contents; or two naming the same leaf, the later in sequence with the lower `debited` ([§ 8](#8-shared-formats)); or an owned leaf with its path and its `creditsRoot` opened, breaking the sum rule, or two of one owner's leaves (the chain linking them) where the later's `creditedBefore` is below the earlier's `amount + debited` ([PG039](DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)); late, the shortfall these show is set aside for the owner as a late `holds` challenge's lost credits are |
+| Equivocation | two signed statements, or committed leaves | one of the bond's keys, the same domain and sequence, different contents; or two naming the same leaf, the later in sequence with the lower `debited` ([§ 8](#8-shared-formats)); or an owned leaf with its path and its `creditsRoot` opened, breaking the sum rule, or two of one owner's leaves (the chain linking them) where the later's `creditedBefore` is below the earlier's `amount + debited` ([PG039](DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)) |
 | Missed commitment | the series | its next period's deadline + `grace` has passed with no commitment (read lazily, at the finalized slot) |
 | Unanswered challenge | a challenge account | its deadline has passed with no valid answer (the same read) |
 
@@ -463,20 +463,13 @@ Money locked against faults, in `held`.
   or its target's). Challenges may still be opened and answered after a slash, until `settle`.
 - **`settle`** (anyone): once every kept commitment has stood `checkWindow` and every timely challenge is answered or
   past its deadline. The **last good commitment** is the newest one with no timely challenge left unanswered against
-  its period or an earlier one. A late challenge, unanswered, slashes and is paid from the bond alone (its prover's
-  share to its opener if it is the challenge the slash names (a late `credited` challenge gets no more: an unanswered
-  one against a gone holder proves no loss, and the credit may sit in any leaf of the payee's); and for a `holds`
-  challenge of an owned leaf the
-  credits the leaf lost: the statement's `amount + debited` less the leaf's in the last good commitment, which the
-  challenger shows present there, set aside at `settle` for the leaf's owner: the Account ID the challenge opens
-  the key to (the salt and the owner's ids), whose holder may have no ledger account. The bond keeps a record of
-  the Account ID and the amount, claimed as a claimable leaf is ([§ 9.5](#95-distribution)): from a ledger account
-  holding that key, or with the key, a destination and its signature; what is unclaimed when the bond ends is
-  recycled with it. A leaf absent proves nothing, as an emptied account needn't keep one, and a
-  service's own leaf has no owner to pay), but never moves the last good commitment back: so what a
-  slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
+  its period or an earlier one. A late challenge, unanswered, slashes and pays its prover's share to its opener if it
+  is the challenge the slash names, and nothing more: lost credits found after the window are not paid, since a late
+  claim's only evidence is the owner's own signature or tree, which a slashed owner could fabricate for an accomplice
+  to take the stake back ([PG044](DECISIONS.md#pg044--lost-credits-found-after-the-check-window-are-not-paid)). It
+  never moves the last good commitment back: so what a slash undoes is bounded, about `checkWindow` and an answer window, and a payment older than that stands. `settle` puts the rest to the named account or into distributions: the rent for their
   window first, the remainder as their `held` pots. A tree deeper than a shard is split into one distribution per
-  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes the slash carries. With no good commitment
+  non-empty subtree ([§ 9.5](#95-distribution)), from the subtree nodes `settle` carries. With no good commitment
   (none made, or a total of 0), a named account that is no longer there
   ([PG042](DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)), or a rest too small to pay the distributions'
   rents, the rest is recycled; so are what rounding leaves and, as the distributions' `onEnd` is the recycle account, what holders leave unclaimed. A
@@ -583,7 +576,7 @@ of its subtree), and its rent for the window is charged on it, so claims filling
 Past about 2³⁰ leaves, a pot could start as one distribution that anyone splits into its two children on demand; not
 built until a user needs it ([PG010](DECISIONS.md#pg010--no-wider-than-the-first-programs-need)). Until then a tree is
 split over at most 10 levels, 1024 shard nodes, and a series with a bond commits none deeper: the owner states the
-depth, and a tree too deep to split in one call would be a bond no slash could pay out
+depth, and a tree too deep to split in one call would be a bond no settlement could pay out
 ([PG042](DECISIONS.md#pg042--a-bonds-owner-cant-make-its-slash-fail)).
 
 **Claims** ([PG017](DECISIONS.md#pg017--a-claimable-leaf-binds-a-key-claims-from-an-account-or-with-the-key)). A

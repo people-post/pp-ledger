@@ -1,11 +1,14 @@
 #ifndef PP_LEDGER_PROGRAM_BOND_H
 #define PP_LEDGER_PROGRAM_BOND_H
 
+#include "ledger/program/Owner.h"
 #include "ledger/program/Program.h"
+#include "ledger/program/Series.h"
 #include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,19 +26,28 @@ constexpr uint16_t M_RELEASE = 2;
 constexpr uint16_t M_CHALLENGE = 3;
 /** From a challenge the bond opened, when it is answered. */
 constexpr uint16_t M_ANSWERED = 4;
+/** After a slash, once its series' owners had time to check (PG038): the rest of the stake paid out. */
+constexpr uint16_t M_SETTLE = 5;
 
 /** The bond's network parameters (PG030). A member's initial value is a new network's default. */
 struct Params {
-  constexpr static uint8_t VERSION = 1;
+  /** Version 1, from before PG038, still reads: the members it lacks are their defaults. */
+  constexpr static uint8_t VERSION = 2;
   /** A least release delay of a year at most. */
   constexpr static uint64_t MAX_RELEASE_DELAY_SECONDS = 365ULL * 24 * 3600;
   /** Rent periods a bond may be held to give each distribution it makes, at least. */
   constexpr static uint32_t MAX_MIN_RENT_PERIODS = 100;
+  /** A least check window of 90 days at most. */
+  constexpr static uint64_t MAX_CHECK_WINDOW_SECONDS = 90ULL * 24 * 3600;
 
   /** The least release delay a bond states, in seconds: a week (PG025). */
   uint64_t releaseDelayMinSeconds{7ULL * 24 * 3600};
   /** The least renewal periods of rent a bond gives each distribution it makes (PG013). */
   uint32_t minRentPeriods{1};
+  /** The least check window a bond states, in seconds: a day (PG038). */
+  uint64_t checkWindowMinSeconds{24ULL * 3600};
+  /** The most a bond's prover's share may be, in parts in 10 000: a tenth (PG038). */
+  uint32_t proverShareMax{1'000};
 
   std::string encode() const;
   /** Exactly these bytes. */
@@ -66,7 +78,7 @@ struct Terms {
   /** Raw ML-DSA-65 public keys: the statements it answers for are signed by one of them. */
   std::vector<std::string> keys;
   uint8_t faults{ALL_FAULTS};
-  /** What the prover gets, in parts in 10 000 of `held`. */
+  /** What the prover gets at the slash, in parts in 10 000 of `held`: at most the network's maximum. */
   uint32_t proverShare{0};
   /** Where the rest goes: an account, or 0 for distributions over the last good commitment. */
   uint64_t payTo{0};
@@ -74,6 +86,12 @@ struct Terms {
   uint64_t releaseDelaySlots{0};
   /** The renewal periods of rent each distribution it makes gets. */
   uint32_t rentPeriods{0};
+  /**
+   * How long the holders of its series' leaves have to check a commitment (PG038), at least the
+   * network's least: a challenge opened within it is timely, and a slash settles once every kept
+   * commitment has stood it.
+   */
+  uint64_t checkWindowSlots{0};
 
   std::string encode() const;
   static ResultOrError<Terms, RoeErrorBase> decode(std::string_view bytes);
@@ -84,15 +102,26 @@ struct Terms {
 
 enum class Status : uint8_t {
   Open = 0,
+  /** The prover's share paid; the rest waits for `settle`. */
   Slashed = 1,
   Released = 2,
+  /** The rest paid out over the last good commitment. */
+  Settled = 3,
 };
 
 /** A bond's state, in its storage. */
 struct State {
   Status status{Status::Open};
-  /** The challenges it opened that are not answered yet. */
+  /** The challenges it opened that are not answered or settled yet. */
   uint32_t openChallenges{0};
+  /** Of those, the timely ones: `settle` waits for them. */
+  uint32_t openTimely{0};
+  /**
+   * The earliest period a timely challenge was left unanswered on (PG038), and the commitment before
+   * it as the series kept it when the challenge was opened (none: nothing good to pay against).
+   */
+  std::optional<uint64_t> badPeriod;
+  std::optional<series::Kept> beforeBad;
 
   static ResultOrError<State, RoeErrorBase> read(const ProgramAccount& account);
   std::string encode() const;
@@ -101,21 +130,92 @@ struct State {
 /** What a bond's account needs for its state. */
 uint64_t capacityNeeded();
 
-/** A slash: the fault, its proof, and the tree's nodes at the shard level when the pot is split. */
+/**
+ * What an equivocation proves (PG011, PG033, PG039): every form is something the bond's keys or its
+ * series' trees said twice, or said against themselves.
+ */
+enum class Equivocation : uint8_t {
+  /** Two statements, one sequence, two contents. */
+  Contents = 1,
+  /** Two statements naming one owned leaf, the later in sequence with the lower `debited`. */
+  Debited = 2,
+  /** An owned leaf in a kept commitment whose credit list breaks the sum rule. */
+  SumRule = 3,
+  /** Two leaves of one owner's chain in two kept commitments: the later's `debited` lower, or its floor broken. */
+  Chain = 4,
+};
+
+/** What a statement says of the leaf it names: its content hash is `Leaf::leafStatementHash` of these. */
+struct Named {
+  std::string key;
+  uint64_t amount{0};
+  uint64_t debited{0};
+  /** 32 bytes. */
+  std::string lastAuth;
+  /** 32 bytes. */
+  std::string other;
+};
+
+/** An owned leaf of a kept commitment, opened, with its path. */
+struct OpenedLeaf {
+  uint64_t period{0};
+  std::string key;
+  uint64_t amount{0};
+  uint64_t debited{0};
+  /** 32 bytes. */
+  std::string lastAuth;
+  uint64_t creditedBefore{0};
+  owned::ListOpening credits;
+  /** 32 bytes. */
+  std::string content;
+  Path path;
+};
+
+/** The chain linking two keys of one owned leaf (PG036, PG041): the earlier one's state, and its owner's ids. */
+struct Link {
+  /** 32 bytes. */
+  std::string state;
+  owned::Ids ids;
+};
+
+/**
+ * A slash: the fault and its proof. A bond already slashed takes `Unanswered` slashes still, each
+ * settling its challenge, with no share paid.
+ */
 struct Slash {
-  constexpr static uint8_t VERSION = 1;
+  /** Version 1, before PG033's leaf faults, still reads: an equivocation of `Contents`. */
+  constexpr static uint8_t VERSION = 2;
 
   Fault fault{Fault::Missed};
-  /** `Equivocation`: two statements by one of the bond's keys, the same domain and sequence. */
+  Equivocation form{Equivocation::Contents};
+  /** `Contents` and `Debited`: two statements by the bond's keys, `first` the earlier in sequence. */
   Statement first;
   Statement second;
+  /** `Debited`: the leaf each names. */
+  Named firstNames;
+  Named secondNames;
+  /** `SumRule`: the leaf; `Chain`: the earlier leaf. */
+  OpenedLeaf leaf;
+  /** `Chain`: the later leaf. */
+  OpenedLeaf laterLeaf;
+  /** `Chain`, and `Debited` across periods: what links the two keys. */
+  std::optional<Link> link;
   /** `Unanswered`: the challenge account. */
   uint64_t challenge{0};
+
+  std::string encode() const;
+  static ResultOrError<Slash, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** A settlement's arguments: the tree's nodes at the shard level when the pot is split. */
+struct Settlement {
+  constexpr static uint8_t VERSION = 1;
+
   /** Over a tree deeper than a shard: every node at the shard level, left to right. */
   std::vector<Node> shards;
 
   std::string encode() const;
-  static ResultOrError<Slash, RoeErrorBase> decode(std::string_view bytes);
+  static ResultOrError<Settlement, RoeErrorBase> decode(std::string_view bytes);
 };
 
 class Program final : public program::Program {
@@ -135,6 +235,7 @@ private:
   Roe<void> release(Host& host) const;
   Roe<void> challenge(Host& host, std::string_view args) const;
   Roe<void> answered(Host& host) const;
+  Roe<void> settle(Host& host, std::string_view args) const;
 };
 
 } // namespace pp::ledger::program::bond

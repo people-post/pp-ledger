@@ -17,7 +17,7 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   answer, slash, claims; a miss, an unanswered challenge and a release wait for finality, so the chain tests cover
   them: [PG032](DECISIONS.md#pg032--the-l1-smoke-covers-what-fits-in-real-time)). An app's path beside them is the
   app's own
-- [ ] **pg5** Owners, holds and settlement, for every bond ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
+- [x] **pg5** Owners, holds and settlement, for every bond ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner),
   [PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners),
   [PG036](DECISIONS.md#pg036--a-balance-is-held-to-in-every-later-period),
   [PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check),
@@ -25,12 +25,11 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   [PG040](DECISIONS.md#pg040--a-debit-statement-names-the-authorization-it-applied),
   [PG041](DECISIONS.md#pg041--a-leafs-salt-comes-from-a-chain-state-only-its-owner-reveals)): `debited` and `lastAuth` in
   leaf statements and owned leaves and its equivocation, the owner's authorization and the credit purpose, each owned
-  leaf's credit list with its sum rule and floor (in the owner's test and as faults, the shortfall set aside when
-  late), the `credited` challenge with the payee's consent and its delegation, `holds` answers that need them, the
+  leaf's credit list with its sum rule and floor (in the owner's test and as faults), the `credited` challenge with the payee's consent and its delegation, `holds` answers that need them, the
   chain of states and salts and target periods, the hold leaf and its claim; the bond and challenge rebuilt for PG038:
   the bond's `checkWindow`, a slash that pays the prover's share at once and settles later (`settle`, the last good
   commitment from timely challenges), timely and late challenges, the share to an unanswered challenge's opener, the
-  network's `proverShareMax`, a late challenge's set-aside of lost credits and its claim; pp-client commands and the
+  network's `proverShareMax` (no late set-aside, PG044); pp-client commands and the
   chain tests for all of it
 - [ ] **pg6** The vault ([PG035](DECISIONS.md#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)):
   deposits (numbered, checked by `credited`), withdrawals and returns, payouts gated by commitment, delay and standing, the vault's side of settlement (payouts held by timely challenges, `drain` from `settle`), the series' cover by a vault, drain on a slash, refunds and close; pp-client commands; the L1 smoke gains a deposit and a withdrawal

@@ -6,6 +6,7 @@ add_library(pp_program STATIC
     Bytes.cpp
     Challenge.cpp
     Distribution.cpp
+    Owner.cpp
     Program.cpp
     Series.cpp
     Statement.cpp
