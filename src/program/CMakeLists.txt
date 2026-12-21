@@ -11,6 +11,7 @@ add_library(pp_program STATIC
     Series.cpp
     Statement.cpp
     Tree.cpp
+    Vault.cpp
 )
 target_include_directories(pp_program PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
 target_link_libraries(pp_program PUBLIC pp_ledger_common pp_ledger)

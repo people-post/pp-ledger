@@ -34,7 +34,7 @@ constexpr uint64_t kBond = AccountIds::ID_FIRST_USER + 101;
 constexpr uint64_t kNew = AccountIds::ID_FIRST_USER + 200;
 constexpr uint64_t kStake = 10'000;
 /** What a series is funded with: rent of 3 a day, a month ahead (PG046). */
-constexpr uint64_t kSeriesRent = 90;
+constexpr uint64_t kSeriesRent = 90; // and a bond's, above its stake (PG047)
 constexpr std::string_view kDomain = "example:balance";
 
 bool has(const std::string& text, const std::string& part) {
@@ -108,7 +108,8 @@ struct Scene {
     bondTerms.rentPeriods = 1;
     bondTerms.checkWindowSlots = 720;
     bondTerms.seriesTerms = series::termsHash(seriesTerms.encode());
-    NewAccount bond{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
+    NewAccount bond{BuiltIn::BOND,          bondTerms.encode(),   AccountIds::ID_RECYCLE,
+                    bond::capacityNeeded(), kStake + kSeriesRent, kStake};
     EXPECT_EQ(w.make(kOwner, kBond, bond), "");
   }
 
@@ -186,7 +187,7 @@ TEST(BondTest, CreationKeepsToTheNetworksBounds) {
   Scene s;
   auto check = [&](const std::function<void(bond::Terms&, NewAccount&)>& change, uint64_t creator = kOwner) {
     bond::Terms t = s.bondTerms;
-    NewAccount account{BuiltIn::BOND, {}, AccountIds::ID_RECYCLE, bond::capacityNeeded(), 10, 10};
+    NewAccount account{BuiltIn::BOND, {}, AccountIds::ID_RECYCLE, bond::capacityNeeded(), 10 + kSeriesRent, 10};
     change(t, account);
     if (account.terms.empty()) {
       account.terms = t.encode();
@@ -256,7 +257,7 @@ TEST(BondTest, EquivocationPaysTheProverAndTheRestIntoADistribution) {
   EXPECT_EQ(s.w.state(kNew).held, made.pot);
   EXPECT_EQ(s.w.balance(kNew), 9'000);
   EXPECT_EQ(s.w.state(kNew).onEnd, AccountIds::ID_RECYCLE) << "what holders leave unclaimed is recycled";
-  EXPECT_EQ(s.w.balance(kBond), 0) << "nothing slashed stays in the bond";
+  EXPECT_EQ(s.w.balance(kBond), static_cast<int64_t>(kSeriesRent)) << "nothing slashed stays in the bond: its rent";
 
   s.w.newIds = {kNew + 1};
   EXPECT_TRUE(has(s.settle(), "settled")) << "once";
@@ -418,7 +419,8 @@ TEST(BondTest, WithNothingCommittedOrAnAccountNamedTheRestGoesThere) {
   bond::Terms terms = p.bondTerms;
   terms.payTo = kElsewhere;
   terms.faults = 0x02; // missed only
-  NewAccount account{BuiltIn::BOND, terms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
+  NewAccount account{BuiltIn::BOND,          terms.encode(),       AccountIds::ID_RECYCLE,
+                     bond::capacityNeeded(), kStake + kSeriesRent, kStake};
   p.w.accounts.erase(kBond);
   ASSERT_EQ(p.w.make(kOwner, kBond, account), "");
   bond::Slash slash;
@@ -497,7 +499,8 @@ TEST(BondTest, ARestOwedToAnAccountThatIsGoneIsRecycled) {
   Scene s;
   bond::Terms terms = s.bondTerms;
   terms.payTo = kElsewhere;
-  NewAccount account{BuiltIn::BOND, terms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
+  NewAccount account{BuiltIn::BOND,          terms.encode(),       AccountIds::ID_RECYCLE,
+                     bond::capacityNeeded(), kStake + kSeriesRent, kStake};
   s.w.accounts.erase(kBond);
   ASSERT_EQ(s.w.make(kOwner, kBond, account), "");
   // The account the terms pay ended since (its rent, or it never was): the settlement still goes through.
@@ -508,7 +511,7 @@ TEST(BondTest, ARestOwedToAnAccountThatIsGoneIsRecycled) {
   ASSERT_EQ(s.settle({}, kProver), "");
   EXPECT_EQ(s.bondState().status, bond::Status::Settled);
   EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000);
-  EXPECT_EQ(s.w.balance(kBond), 0);
+  EXPECT_EQ(s.w.balance(kBond), static_cast<int64_t>(kSeriesRent)) << "its rent";
 }
 
 TEST(BondTest, ReleaseWaitsForTheFinalCommitmentAndItsDelay) {
@@ -523,7 +526,7 @@ TEST(BondTest, ReleaseWaitsForTheFinalCommitmentAndItsDelay) {
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_RELEASE, {}), "owner"));
   const int64_t before = s.w.balance(kOwner);
   ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "");
-  EXPECT_EQ(s.w.balance(kOwner), before + static_cast<int64_t>(kStake));
+  EXPECT_EQ(s.w.balance(kOwner), before + static_cast<int64_t>(kStake + kSeriesRent)) << "its whole balance";
   EXPECT_EQ(s.bondState().status, bond::Status::Released);
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "released"));
 }
@@ -588,9 +591,9 @@ TEST(BondTest, ItAnswersOnlyForTheSeriesTermsItWasMadeFor) {
     bond::Terms t = s.bondTerms;
     t.seriesTerms = seriesTermsHash;
     s.w.accounts.erase(kBond);
-    return s.w.make(
-        kOwner, kBond,
-        NewAccount{BuiltIn::BOND, t.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake});
+    return s.w.make(kOwner, kBond,
+                    NewAccount{BuiltIn::BOND, t.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(),
+                               kStake + kSeriesRent, kStake});
   };
   EXPECT_TRUE(has(remakeBond(std::string(32, 'x')), "is not the one the bond was made for"));
   ASSERT_EQ(remakeBond(series::termsHash(s.seriesTerms.encode())), "");
@@ -622,8 +625,8 @@ TEST(BondTest, ItsSeriesPaysItsRentThroughEveryWindow) {
   // PG046: renewals of a day at 3 each. A bond is made as after a commitment of period −1: its
   // series' rent through period 0's grace end (slot 930), the finality bound and the check window.
   Scene s;
-  const NewAccount bond{BuiltIn::BOND, s.bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake,
-                        kStake};
+  const NewAccount bond{BuiltIn::BOND,          s.bondTerms.encode(), AccountIds::ID_RECYCLE,
+                        bond::capacityNeeded(), kStake + kSeriesRent, kStake};
   auto remake = [&]() {
     s.w.accounts.erase(kBond);
     return s.w.make(kOwner, kBond, bond);

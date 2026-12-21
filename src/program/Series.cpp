@@ -46,7 +46,7 @@ std::optional<uint64_t> mulDivUp(uint64_t a, uint64_t b, uint64_t c) {
 
 std::string Kept::encode() const {
   Writer out;
-  out.u64(period).raw(root).u64(total).u8(depth).u64(lastSequence).u64(height).u64(slot);
+  out.u64(period).raw(root).u64(total).u8(depth).u64(lastSequence).u64(deposits).u64(height).u64(slot);
   return out.take();
 }
 
@@ -58,6 +58,7 @@ ResultOrError<Kept, RoeErrorBase> Kept::decode(std::string_view bytes) {
   k.total = in.u64();
   k.depth = in.u8();
   k.lastSequence = in.u64();
+  k.deposits = in.u64();
   k.height = in.u64();
   k.slot = in.u64();
   if (!in.done()) {
@@ -78,7 +79,8 @@ std::string Terms::encode() const {
       .lenUtf8(domain)
       .u64(bond)
       .u32(lateFee)
-      .u32(coverRatio);
+      .u32(coverRatio)
+      .u64(vault);
   return out.take();
 }
 
@@ -98,6 +100,7 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
   t.bond = in.u64();
   t.lateFee = in.u32();
   t.coverRatio = in.u32();
+  t.vault = in.u64();
   if (!in.done()) {
     return RoeErrorBase("A series' terms do not read");
   }
@@ -135,7 +138,7 @@ uint64_t Terms::capacityNeeded(uint32_t maxPledges) const {
 
 std::string Commit::encode() const {
   Writer out;
-  out.u8(VERSION).raw(root).u64(total).u8(depth).u64(lastSequence).u8(final ? 1 : 0);
+  out.u8(VERSION).raw(root).u64(total).u8(depth).u64(lastSequence).u8(final ? 1 : 0).u64(deposits);
   return out.take();
 }
 
@@ -150,6 +153,7 @@ ResultOrError<Commit, RoeErrorBase> Commit::decode(std::string_view bytes) {
   c.depth = in.u8();
   c.lastSequence = in.u64();
   const uint8_t final = in.u8();
+  c.deposits = in.u64();
   if (!in.done() || final > 1) {
     return RoeErrorBase("A commitment does not read");
   }
@@ -292,12 +296,22 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
     return refused("A series starts no earlier than the slot it is made in");
   }
   if (t.bond == 0) {
-    if (t.lateFee != 0 || t.coverRatio != 0) {
-      return refused("A late fee and cover are a bond's: a series with none states neither");
+    if (t.lateFee != 0 || t.coverRatio != 0 || t.vault != 0) {
+      return refused("A late fee, cover and a vault are a bond's: a series with none states none of them");
     }
   } else {
     if (t.bond < AccountIds::ID_FIRST_USER || t.bond >= AccountIds::ID_LIMIT) {
       return refused("A series' bond is a program account");
+    }
+    // A vault is the series' cover: the money behind its total is there, not pledged (PG047).
+    if (t.vault != 0) {
+      if (t.vault < AccountIds::ID_FIRST_USER || t.vault >= AccountIds::ID_LIMIT || t.vault == t.bond ||
+          t.vault == creation.accountId || t.bond == creation.accountId) {
+        return refused("A series' vault is a program account of its own");
+      }
+      if (t.coverRatio != 0) {
+        return refused("A series with a vault has no cover ratio: the vault is its cover");
+      }
     }
     if (t.lateFee < p.lateFeeMin || t.lateFee > kPartsPerWhole) {
       return refused("A series with a bond pays a late fee of " + std::to_string(p.lateFeeMin) + " to " +
@@ -352,6 +366,12 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   }
   if (!state.kept.empty() && c.lastSequence < state.kept.back().lastSequence) {
     return refused("A commitment's last sequence never goes back");
+  }
+  if (t.vault == 0 && c.deposits != 0) {
+    return refused("A series with no vault credits no deposits");
+  }
+  if (!state.kept.empty() && c.deposits < state.kept.back().deposits) {
+    return refused("A commitment's deposits credited never go back");
   }
   if (t.bond != 0) {
     // A settlement pays the bond out over a commitment by splitting its tree into shards, in one call.
@@ -456,7 +476,9 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     if (!rent) {
       return rent.error();
     }
-    if (auto paid = checkRentThrough(*until, slot, rentBalanceOf(self.value()), rent.value(), host.network()); !paid) {
+    if (auto paid =
+            checkRentThrough("The series", *until, slot, rentBalanceOf(self.value()), rent.value(), host.network());
+        !paid) {
       return paid;
     }
   }
@@ -467,6 +489,7 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   kept.total = c.total;
   kept.depth = c.depth;
   kept.lastSequence = c.lastSequence;
+  kept.deposits = c.deposits;
   kept.height = host.now().height;
   kept.slot = slot;
   if (auto wrote = host.writeStorage(kRingKey, (state.next % t.kept) * Kept::BYTES, kept.encode()); !wrote) {
@@ -500,7 +523,8 @@ uint64_t rentBalanceOf(const AccountView& account) {
   return native > held ? native - held : 0;
 }
 
-Roe<void> checkRentThrough(uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent, const Network& network) {
+Roe<void> checkRentThrough(std::string_view who, uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent,
+                           const Network& network) {
   if (until <= slot || rent == 0) {
     return {};
   }
@@ -509,10 +533,25 @@ Roe<void> checkRentThrough(uint64_t until, uint64_t slot, uint64_t balance, uint
   const auto renewals = interval == 0 ? std::nullopt : mulDivUp(until - slot, network.slotDuration, interval);
   const auto needed = renewals ? mulDivUp(*renewals, rent, 1) : std::nullopt;
   if (!needed || balance < *needed) {
-    return refused("The series needs " + (needed ? std::to_string(*needed) : std::string("more than any balance")) +
+    return refused(std::string(who) + " needs " +
+                   (needed ? std::to_string(*needed) : std::string("more than any balance")) +
                    " for its rent through slot " + std::to_string(until) + ", and has " + std::to_string(balance));
   }
   return {};
+}
+
+Roe<void> checkAccountRentThrough(std::string_view who, const Roe<AccountView>& account, uint64_t until, uint64_t slot,
+                                  const std::function<Roe<uint64_t>(const NewAccount&)>& rentOf,
+                                  const Network& network) {
+  if (!account || !account.value().program) {
+    return refused(std::string(who) + " is not there");
+  }
+  const ProgramAccount& p = *account.value().program;
+  auto rent = rentOf(NewAccount{p.program, p.terms, p.onEnd, p.capacity, 0, p.held});
+  if (!rent) {
+    return rent.error();
+  }
+  return checkRentThrough(who, until, slot, rentBalanceOf(account.value()), rent.value(), network);
 }
 
 std::string Params::encode() const {

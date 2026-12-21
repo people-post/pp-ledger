@@ -154,7 +154,7 @@ TEST(SeriesTest, TermsReadBackExactly) {
   EXPECT_EQ(*t.endOf(0), 1'000 + kDay);
   EXPECT_EQ(*t.deadlineOf(1), 1'000 + 2 * kDay + 720);
   EXPECT_EQ(*t.graceEndOf(1), 1'000 + 5 * kDay + 720);
-  EXPECT_EQ(t.capacityNeeded(4), (16u + 5 + 17) + (16 + 4 + 2 * 73));
+  EXPECT_EQ(t.capacityNeeded(4), (16u + 5 + 17) + (16 + 4 + 2 * 81));
   Terms covered = t;
   covered.coverRatio = 3;
   EXPECT_EQ(covered.capacityNeeded(4), t.capacityNeeded(4) + 4 * 8) << "room for the pledges it counts";
@@ -164,7 +164,7 @@ TEST(SeriesTest, TermsReadBackExactly) {
   EXPECT_EQ(c.value().lastSequence, 9u);
   EXPECT_TRUE(c.value().final);
   std::string badFinal = commitment(9).encode();
-  badFinal.back() = 2;
+  badFinal[badFinal.size() - 9] = 2; // the final flag, before the deposits credited
   EXPECT_FALSE(Commit::decode(badFinal).isOk());
   EXPECT_FALSE(Commit::decode(commitment(9, uint64_t{1} << 63).encode()).isOk());
 }

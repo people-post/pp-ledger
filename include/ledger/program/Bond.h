@@ -94,6 +94,8 @@ struct Terms {
   uint64_t checkWindowSlots{0};
   /** The series' terms it answers for, as `series::termsHash` of them (PG046): an id alone names no series. */
   std::string seriesTerms;
+  /** The series' vault, 0 for none: the bond finds it without reading the series (PG047). */
+  uint64_t vault{0};
 
   std::string encode() const;
   static ResultOrError<Terms, RoeErrorBase> decode(std::string_view bytes);

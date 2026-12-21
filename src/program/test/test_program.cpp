@@ -84,10 +84,10 @@ TEST(ProgramRegistryTest, FindsWhatWasAddedAndNothingElse) {
 }
 
 TEST(ProgramRegistryTest, TheBuiltInProgramsAreTheOnesBuilt) {
-  for (uint64_t id : {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION}) {
+  for (uint64_t id : {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::CHALLENGE, BuiltIn::DISTRIBUTION, BuiltIn::VAULT}) {
     EXPECT_NE(Registry::builtIn().find(id), nullptr) << id;
   }
-  EXPECT_EQ(Registry::builtIn().find(BuiltIn::DISTRIBUTION + 1), nullptr);
+  EXPECT_EQ(Registry::builtIn().find(BuiltIn::VAULT + 1), nullptr);
 }
 
 // Each program owns its network parameters (PG030): its defaults pass its own check and read as lines.

@@ -7,6 +7,7 @@
 #include "ledger/program/Distribution.h"
 #include "ledger/program/Owner.h"
 #include "ledger/program/Series.h"
+#include "ledger/program/Vault.h"
 
 #include <algorithm>
 #include <limits>
@@ -49,8 +50,8 @@ Roe<SeriesView> seriesOf(const Roe<AccountView>& account, const Terms& t, uint64
     return refused("The bond's series " + std::to_string(t.series) + " is not there");
   }
   auto terms = series::Terms::decode(account.value().program->terms);
-  if (!terms || terms.value().bond != bondId) {
-    return refused("Series " + std::to_string(t.series) + " names another bond");
+  if (!terms || terms.value().bond != bondId || terms.value().vault != t.vault) {
+    return refused("Series " + std::to_string(t.series) + " names another bond or vault");
   }
   // An id is its creator's choice, and free again once its account ends: whoever holds the id the
   // bond names, the series it answers for is its owner's own (PG045).
@@ -317,7 +318,7 @@ std::string Terms::encode() const {
     out.lenBytes(key);
   }
   out.u8(faults).u32(proverShare).u64(payTo).u64(releaseDelaySlots).u32(rentPeriods).u64(checkWindowSlots);
-  out.raw(seriesTerms);
+  out.raw(seriesTerms).u64(vault);
   return out.take();
 }
 
@@ -343,6 +344,7 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
   t.rentPeriods = in.u32();
   t.checkWindowSlots = in.u64();
   t.seriesTerms = in.raw(kTermsHashBytes);
+  t.vault = in.u64();
   if (!in.done()) {
     return RoeErrorBase("A bond's terms do not read");
   }
@@ -656,6 +658,22 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (t.faults == 0 || (t.faults & ~Terms::ALL_FAULTS) != 0) {
     return refused("A bond is slashed for at least one of the three faults, and no other");
   }
+  // With a vault the bond comes last (PG047): the vault is there, the series' owner's, naming the series
+  // and this bond; and the holders' money is never at a named account's mercy.
+  if (t.vault != 0) {
+    auto vaultAccount = creation.readAccount(t.vault);
+    if (!vaultAccount || !vaultAccount.value().program || vaultAccount.value().program->program != BuiltIn::VAULT) {
+      return refused("The bond's vault " + std::to_string(t.vault) + " is not there");
+    }
+    auto vaultTerms = vault::Terms::decode(vaultAccount.value().program->terms);
+    if (!vaultTerms || vaultTerms.value().series != t.series || vaultTerms.value().bond != creation.accountId ||
+        vaultTerms.value().owner != t.owner) {
+      return refused("Vault " + std::to_string(t.vault) + " backs another series or bond, or has another owner");
+    }
+    if (t.faults != Terms::ALL_FAULTS || t.payTo != 0) {
+      return refused("A bond with a vault is slashed for all three faults and pays its rest into distributions");
+    }
+  }
   if (t.payTo >= AccountIds::ID_LIMIT) {
     return refused("A bond pays the rest to an account, or to distributions (0)");
   }
@@ -692,13 +710,27 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (!until) {
     return refused("The series' windows run past any slot");
   }
-  const ProgramAccount& made = *seriesAccount.value().program;
-  auto rent = creation.rentOf(NewAccount{made.program, made.terms, made.onEnd, made.capacity, 0, made.held});
-  if (!rent) {
-    return rent.error();
+  const uint64_t now = creation.now.slot;
+  if (auto paid = series::checkAccountRentThrough("The series", seriesAccount, *until, now, creation.rentOf, net);
+      !paid) {
+    return paid;
   }
-  return series::checkRentThrough(*until, creation.now.slot, series::rentBalanceOf(seriesAccount.value()), rent.value(),
-                                  net);
+  // So does the bond itself, from what it is made with above its stake, and its vault (PG047).
+  auto ownRent = creation.rentOf(creation.account);
+  if (!ownRent) {
+    return ownRent.error();
+  }
+  if (auto paid = series::checkRentThrough(
+          "The bond", *until, now, creation.account.amount - std::min(creation.account.amount, creation.account.held),
+          ownRent.value(), net);
+      !paid) {
+    return paid;
+  }
+  if (t.vault != 0) {
+    return series::checkAccountRentThrough("The vault", creation.readAccount(t.vault), *until, now, creation.rentOf,
+                                           net);
+  }
+  return {};
 }
 
 Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) const {
@@ -1228,7 +1260,8 @@ Lines Program::describeTerms(std::string_view terms) const {
           {"Release delay (slots)", std::to_string(t.releaseDelaySlots)},
           {"Rent periods for each distribution", std::to_string(t.rentPeriods)},
           {"Check window (slots)", std::to_string(t.checkWindowSlots)},
-          {"Series' terms (hash)", hexOf(t.seriesTerms)}};
+          {"Series' terms (hash)", hexOf(t.seriesTerms)},
+          {"Vault", t.vault == 0 ? "none" : std::to_string(t.vault)}};
 }
 
 Lines Program::describeCall(uint16_t method, std::string_view args) const {

@@ -1069,8 +1069,9 @@ amendments to PG035's design in [§ 9.6](DESIGN.md#96-vault) (7, 8).
    delay plus its `checkWindow`, so `release` and the vault's `close` find the series, with a check window left to call
    `close` in. `release` is refused while the bond's vault is neither drained nor closed: the owner's stake waits on
    the holders' money having gone out, and `close` stays anyone's, so the holders wait on nobody.
-6. **Everything a series with a bond needs stays alive.** Each commitment, and each creation that reads the series,
-   needs the rent of the series, its bond and its vault paid through the bound, each from its balance above `held`.
+6. **Everything a series with a bond needs stays alive.** Each commitment, and the bond's creation (made last, so the
+   one that knows the check window), needs the rent of the series, its bond and its vault paid through the bound, each
+   from its balance above `held`.
    At its slash the bond keeps, from the stake and before the prover's share, its own rent and its vault's through the
    later of the first slot `settle` can run (the newest commitment's slot plus `checkWindow`, an answer window and the
    finality lag) and the slash's own slot, plus a `checkWindow` to call `settle` in, and pays the vault's part to it.

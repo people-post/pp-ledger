@@ -1121,7 +1121,7 @@ Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, 
   terms.releaseDelaySlots = 120'960; // the network's least: 7 days of 5 s slots
   terms.rentPeriods = 1;
   terms.checkWindowSlots = kCheckWindowSlots;
-  Ledger::TxProgramCreate tx = net.creation(owner, bondId, 100'000, 100'000);
+  Ledger::TxProgramCreate tx = net.creation(owner, bondId, 100'000 + kSeriesRent, 100'000); // its rent too (PG047)
   tx.program = program::BuiltIn::BOND;
   tx.meta = terms.encode();
   tx.capacity = program::bond::capacityNeeded();
