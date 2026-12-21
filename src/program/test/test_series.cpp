@@ -110,7 +110,12 @@ struct FakeHost : Host {
   }
   Roe<uint64_t> create(const NewAccount&) override { return Error("unused"); }
   Roe<void> call(uint64_t, uint16_t, std::string_view, uint64_t) override { return Error("unused"); }
-  Roe<void> setPledge(bool) override { return Error("unused"); }
+  /** What the series asked of the host's pledge check, which the engine runs (PG021). */
+  std::vector<bool> pledgesSet;
+  Roe<void> setPledge(bool pledged) override {
+    pledgesSet.push_back(pledged);
+    return {};
+  }
 
   State read() {
     auto s = State::read(*Terms::decode(account.terms), account);
@@ -343,6 +348,24 @@ TEST(SeriesTest, CoverBoundsATotalByTheBondAndThePledges) {
   host.pledges_ = {{kOwner, 250}, {kOther, 40}};
   EXPECT_TRUE(has(host.commit(*t.endOf(1), commitment(2, 291)), "290 pledged"));
   EXPECT_EQ(host.commit(*t.endOf(1), commitment(2, 290)), "");
+}
+
+TEST(SeriesTest, AnAccountPledgesToASeriesWithCoverByItsOwnCall) {
+  // The engine checks the pledger (its own call, an ordinary account, one pledge, room): the series
+  // asks it only when it counts pledges (PG021).
+  const auto why = [](const Roe<void>& r) { return r ? std::string() : r.error().message; };
+  Terms t = terms(kBond);
+  t.coverRatio = 3;
+  FakeHost host(t);
+  ASSERT_TRUE(Program{}.call(host, M_PLEDGE, "").isOk());
+  ASSERT_TRUE(Program{}.call(host, M_UNPLEDGE, "").isOk());
+  EXPECT_EQ(host.pledgesSet, (std::vector<bool>{true, false}));
+  EXPECT_TRUE(has(why(Program{}.call(host, M_PLEDGE, "x")), "no arguments"));
+
+  FakeHost uncovered(terms(kBond));
+  EXPECT_TRUE(has(why(Program{}.call(uncovered, M_PLEDGE, "")), "no cover"));
+  EXPECT_TRUE(Program{}.call(uncovered, M_UNPLEDGE, "").isOk()) << "lifting a pledge is always the pledger's";
+  EXPECT_EQ(uncovered.pledgesSet, std::vector<bool>{false});
 }
 
 TEST(SeriesTest, ABondOfAnotherOwnerDoesNotBackTheSeries) {

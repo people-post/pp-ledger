@@ -49,7 +49,7 @@ transaction that creates it pays for it. Anything else is lazy (LS002), claimabl
 ## LS004 — Bonds and slashing for services
 
 **Date:** 2026-11-29; the design 2026-12-10  
-**Status:** Accepted as [programs](../programs/DESIGN.md) builds it (Hongwei, 2026-12-13; was Proposed 2026-12-10,
+**Status:** Accepted as [programs](../../docs/contracts/PROGRAMS.md) builds it (Hongwei, 2026-12-13; was Proposed 2026-12-10,
 needed by node-services NS008 and pp-specs bank BA010): the same checks as generic programs behind two transactions;
 the seven types below (point 6) and "nothing is swept" (point 4, now a pay-out that lives as long as its rent is paid)
 are superseded by it.  
@@ -121,7 +121,7 @@ would trust the beacon more than the ledger does.
 zero-knowledge proofs ([ENCRYPTED_TOKEN.md](../../docs/product/ENCRYPTED_TOKEN.md)) and credentials with revocation
 (NAME_DIRECTORY § 6.2's attestations) are ledger work. What the services need from them first: private tallies, a
 credential shown selectively, revocation checked lazily (LS002). Their scope is decided when a tier needs them.
-[Programs](../programs/DESIGN.md) (accepted 2026-12-13) fixes the slot contracts would take (program accounts, two
+[Programs](../../docs/contracts/PROGRAMS.md) (accepted 2026-12-13) fixes the slot contracts would take (program accounts, two
 transactions, host functions); the engine stays open here.
 
 ## LS009 — Names need no reclaim timer

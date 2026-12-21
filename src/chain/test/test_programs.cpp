@@ -1222,6 +1222,67 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   EXPECT_TRUE(contains(net.refusal(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, late)), "missed"));
 }
 
+TEST(SeriesOnChainTest, ASeriesWithCoverCommitsWhatItsPledgersHold) {
+  // Bob pledges himself to Alice's series by his own call; the series' cover is his balance, read as
+  // it commits, and he lifts the pledge the same way (PG021).
+  using program::BuiltIn;
+  namespace series = program::series;
+  Net net([](Chain::BlockChainConfig& config) {
+    config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND};
+    shortWindows(config);
+    config.maxCustomMetaSize = 64 * 1024;
+  });
+  net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
+  net.registry.add(BuiltIn::BOND, std::make_shared<program::bond::Program>());
+  net.addUser(kAlice, 1'000'000);
+  net.addUser(kBob, 5'000);
+  const uint64_t bond = kP;
+  const uint64_t id = kP + 1;
+  series::Terms terms;
+  terms.owner = kAlice;
+  terms.startSlot = net.nextSlot() + 4;
+  terms.periodSlots = 4;
+  terms.deadlineSlots = 1;
+  terms.graceSlots = 2;
+  terms.kept = 2;
+  terms.domain = "example:balance";
+  terms.bond = bond;
+  terms.lateFee = 100;
+  terms.coverRatio = 1;
+  Ledger::TxProgramCreate making = net.creation(kAlice, id, kSeriesRent);
+  making.program = BuiltIn::SERIES;
+  making.meta = terms.encode();
+  making.capacity = terms.capacityNeeded(16);
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bond, id, terms))), "");
+
+  auto pledge = [&](uint16_t method) {
+    return net.run(net.signedBy(kBob, Ledger::T_PROGRAM_CALL, net.calling(kBob, id, method, "")));
+  };
+  auto commit = [&](uint64_t slot, uint64_t lastSequence, uint64_t total) {
+    series::Commit c;
+    c.root = std::string(32, 'r');
+    c.total = total;
+    c.depth = 2;
+    c.lastSequence = lastSequence;
+    net.nextAt = slot;
+    return net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, net.calling(kAlice, id, series::M_COMMIT, c.encode())));
+  };
+
+  ASSERT_EQ(pledge(series::M_PLEDGE), "");
+  EXPECT_EQ(net.h.producer.getAccount(kBob).value().wallet.pledgedTo, id);
+  EXPECT_EQ(net.state(id).pledges, std::vector<uint64_t>{kBob});
+
+  const uint64_t bob = static_cast<uint64_t>(net.balance(kBob));
+  EXPECT_TRUE(contains(commit(*terms.endOf(0), 1, bob + 1), "pledged"));
+  ASSERT_EQ(commit(*terms.endOf(0), 1, bob), "");
+
+  ASSERT_EQ(pledge(series::M_UNPLEDGE), "");
+  EXPECT_EQ(net.h.producer.getAccount(kBob).value().wallet.pledgedTo, 0u);
+  EXPECT_TRUE(contains(commit(*terms.endOf(1), 2, 1), "pledged")) << "nothing pledged covers a total";
+  ASSERT_EQ(commit(*terms.endOf(1), 2, 0), "");
+}
+
 TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAccount) {
   using program::BuiltIn;
   namespace series = program::series;

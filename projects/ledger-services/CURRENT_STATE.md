@@ -11,7 +11,7 @@ on 2026-11-29. Nothing here is built for it yet.
   (LS005), no randomness for value from the epoch seed (LS007), names without a reclaim timer (LS009), per network
   (LS010).
 - **Open:** smart contracts, zero-knowledge proofs and credentials (LS008).
-- **Accepted, designed in [programs](../programs/DESIGN.md) (2026-12-13):** bonds and slashing (LS004, first designed
+- **Accepted, designed in [programs](../../docs/contracts/PROGRAMS.md) (2026-12-13):** bonds and slashing (LS004, first designed
   2026-12-10 in DESIGN § 4.1 for pp-specs [programs/bank](https://github.com/people-post/pp-specs/tree/main/programs/bank)).
 - **Proposed:** locks and timeouts for channels and escrow (LS006).
 

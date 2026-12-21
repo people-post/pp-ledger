@@ -52,6 +52,8 @@ private:
   CLI::App* ownerConsent_{nullptr};
   Send seriesCreate_;
   Send seriesCommit_;
+  Send seriesPledge_;
+  Send seriesUnpledge_;
   Send bondCreate_;
   Send bondRelease_;
   Send bondSlash_;

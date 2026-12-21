@@ -329,7 +329,30 @@ Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) cons
   if (method == M_COMMIT) {
     return commit(host, args);
   }
+  if (method == M_PLEDGE || method == M_UNPLEDGE) {
+    return pledge(host, args, method == M_PLEDGE);
+  }
   return refused("A series has no method " + std::to_string(method));
+}
+
+Roe<void> Program::pledge(Host& host, std::string_view args, bool pledged) const {
+  if (!args.empty()) {
+    return refused("A pledge takes no arguments");
+  }
+  // Only a series with cover counts pledges, and only its capacity has room for them. Lifting one is
+  // always the pledger's to do.
+  if (pledged) {
+    auto terms = Terms::decode(host.state().terms);
+    if (!terms) {
+      return refused(terms.error().message);
+    }
+    if (terms.value().coverRatio == 0) {
+      return refused("A series with no cover takes no pledges");
+    }
+  }
+  // The host checks the rest: the signer's own call, an ordinary account, no other pledge that counts,
+  // room in this account (PG021).
+  return host.setPledge(pledged);
 }
 
 Roe<void> Program::commit(Host& host, std::string_view args) const {
@@ -706,6 +729,9 @@ Lines Program::describeTerms(std::string_view terms) const {
 }
 
 Lines Program::describeCall(uint16_t method, std::string_view args) const {
+  if (method == M_PLEDGE || method == M_UNPLEDGE) {
+    return {{"Method", method == M_PLEDGE ? "pledge" : "unpledge"}};
+  }
   if (method != M_COMMIT) {
     return {};
   }
@@ -718,7 +744,8 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
           {"Root", hexOf(c.root)},
           {"Total", std::to_string(c.total)},
           {"Depth", std::to_string(c.depth)},
-          {"Last statement", std::to_string(c.lastSequence)}};
+          {"Last statement", std::to_string(c.lastSequence)},
+          {"Deposits credited", std::to_string(c.deposits)}};
 }
 
 Lines Program::describeState(const ProgramAccount& account) const {

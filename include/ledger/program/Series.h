@@ -18,6 +18,12 @@
 namespace pp::ledger::program::series {
 
 constexpr uint16_t M_COMMIT = 1;
+/**
+ * The signer pledges itself to the series, or lifts its pledge (PG021): its own call, no arguments. A
+ * series with cover counts the native balance of the accounts pledged to it when it commits.
+ */
+constexpr uint16_t M_PLEDGE = 2;
+constexpr uint16_t M_UNPLEDGE = 3;
 
 /**
  * The series' network parameters (PG030), set by the network's config: bounds a series' terms keep
@@ -220,6 +226,7 @@ public:
 
 private:
   Roe<void> commit(Host& host, std::string_view args) const;
+  Roe<void> pledge(Host& host, std::string_view args, bool pledged) const;
 };
 
 } // namespace pp::ledger::program::series

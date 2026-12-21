@@ -625,7 +625,7 @@ block; an absent domain is proven absent. `pp-client domain NAME`, `verified-dom
 
 ## Programs (records 24 and 25)
 
-Design and reasons: [projects/programs](../../projects/programs/DESIGN.md). **No network has a program on**: the
+The rules: [PROGRAMS.md](PROGRAMS.md); the reasons: [projects/programs](../../projects/programs/DECISIONS.md). **No network has a program on**: the
 built-in registry holds the five programs, and until a `T_CONFIG` adds a program id to `programs.enabled`, both
 types are refused like an unknown record. The formats below are what a network that switches one on will carry.
 
@@ -694,7 +694,7 @@ Code: `ProgramAccount`, `program::Host` / `Program` / `Registry` (`ledger/progra
 
 ### Shared formats: statements, leaves, the tree
 
-What programs check and services sign and commit off the ledger (design § 8). Integers are big-endian; `LenBytes` and
+What programs check and services sign and commit off the ledger ([PROGRAMS § 8](PROGRAMS.md#8-shared-formats)). Integers are big-endian; `LenBytes` and
 `LenUtf8` are a `u64` length, then the bytes; `Bytes32` is 32 bytes as they are. `H(tag ‖ x)` is SHA-256 over the tag's
 ASCII bytes followed by `x`, no separator. Every reader refuses bytes left over.
 
@@ -737,7 +737,7 @@ Known answers (`src/program/test/test_formats.cpp`, computed apart from the code
 
 ### Owned leaves
 
-Claimable (`0x02`) and hold (`0x03`) leaves are owned (design § 8; PG033, PG034, PG036, PG039–PG041): lowered only by
+Claimable (`0x02`) and hold (`0x03`) leaves are owned ([PROGRAMS § 8](PROGRAMS.md#8-shared-formats); PG033, PG034, PG036, PG039–PG041): lowered only by
 their owner's authorization, each listing the credits of its period. Code: `program::Authorization`, `program::owned`
 (`ledger/program/Owner.h`).
 
@@ -791,7 +791,7 @@ Known answers (`src/program/test/test_owner.cpp`, computed apart from the code):
 
 ### The series
 
-Program `2¹⁶ + 1` (design § 9.2). Code: `program::series`.
+Program `2¹⁶ + 1` ([PROGRAMS § 9.2](PROGRAMS.md#92-series)). Code: `program::series`.
 
 **Terms** (the creation's `meta`), times in slots (a client converts seconds as `⌈s / slotDuration⌉`): `u8 version (1)
 ‖ u64 owner ‖ u64 startSlot ‖ u64 periodSlots ‖ u64 deadlineSlots ‖ u64 graceSlots ‖ u32 kept ‖ LenUtf8 domain ‖
@@ -826,6 +826,13 @@ the bond's `checkWindowSlots`, or for a final commitment the call's slot plus th
 `checkWindowSlots` ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)); the bond's balance above its `held`, and the vault's, each cover their own
 rent through the same `until`. Nothing but rent leaves a series' balance; anyone may fund it with a transfer.
 
+**`pledge`** (method 2) and **`unpledge`** (method 3): no arguments, the signer's own call (not through another
+program), [PG021](../../projects/programs/DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it). `pledge`
+is refused when `coverRatio` is 0, when the signer is a program account or has a pledge that counts, or when the
+series has `maxPledges` pledges that count or no room in its `capacity` (entries that no longer count are dropped
+first); it sets the signer's `pledgedTo` to the series and adds it to the series' `pledges`. `unpledge` is refused
+unless the signer is pledged to the series, and clears both.
+
 **Storage.** `"state"`: `u64 next ‖ u8 ended ‖ u64 floor` (`floor`: the `lastSequence` of the newest commitment no
 longer kept). `"ring"`: commitment `p` at byte `(p mod kept) × 81`: `u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth
 ‖ u64 lastSequence ‖ u64 deposits ‖ u64 height ‖ u64 slot` (the block it was written in, and that block's slot). A statement's period is the oldest kept commitment whose `lastSequence` ≥ its
@@ -839,7 +846,7 @@ ended, else none yet. Standing (read, never stored): `closed` after a final comm
 
 ### The bond
 
-Program `2¹⁶ + 2` (design § 9.3). Code: `program::bond`.
+Program `2¹⁶ + 2` ([PROGRAMS § 9.3](PROGRAMS.md#93-bond)). Code: `program::bond`.
 
 **Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u8 keyCount (1–8) ‖ keyCount × LenBytes key ‖ u8 faults ‖
 u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots ‖ Bytes32 seriesTerms ‖
@@ -985,7 +992,7 @@ config it updates.
 
 ### The challenge
 
-Program `2¹⁶ + 3` (design § 9.4). Code: `program::challenge`. Made only by its bond (creation refused when the creator
+Program `2¹⁶ + 3` ([PROGRAMS § 9.4](PROGRAMS.md#94-challenge)). Code: `program::challenge`. Made only by its bond (creation refused when the creator
 is the signer, or not the bond its terms name).
 
 **Terms:** `u8 version (1) ‖ u64 bond ‖ u64 challenger ‖ LenBytes opening ‖ commitment (81 bytes, as the series' ring) ‖
@@ -1040,7 +1047,7 @@ answerWindowSeconds`. `minDeposit` 1 to 2⁶³ − 1 (default 100); `answerWindo
 
 ### The distribution
 
-Program `2¹⁶ + 4` (design § 9.5). Code: `program::distribution`. Anyone may make one; a bond's slash does.
+Program `2¹⁶ + 4` ([PROGRAMS § 9.5](PROGRAMS.md#95-distribution)). Code: `program::distribution`. Anyone may make one; a bond's slash does.
 
 **Terms:** `u8 version (1) ‖ Bytes32 root ‖ u64 total (1 to 2⁶³ − 1) ‖ u8 depth ‖ u64 pot`. Creation is refused
 unless `depth` ≤ `log2 shardLeaves`, `held` = `pot`, and `capacity` ≥ `23 + ⌈2^depth / 8⌉`.
@@ -1060,7 +1067,7 @@ bit set by a one-byte write); the share is `⌊pot × amount / total⌋`, out of
 
 ### The vault
 
-Program `2¹⁶ + 5` (design § 9.6,
+Program `2¹⁶ + 5` ([PROGRAMS § 9.6](PROGRAMS.md#96-vault),
 [PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)).
 Code: `program::vault`. Made between its series and its bond.
 
