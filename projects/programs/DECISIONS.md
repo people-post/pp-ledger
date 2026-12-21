@@ -1040,3 +1040,63 @@ bound reaches that far with a vault, or `release` closes the vault.
 - Ids derived from their creator: closes every case of an id taken first, and changes a transaction that is built.
 - Proving an equivocation of two statements against a gone series from its terms' bytes: a path for a case (3) now
   keeps from arising.
+
+## PG047 — The vault joins the series and the bond as built
+
+**Date:** 2026-12-21  
+**Status:** Proposed  
+**Decision:** How the vault ([PG035](#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)) fits the series
+and bond as [PG045](#pg045--a-bond-answers-only-for-a-series-of-its-own-owner) and
+[PG046](#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window) left them.
+
+1. **The series names its vault, and so does the bond.** The series' terms gain `vault` (0 for none). With one, the
+   series has a bond and no cover ratio: the vault is its cover. The bond's terms gain `vault` too, and its creation
+   refuses one that isn't the series'. So the bond finds its vault without reading the series, which it doesn't
+   after a slash.
+2. **The vault comes third.** Series, then bond, then vault. The vault's creation reads both and refuses unless the
+   series is its owner's, names the vault and the bond, and hashes to the vault's `seriesTerms` (as the bond's,
+   checked on every read), and the bond names the series and the vault, slashes for all three faults and pays its
+   rest into distributions. The series commits only once its vault is there and names it back.
+3. **The vault reads its bond instead of being told.** The bond's state gains the lowest period of its open timely
+   challenges, kept while any is open and cleared when none is. `pay` reads the bond's count and that period, and
+   clamps it as § 9.6 says. No call from the bond to the vault as a challenge opens or ends.
+4. **Between the slash and the drain the vault moves nothing.** It reads its bond's status: once the bond is slashed,
+   `deposit`, `withdraw`, `return` and `pay` are refused until the bond's `settle` drains it. After the drain, `pay`
+   and `refund` read no series: every window has passed.
+5. **A bonded series lives through its release.** A final commitment's bound becomes its slot plus the bond's
+   release delay plus its `checkWindow`, so `release` and the vault's `close` find the series, with a check window
+   left to call `close` in.
+6. **A series with a vault keeps the vault alive too.** Each commitment, and the vault's creation, also needs the
+   vault's rent paid through the same bound, from its balance above `held`. At a drain or a close the vault keeps the
+   bond's `rentPeriods` of its own rent before paying the rest out, so refunds and owed payouts have as long as a
+   distribution's claims.
+
+**Rationale:**
+- (1) and (2) are PG045 and PG046 applied to a third account: made in order, each checking what it names, with one
+  owner and the series' terms bound by hash.
+- (3) drops a chained call per challenge and a second copy of a count the bond already keeps. The bond knows each
+  challenge's period when it opens one. Keeping its lowest period until none is open is what § 9.6 already asked of
+  the vault, and the clamp bounds how long that holds a payout.
+- (4) is PG046's note for pg6. A payout paid after a slash and before the drain could be one the drain cancels
+  (covered past the last good commitment), and a deposit or a withdrawal then would race the settlement. Waiting
+  costs the holders nothing: the drain keeps every payout the last good commitment covers.
+- (5) closes a gap PG046 left for every bond: `release` reads the final commitment at least the release delay after
+  it, and the bound reached only a check window. With a vault the gap was the holders' money, since `close` reads the
+  series too.
+- (6) A vault that can't pay its rent ends, and its `onEnd` is the recycle account, so its holders' money would go
+  there. The series already reads the vault at every commitment, so it checks the vault's rent where it checks its
+  own. After a drain or a close the vault is a distribution in all but name, and gets the same paid window.
+
+**Costs accepted:**
+- The series' terms grow by 8 bytes, the bond's terms by 8 and its state by 9. The formats change in place, as no
+  network has a program on.
+- A bonded series holds rent through the release delay after its final commitment: with a renewal of a year, still
+  one renewal's rent.
+- The holder keeps the vault's rent ahead, rings included (about 3.5 MB for the example in § 9.6).
+- Everything in the vault waits while a slash settles: at most the check window, as a payout already does.
+
+**Alternatives rejected:**
+- The bond telling the vault as challenges open and end (§ 9.6 as written): a chained call per challenge for a count
+  the bond already has.
+- `release` closing the vault: `close` is anyone's, so the holders' money would wait on the owner.
+- The vault reading its series to find its bond after a slash: PG046 reads no series then.
