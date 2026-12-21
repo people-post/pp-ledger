@@ -429,10 +429,41 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     if (!vault || !vault.value().program || vault.value().program->program != BuiltIn::VAULT) {
       return refused("The series' vault " + std::to_string(t.vault) + " is not there");
     }
-    auto vaultTerms = vault::Terms::decode(vault.value().program->terms);
+    const ProgramAccount& vaultAccount = *vault.value().program;
+    auto vaultTerms = vault::Terms::decode(vaultAccount.terms);
     if (!vaultTerms || vaultTerms.value().series != host.self() || vaultTerms.value().bond != t.bond ||
         vaultTerms.value().owner != t.owner) {
       return refused("The series' vault " + std::to_string(t.vault) + " backs another series or bond");
+    }
+    auto vaultState = vault::State::read(vaultAccount);
+    if (!vaultState) {
+      return refused(vaultState.error().message);
+    }
+    // The deposits it credits (PG047 (9)): every one final before its period started, none not recorded.
+    const uint64_t counted = state.kept.empty() ? 0 : state.kept.back().deposits;
+    if (c.deposits > vaultState.value().deposits) {
+      return refused("A commitment counts " + std::to_string(c.deposits) + " deposits; the vault has recorded " +
+                     std::to_string(vaultState.value().deposits));
+    }
+    const Network& net = host.network();
+    const uint64_t finality = (net.finalitySeconds + net.slotDuration - 1) / std::max<uint64_t>(net.slotDuration, 1);
+    const auto start = t.startOf(state.next);
+    auto due =
+        vault::dueBefore(vaultAccount, vaultTerms.value(), vaultState.value(), counted, start.value_or(0), finality);
+    if (!due) {
+      return refused(due.error().message);
+    }
+    if (c.deposits < due.value()) {
+      return refused("A commitment of period " + std::to_string(state.next) +
+                     " counts every deposit final before it: " + std::to_string(due.value()) + " at least");
+    }
+    // The vault is its cover: the money behind its total is held there, less the payouts it owes whose
+    // debits are already out of the tree (§ 9.6).
+    const uint64_t owed = vault::owedThrough(vaultAccount, vaultTerms.value(), vaultState.value(), c.lastSequence);
+    const uint64_t backing = vaultAccount.held > owed ? vaultAccount.held - owed : 0;
+    if (c.total > backing) {
+      return refused("A total of " + std::to_string(c.total) + " passes the " + std::to_string(backing) +
+                     " the vault holds for it");
     }
   }
   if (t.coverRatio > 0) {

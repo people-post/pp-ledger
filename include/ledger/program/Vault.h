@@ -14,6 +14,15 @@
  */
 namespace pp::ledger::program::vault {
 
+constexpr uint16_t M_DEPOSIT = 1;
+constexpr uint16_t M_WITHDRAW = 2;
+constexpr uint16_t M_RETURN = 3;
+constexpr uint16_t M_PAY = 4;
+constexpr uint16_t M_REDIRECT = 5;
+constexpr uint16_t M_DRAIN = 6;
+constexpr uint16_t M_REFUND = 7;
+constexpr uint16_t M_CLOSE = 8;
+
 /** The vault's network parameters (PG030). A member's initial value is a new network's default. */
 struct Params {
   constexpr static uint8_t VERSION = 1;
@@ -78,6 +87,50 @@ struct Deposit {
   static ResultOrError<Deposit, RoeErrorBase> decode(std::string_view bytes);
 };
 
+/** `deposit`'s arguments: the call's amount is the deposit. */
+struct DepositArgs {
+  constexpr static uint8_t VERSION = 1;
+
+  /** 32 bytes: `H("pp-ledger/deposit-ref/v1" ‖ accountId ‖ refNonce)`, the leaf owner it is for, hidden. */
+  std::string reference;
+
+  std::string encode() const;
+  static ResultOrError<DepositArgs, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** `H("pp-ledger/deposit-ref/v1" ‖ accountId ‖ refNonce)`: 32 bytes each in, 32 out. */
+std::string depositReference(std::string_view accountId, std::string_view refNonce);
+
+enum class PayoutStatus : uint8_t {
+  None = 0,
+  /** Waiting to come due, or due and not yet paid. */
+  Owed = 1,
+  Paid = 2,
+  /** A drain found it covered past the last good commitment: its money is still in the owner's leaf. */
+  Cancelled = 3,
+};
+
+/** A payout as the vault records it, numbered in order from 0: a withdrawal, or a deposit's return. */
+struct Payout {
+  constexpr static size_t BYTES = 1 + 8 + 8 + 8 + 32 + 8 + 8;
+
+  PayoutStatus status{PayoutStatus::None};
+  /** The statement sequence that covers it: a commitment at or past it shows its debit. */
+  uint64_t sequence{0};
+  uint64_t amount{0};
+  uint64_t destination{0};
+  /** 32 bytes: the debit it pays, `H(key ‖ prevDebited)`; zeros for a return. */
+  std::string debit;
+  /** The debit's period: its record stays until that period leaves the series' ring. */
+  uint64_t period{0};
+  /** A return's deposit number plus one; 0 for a withdrawal. */
+  uint64_t deposit{0};
+
+  bool operator==(const Payout& other) const = default;
+  std::string encode() const;
+  static ResultOrError<Payout, RoeErrorBase> decode(std::string_view bytes);
+};
+
 /** Where the vault is in its life. */
 enum class Phase : uint8_t {
   /** Taking deposits and paying payouts as they come due. */
@@ -104,16 +157,39 @@ struct State {
 /** The capacity a vault with `terms` needs. */
 uint64_t capacityNeeded(const Terms& terms);
 
+/** Deposit `number` as `account` keeps it; an error when it was never recorded or its record was dropped. */
+ResultOrError<Deposit, RoeErrorBase> depositAt(const ProgramAccount& account, const Terms& terms, const State& state,
+                                               uint64_t number);
+/** Payout `number` as `account` keeps it; the same. */
+ResultOrError<Payout, RoeErrorBase> payoutAt(const ProgramAccount& account, const Terms& terms, const State& state,
+                                             uint64_t number);
+/**
+ * What the vault owes in payouts a commitment through `sequence` covers: their debits are out of its
+ * tree, so its cover is the vault's `held` less these (§ 9.6).
+ */
+uint64_t owedThrough(const ProgramAccount& account, const Terms& terms, const State& state, uint64_t sequence);
+/**
+ * The fewest deposits a commitment of a period starting at `periodStart` counts (PG047 (9)): every one
+ * final before that period starts, `finalitySlots` after its own slot. `from` is a count already
+ * counted; deposits below it are not read.
+ */
+ResultOrError<uint64_t, RoeErrorBase> dueBefore(const ProgramAccount& account, const Terms& terms, const State& state,
+                                                uint64_t from, uint64_t periodStart, uint64_t finalitySlots);
+
 class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
+  Lines describeCall(uint16_t method, std::string_view args) const override;
   std::string defaultParams() const override;
   Roe<void> checkParams(std::string_view params) const override;
   Lines describeParams(std::string_view params) const override;
   std::string name() const override;
   Lines describeTerms(std::string_view terms) const override;
   Lines describeState(const ProgramAccount& account) const override;
+
+private:
+  Roe<void> deposit(Host& host, std::string_view args) const;
 };
 
 } // namespace pp::ledger::program::vault

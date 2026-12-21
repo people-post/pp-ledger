@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 
 namespace pp::ledger::program {
@@ -328,6 +329,103 @@ TEST(VaultTest, ReleaseWaitsForTheVaultToClose) {
   EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "not closed yet"));
   s.w.accounts.at(kVault).program->storage["state"] = vault::State{0, 0, vault::Phase::Closed}.encode();
   ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "");
+}
+
+std::string depositArgs(char who) {
+  vault::DepositArgs a;
+  a.reference = vault::depositReference(std::string(32, who), std::string(32, 'n'));
+  return a.encode();
+}
+
+/** A scene with all three made: series, vault, bond. */
+struct Made : Scene {
+  Made() {
+    EXPECT_EQ(makeSeries(), "");
+    EXPECT_EQ(makeVault(), "");
+    EXPECT_EQ(makeBond(), "");
+  }
+  /** Commits the next period at its end, counting `deposits`, for `total`. */
+  std::string commit(uint64_t deposits, uint64_t total = 0, uint64_t lastSequence = 1, bool final = false) {
+    const auto read = series::State::read(seriesTerms, w.state(kSeries));
+    w.now.slot = std::max(w.now.slot, *seriesTerms.endOf(read.value().next));
+    return w.call(kOwner, kSeries, series::M_COMMIT,
+                  series::Commit{std::string(32, 'a'), total, 0, lastSequence, final, deposits}.encode());
+  }
+  vault::State vaultState() const { return vault::State::read(w.state(kVault)).value(); }
+};
+
+TEST(VaultTest, ADepositIsRecordedAndHeldOnceTheBondIsThere) {
+  Scene s;
+  ASSERT_EQ(s.makeSeries(), "");
+  ASSERT_EQ(s.makeVault(), "");
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "bond")) << "not yet";
+  ASSERT_EQ(s.makeBond(), "");
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 49), "at least 50"));
+  s.w.now.slot = 60;
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "");
+  EXPECT_EQ(s.w.state(kVault).held, 100u);
+  EXPECT_EQ(s.w.balance(kVault), static_cast<int64_t>(kRent + 100));
+  EXPECT_EQ(s.w.balance(kStranger), 100'000 - 100);
+  const vault::Terms t = s.vaultTerms;
+  const vault::State st = vault::State::read(s.w.state(kVault)).value();
+  EXPECT_EQ(st.deposits, 1u);
+  const auto d = vault::depositAt(s.w.state(kVault), t, st, 0);
+  ASSERT_TRUE(d.isOk());
+  EXPECT_EQ(d.value().sender, kStranger);
+  EXPECT_EQ(d.value().left, 100u);
+  EXPECT_EQ(d.value().slot, 60u);
+  EXPECT_EQ(d.value().reference, vault::DepositArgs::decode(depositArgs('a')).value().reference);
+  EXPECT_FALSE(vault::depositAt(s.w.state(kVault), t, st, 1).isOk());
+}
+
+TEST(VaultTest, ACommitmentCountsTheDepositsDueAndIsCoveredByTheVault) {
+  Made s;
+  s.w.now.slot = 60;
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "");
+  // Final at once (no finality lag here): due in period 0, which starts at slot 100.
+  EXPECT_TRUE(has(s.commit(0), "1 at least"));
+  EXPECT_TRUE(has(s.commit(2), "has recorded 1"));
+  EXPECT_TRUE(has(s.commit(1, 101), "passes the 100 the vault holds"));
+  ASSERT_EQ(s.commit(1, 100), "");
+  EXPECT_TRUE(has(s.commit(0), "never go back"));
+
+  // With a finality lag a deposit is due only in the first period that starts after it is final.
+  s.w.network.finalitySeconds = 1'000; // 200 slots
+  s.w.now.slot = 250;
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('b'), 100), "");
+  // Recorded at 250, final at 450: periods 1 to 3 (starting 200, 300, 400) may count it, period 4 must.
+  ASSERT_EQ(s.commit(1, 100, 2), "");
+  ASSERT_EQ(s.commit(1, 100, 3), "");
+  ASSERT_EQ(s.commit(1, 100, 4), "");
+  EXPECT_TRUE(has(s.commit(1, 200, 5), "2 at least"));
+  ASSERT_EQ(s.commit(2, 200, 5), "");
+}
+
+TEST(VaultTest, AFullRingDropsARecordOnlyOnceNothingCanNameIt) {
+  Made s;
+  s.w.now.slot = 60;
+  for (int i = 0; i < 8; ++i) {
+    ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "") << i;
+  }
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "not counted yet"));
+  ASSERT_EQ(s.commit(8, 800), "");
+  const uint64_t committed = s.w.now.slot;
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "check window"));
+  s.w.now.slot = committed + 721;
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "");
+  EXPECT_EQ(s.vaultState().deposits, 9u);
+  EXPECT_FALSE(vault::depositAt(s.w.state(kVault), s.vaultTerms, s.vaultState(), 0).isOk()) << "dropped";
+}
+
+TEST(VaultTest, NoDepositOnceTheBondIsSlashed) {
+  Made s;
+  const uint64_t graceEnd = *s.seriesTerms.graceEndOf(0);
+  s.w.now.slot = graceEnd + 10;
+  s.w.finalized = graceEnd + 1;
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "commits no more"))
+      << "a missed series credits nothing";
+  ASSERT_EQ(s.w.call(kStranger, kBond, bond::M_SLASH, missed()), "");
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "slashed"));
 }
 
 } // namespace
