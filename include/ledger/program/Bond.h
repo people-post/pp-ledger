@@ -92,6 +92,8 @@ struct Terms {
    * commitment has stood it.
    */
   uint64_t checkWindowSlots{0};
+  /** The series' terms it answers for, as `series::termsHash` of them (PG046): an id alone names no series. */
+  std::string seriesTerms;
 
   std::string encode() const;
   static ResultOrError<Terms, RoeErrorBase> decode(std::string_view bytes);
@@ -122,6 +124,11 @@ struct State {
    */
   std::optional<uint64_t> badPeriod;
   std::optional<series::Kept> beforeBad;
+  /**
+   * The series' newest kept commitment when it was slashed (PG046): the series commits no more, so
+   * `settle` reads this, not the series. None: nothing committed then, or no series to read.
+   */
+  std::optional<series::Kept> newestAtSlash;
 
   static ResultOrError<State, RoeErrorBase> read(const ProgramAccount& account);
   std::string encode() const;

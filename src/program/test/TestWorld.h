@@ -140,7 +140,10 @@ public:
     if (program == nullptr) {
       return Error(w_.failure_.emplace("no program"));
     }
-    if (auto ok = program->checkCreate(Creation{account, id, self_, false, w_.now, w_.network}); !ok) {
+    if (auto ok = program->checkCreate(Creation{account, id, self_, false, w_.now, w_.network,
+                                                [this](uint64_t read) { return readAccount(read); },
+                                                [this](const NewAccount& asked) { return rentOf(asked); }});
+        !ok) {
       w_.failure_ = ok.error().message;
       return ok.error();
     }
@@ -234,7 +237,11 @@ inline std::string World::make(uint64_t signer, uint64_t id, const NewAccount& a
   if (program == nullptr) {
     return "no program";
   }
-  if (auto ok = program->checkCreate(Creation{account, id, signer, true, now, network}); !ok) {
+  Frame reader(*this, signer, signer, true, 0);
+  if (auto ok = program->checkCreate(Creation{account, id, signer, true, now, network,
+                                              [&reader](uint64_t read) { return reader.readAccount(read); },
+                                              [&reader](const NewAccount& asked) { return reader.rentOf(asked); }});
+      !ok) {
     return ok.error().message;
   }
   if (accounts.at(signer).balance < static_cast<int64_t>(account.amount) || account.held > account.amount) {

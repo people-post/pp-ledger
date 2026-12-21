@@ -226,7 +226,8 @@ chain_tx::Roe<void> ProgramCreateTxHandler::apply(const Ledger::TxProgramCreate&
   request.capacity = tx.capacity;
   request.amount = tx.amount;
   request.held = tx.held;
-  auto account = program::checkNewAccount(scope, request, tx.toWalletId, tx.fromWalletId, /*creatorIsSigner=*/true);
+  auto account = program::checkNewAccount(scope, request, tx.toWalletId, tx.fromWalletId, /*creatorIsSigner=*/true,
+                                          [&scope](uint64_t id) { return program::readAccountIn(scope, id, nullptr); });
   if (!account) {
     return account.error();
   }

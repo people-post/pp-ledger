@@ -57,6 +57,8 @@ struct FakeHost : Host {
   uint64_t value_ = 0;
   std::vector<Pledge> pledges_;
   std::map<uint64_t, uint64_t> paid; // to → amount
+  /** The series' own balance: rent of 1 a slot, ahead of every window by default (PG046). */
+  int64_t balance_ = 10'000'000;
 
   explicit FakeHost(const Terms& t) {
     account.program = BuiltIn::SERIES;
@@ -68,6 +70,7 @@ struct FakeHost : Host {
     named.owner = kOwner;
     named.series = kSeries;
     named.keys = {std::string(utl::kMlDsaPublicKeyBytes, 'k')};
+    named.seriesTerms = std::string(32, 't'); // the series doesn't check what the bond binds
     bondAccount.terms = named.encode();
   }
 
@@ -82,6 +85,12 @@ struct FakeHost : Host {
   Roe<uint64_t> rentOf(const NewAccount&) override { return uint64_t{1}; }
   const ProgramAccount& state() const override { return account; }
   Roe<AccountView> readAccount(uint64_t accountId) override {
+    if (accountId == kSeries) {
+      AccountView view;
+      view.wallet.mBalances[AccountIds::ID_GENESIS] = balance_;
+      view.program = std::make_shared<const ProgramAccount>(account);
+      return view;
+    }
     if (accountId != kBond || bondAccount.program == 0) {
       return Error("no account " + std::to_string(accountId));
     }
@@ -168,7 +177,7 @@ TEST(SeriesTest, CreationKeepsToTheNetworksBounds) {
     account.capacity = t.capacityNeeded(testNetwork().maxPledges);
     Now now;
     now.slot = slot;
-    auto done = Program().checkCreate(Creation{account, kSeries, creator, true, now, testNetwork()});
+    auto done = Program().checkCreate(Creation{account, kSeries, creator, true, now, testNetwork(), {}, {}});
     return done ? std::string() : done.error().message;
   };
   EXPECT_EQ(check(terms()), "");
@@ -210,7 +219,7 @@ TEST(SeriesTest, CreationKeepsToTheNetworksBounds) {
   small.program = BuiltIn::SERIES;
   small.terms = terms().encode();
   small.capacity = terms().capacityNeeded(testNetwork().maxPledges) - 1;
-  EXPECT_FALSE(Program().checkCreate(Creation{small, kSeries, kOwner, true, {}, testNetwork()}).isOk());
+  EXPECT_FALSE(Program().checkCreate(Creation{small, kSeries, kOwner, true, {}, testNetwork(), {}, {}}).isOk());
 }
 
 TEST(SeriesTest, TheLateFeeIsByTimeLate) {

@@ -12,6 +12,10 @@
 
 namespace pp::ledger::program::series {
 
+std::string termsHash(std::string_view terms) {
+  return taggedHash("pp-ledger/series-terms/v1", terms);
+}
+
 namespace {
 
 constexpr size_t kHashBytes = 32;
@@ -372,6 +376,7 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   // commitment has stood the bond's check window (PG038): a series committing on would put it off.
   const bool late = standing == Standing::Late;
   uint64_t held = 0;
+  uint64_t checkWindow = 0;
   if (t.bond != 0) {
     auto bond = host.readAccount(t.bond);
     if (!bond || !bond.value().program || bond.value().program->program != BuiltIn::BOND) {
@@ -391,6 +396,7 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
       return refused("The series' bond " + std::to_string(t.bond) + " was slashed: the series commits no more");
     }
     held = bond.value().program->held;
+    checkWindow = bondTerms.value().checkWindowSlots;
   }
   if (t.coverRatio > 0) {
     // What a commitment owes is no more than the bond backs, nor what the accounts pledged to it hold.
@@ -433,6 +439,28 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     }
   }
 
+  // A series with a bond lives through every window this commitment may need: the next period's
+  // grace, its finality and a check window, or a final one's check window (PG046). Nothing but rent
+  // leaves its balance, so what this finds stays.
+  if (t.bond != 0) {
+    const auto until = c.final ? add(slot, checkWindow) : livesThrough(t, state.next + 1, checkWindow, host.network());
+    if (!until) {
+      return refused("The series' windows run past any slot");
+    }
+    auto self = host.readAccount(host.self());
+    if (!self) {
+      return self.error();
+    }
+    const ProgramAccount& own = host.state();
+    auto rent = host.rentOf(NewAccount{own.program, own.terms, own.onEnd, own.capacity, 0, own.held});
+    if (!rent) {
+      return rent.error();
+    }
+    if (auto paid = checkRentThrough(*until, slot, rentBalanceOf(self.value()), rent.value(), host.network()); !paid) {
+      return paid;
+    }
+  }
+
   Kept kept;
   kept.period = state.next;
   kept.root = c.root;
@@ -449,6 +477,42 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   Writer head;
   head.u64(state.next + 1).u8(c.final ? 1 : 0).u64(floor);
   return host.writeStorage(kStateKey, 0, head.bytes());
+}
+
+std::optional<uint64_t> livesThrough(const Terms& terms, uint64_t next, uint64_t checkWindowSlots,
+                                     const Network& network) {
+  if (network.slotDuration == 0) {
+    return std::nullopt;
+  }
+  const auto graceEnd = terms.graceEndOf(next);
+  const uint64_t finality = (network.finalitySeconds + network.slotDuration - 1) / network.slotDuration;
+  const auto final = graceEnd ? add(*graceEnd, finality) : std::nullopt;
+  return final ? add(*final, checkWindowSlots) : std::nullopt;
+}
+
+uint64_t rentBalanceOf(const AccountView& account) {
+  const auto it = account.wallet.mBalances.find(AccountIds::ID_GENESIS);
+  if (it == account.wallet.mBalances.end() || it->second <= 0) {
+    return 0;
+  }
+  const uint64_t native = static_cast<uint64_t>(it->second);
+  const uint64_t held = account.program ? account.program->held : 0;
+  return native > held ? native - held : 0;
+}
+
+Roe<void> checkRentThrough(uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent, const Network& network) {
+  if (until <= slot || rent == 0) {
+    return {};
+  }
+  // Renewals are at least this far apart, so k of them reach at least k intervals past now.
+  const uint64_t interval = std::max<uint64_t>(network.renewalSeconds, network.slotDuration);
+  const auto renewals = interval == 0 ? std::nullopt : mulDivUp(until - slot, network.slotDuration, interval);
+  const auto needed = renewals ? mulDivUp(*renewals, rent, 1) : std::nullopt;
+  if (!needed || balance < *needed) {
+    return refused("The series needs " + (needed ? std::to_string(*needed) : std::string("more than any balance")) +
+                   " for its rent through slot " + std::to_string(until) + ", and has " + std::to_string(balance));
+  }
+  return {};
 }
 
 std::string Params::encode() const {

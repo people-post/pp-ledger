@@ -50,7 +50,14 @@ bool holdAccount(const Scope& scope, uint64_t id);
  * say on its terms (`Program::checkCreate`). Its attachment as it starts, with no state.
  */
 chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccount& account, uint64_t id,
-                                              uint64_t creator, bool creatorIsSigner);
+                                              uint64_t creator, bool creatorIsSigner,
+                                              std::function<Roe<AccountView>(uint64_t)> readAccount);
+
+/**
+ * Account `id` as a program reads it (`Host::readAccount`), from `scope.bank`; `current` is its
+ * program state as the running transaction left it, when that differs from the bank's.
+ */
+Roe<AccountView> readAccountIn(const Scope& scope, uint64_t id, const ProgramAccount* current);
 
 /** What making `account` costs: its first period's rent and the network's new-account fee. */
 chain_tx::Roe<uint64_t> newAccountCharge(const BlockChainConfig& config, const ProgramAccount& account);

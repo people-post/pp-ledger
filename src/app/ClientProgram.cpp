@@ -841,6 +841,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     prog::bond::Terms t;
     t.owner = send.from;
     t.series = series_;
+    t.seriesTerms = prog::series::termsHash(seriesAccount.value().program.terms); // the series it binds (PG046)
     for (const auto& arg : statementKeys_) {
       auto key = publicKeyArg(arg, "--statement-key");
       if (!key) {

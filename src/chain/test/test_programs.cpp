@@ -1092,6 +1092,11 @@ TEST(ProgramsTest, RentIsPaidAboveHeldAndAnEndedAccountsBalancesGoToOnEnd) {
 
 /** The fixtures' least check window: 10 minutes of 5 s slots (`shortWindows`). */
 constexpr uint64_t kCheckWindowSlots = 120;
+/**
+ * What a series with a bond is funded with: its rent through every window (PG046). The fixtures renew
+ * every 20 s and take an hour to be final, so that is a few hundred renewals ahead.
+ */
+constexpr uint64_t kSeriesRent = 10'000;
 
 /** A call in `slot`, valid then only: its window placed there however far the chain has come. */
 Ledger::Record callIn(Net& net, uint64_t slot, Ledger::TxProgramCall tx) {
@@ -1101,11 +1106,16 @@ Ledger::Record callIn(Net& net, uint64_t slot, Ledger::TxProgramCall tx) {
   return net.signedBy(tx.fromWalletId, Ledger::T_PROGRAM_CALL, tx);
 }
 
-/** A bond of 100 000 by `owner` for series `seriesId`, answering for `owner`'s own key. */
-Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, uint64_t seriesId) {
+/**
+ * A bond of 100 000 by `owner` for series `seriesId` with `seriesTerms`, made first (PG046), answering for
+ * `owner`'s own key.
+ */
+Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, uint64_t seriesId,
+                                     const program::series::Terms& seriesTerms) {
   program::bond::Terms terms;
   terms.owner = owner;
   terms.series = seriesId;
+  terms.seriesTerms = program::series::termsHash(seriesTerms.encode());
   terms.keys = {net.keys.at(owner).publicKey};
   terms.proverShare = 1'000;
   terms.releaseDelaySlots = 120'960; // the network's least: 7 days of 5 s slots
@@ -1147,8 +1157,6 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   net.addUser(kAlice, 1'000'000);
   const uint64_t bond = kP;
   const uint64_t id = kP + 1;
-  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bond, id))), "");
-
   series::Terms terms;
   terms.owner = kAlice;
   terms.startSlot = net.nextSlot() + 2;
@@ -1159,12 +1167,13 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   terms.domain = "example:balance";
   terms.bond = bond;
   terms.lateFee = 10'000; // all of held a day: 100 000 × 5 s / 86 400 s ≈ 5.8 a slot late
-  Ledger::TxProgramCreate making = net.creation(kAlice, id);
+  Ledger::TxProgramCreate making = net.creation(kAlice, id, kSeriesRent);
   making.program = BuiltIn::SERIES;
   making.meta = terms.encode();
   making.capacity = terms.capacityNeeded(0);
   making.capacity = std::max<uint64_t>(making.capacity, 200);
   ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bond, id, terms))), "");
 
   auto commitment = [](uint64_t lastSequence) {
     series::Commit c;
@@ -1193,7 +1202,7 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   ASSERT_EQ(commit(*terms.deadlineOf(1) + 2, 7, 50), "");
   EXPECT_EQ(net.balance(kAlice), alice - 20 - 12);
   EXPECT_EQ(net.balance(AccountIds::ID_FEE) - fees, callFee + 12);
-  EXPECT_EQ(net.balance(id), 0) << "the series keeps nothing";
+  EXPECT_EQ(net.balance(id), static_cast<int64_t>(kSeriesRent)) << "the series keeps only its rent";
 
   auto state = series::State::read(terms, net.state(id));
   ASSERT_TRUE(state.isOk());
@@ -1227,8 +1236,6 @@ TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAcc
   const uint64_t bondId = kP;
   const uint64_t seriesId = kP + 1;
   const uint64_t potId = kP + 2;
-  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bondId, seriesId))), "");
-
   series::Terms terms;
   terms.owner = kAlice;
   terms.startSlot = net.nextSlot() + 2;
@@ -1239,11 +1246,13 @@ TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAcc
   terms.domain = "example:balance";
   terms.bond = bondId;
   terms.lateFee = 100;
-  Ledger::TxProgramCreate making = net.creation(kAlice, seriesId);
+  Ledger::TxProgramCreate making = net.creation(kAlice, seriesId, kSeriesRent);
   making.program = BuiltIn::SERIES;
   making.meta = terms.encode();
   making.capacity = std::max<uint64_t>(terms.capacityNeeded(0), 200);
   ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bondId, seriesId, terms))),
+            "");
 
   // A period's tree: Bob's 600, and 400 for a key no one here holds.
   const std::string salt(32, 's');
@@ -1332,11 +1341,9 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
   net.addUser(kBob, 1'000);
   const uint64_t bondId = kP;
   const uint64_t seriesId = kP + 1;
-  Ledger::TxProgramCreate bonding = bondCreation(net, kAlice, bondId, seriesId);
-  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bonding)), "");
   series::Terms terms;
   terms.owner = kAlice;
-  terms.startSlot = net.nextSlot() + 2;
+  terms.startSlot = net.nextSlot() + 4; // the bond is made after it: the empty block past grace needs its lag
   terms.periodSlots = 4;
   terms.deadlineSlots = 1;
   terms.graceSlots = 2;
@@ -1344,11 +1351,13 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
   terms.domain = "example:balance";
   terms.bond = bondId;
   terms.lateFee = 100;
-  Ledger::TxProgramCreate making = net.creation(kAlice, seriesId);
+  Ledger::TxProgramCreate making = net.creation(kAlice, seriesId, kSeriesRent);
   making.program = BuiltIn::SERIES;
   making.meta = terms.encode();
   making.capacity = std::max<uint64_t>(terms.capacityNeeded(0), 200);
   ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bondId, seriesId, terms))),
+            "");
 
   // Period 0 is never committed. A block lands just past its grace.
   const uint64_t graceEnd = *terms.graceEndOf(0);
@@ -1377,6 +1386,56 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
   EXPECT_EQ(net.balance(AccountIds::ID_RECYCLE), recycled + 90'000) << "no tree: the rest recycled";
 }
 
+TEST(SeriesOnChainTest, ASeriesAndItsBondMayShareABlockSeriesFirst) {
+  // A bond's creation reads its series as the transaction finds the draft (PG046): made earlier in the
+  // same block counts, on the leader and on a node checking the block.
+  using program::BuiltIn;
+  namespace series = program::series;
+  namespace bond = program::bond;
+  Net net([](Chain::BlockChainConfig& config) {
+    config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND};
+    shortWindows(config);
+    config.maxCustomMetaSize = 64 * 1024;
+  });
+  net.registry.add(BuiltIn::SERIES, std::make_shared<series::Program>());
+  net.registry.add(BuiltIn::BOND, std::make_shared<bond::Program>());
+  net.addUser(kAlice, 1'000'000);
+  const uint64_t bondId = kP;
+  const uint64_t seriesId = kP + 1;
+  series::Terms terms;
+  terms.owner = kAlice;
+  terms.startSlot = net.nextSlot() + 2;
+  terms.periodSlots = 4;
+  terms.deadlineSlots = 1;
+  terms.graceSlots = 2;
+  terms.kept = 2;
+  terms.domain = "example:balance";
+  terms.bond = bondId;
+  terms.lateFee = 100;
+  Ledger::TxProgramCreate making = net.creation(kAlice, seriesId, kSeriesRent);
+  making.program = BuiltIn::SERIES;
+  making.meta = terms.encode();
+  making.capacity = std::max<uint64_t>(terms.capacityNeeded(0), 200);
+  const Ledger::Record seriesRecord = net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making);
+  const Ledger::Record bondRecord =
+      net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bondId, seriesId, terms));
+
+  {
+    AccountBuffer draft;
+    std::string error;
+    ASSERT_FALSE(net.lead(draft, bondRecord, &error)) << "the bond before its series";
+    EXPECT_TRUE(contains(error, "is not there")) << error;
+  }
+  AccountBuffer draft;
+  std::string error;
+  const auto first = net.lead(draft, seriesRecord, &error);
+  ASSERT_TRUE(first) << error;
+  const auto second = net.lead(draft, bondRecord, &error);
+  ASSERT_TRUE(second) << error;
+  ASSERT_EQ(net.commit({*first, *second}), "");
+  EXPECT_EQ(net.state(bondId).program, BuiltIn::BOND);
+}
+
 /** A series by `owner` on bond `bondId`: periods of 4 slots from two slots on, two kept. */
 program::series::Terms makeSeries(Net& net, uint64_t owner, uint64_t bondId, uint64_t seriesId) {
   program::series::Terms terms;
@@ -1389,7 +1448,7 @@ program::series::Terms makeSeries(Net& net, uint64_t owner, uint64_t bondId, uin
   terms.domain = "example:balance";
   terms.bond = bondId;
   terms.lateFee = 100;
-  Ledger::TxProgramCreate making = net.creation(owner, seriesId);
+  Ledger::TxProgramCreate making = net.creation(owner, seriesId, kSeriesRent);
   making.program = program::BuiltIn::SERIES;
   making.meta = terms.encode();
   making.capacity = std::max<uint64_t>(terms.capacityNeeded(0), 200);
@@ -1419,9 +1478,10 @@ struct OwnedScene {
     net.registry.add(BuiltIn::DISTRIBUTION, std::make_shared<program::distribution::Program>());
     net.addUser(kAlice, 1'000'000);
     net.addUser(kBob, 1'000'000);
-    EXPECT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, kBondId, kSeriesId))),
-              "");
     terms = makeSeries(net, kAlice, kBondId, kSeriesId);
+    EXPECT_EQ(
+        net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, kBondId, kSeriesId, terms))),
+        "");
     ids.accountId = utl::accountIdOf(net.keys.at(kBob).publicKey);
   }
 

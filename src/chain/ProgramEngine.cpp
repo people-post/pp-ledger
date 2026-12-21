@@ -52,8 +52,24 @@ Network networkOf(const BlockChainConfig& config) {
     network.params.emplace(entry.program, entry.bytes);
   }
   network.renewalSeconds = config.checkpoint.minAgeSeconds;
+  network.finalitySeconds = config.finalitySeconds;
   network.networkId = config.networkId;
   return network;
+}
+
+/** The rent `account` would pay per renewal, as a program reads it. */
+Roe<uint64_t> rentOfNew(const BlockChainConfig& config, const NewAccount& account) {
+  ProgramAccount made;
+  made.program = account.program;
+  made.terms = account.terms;
+  made.onEnd = account.onEnd;
+  made.capacity = account.capacity;
+  made.held = account.held;
+  auto rent = chain_tx::programRentFee(config, made);
+  if (!rent) {
+    return toProgram(rent.error());
+  }
+  return rent.value();
 }
 
 /** One call on the stack. */
@@ -165,37 +181,12 @@ public:
     return keys[index];
   }
 
-  Roe<uint64_t> rentOf(const NewAccount& account) override {
-    ProgramAccount made;
-    made.program = account.program;
-    made.terms = account.terms;
-    made.onEnd = account.onEnd;
-    made.capacity = account.capacity;
-    made.held = account.held;
-    auto rent = chain_tx::programRentFee(engine_.scope().config, made);
-    if (!rent) {
-      return toProgram(rent.error());
-    }
-    return rent.value();
-  }
+  Roe<uint64_t> rentOf(const NewAccount& account) override { return rentOfNew(engine_.scope().config, account); }
 
   const ProgramAccount& state() const override { return *engine_.state(frame_.self); }
 
   Roe<AccountView> readAccount(uint64_t accountId) override {
-    if (!holdAccount(engine_.scope(), accountId)) {
-      return Error(chain_err::E_ACCOUNT_NOT_FOUND, "Account not found: " + std::to_string(accountId));
-    }
-    // Held by name: getAccount gives a copy, and a reference into a temporary would dangle.
-    const auto found = engine_.scope().bank.getAccount(accountId);
-    const AccountBuffer::Account& account = found.value();
-    AccountView view;
-    view.wallet = account.wallet;
-    if (const ProgramAccount* current = engine_.state(accountId)) {
-      // The buffer's copy is behind once the transaction wrote the account.
-      view.program =
-          current == account.program.get() ? account.program : std::make_shared<const ProgramAccount>(*current);
-    }
-    return view;
+    return readAccountIn(engine_.scope(), accountId, engine_.state(accountId));
   }
 
   Roe<std::vector<Pledge>> pledges() override {
@@ -419,7 +410,8 @@ TxRoe<uint64_t> Engine::create(uint64_t creator, const NewAccount& account) {
     return failed("The call creates more accounts than its transaction named ids for");
   }
   const uint64_t id = input_.newAccountIds[nextNewId_++];
-  auto checked = checkNewAccount(scope_, account, id, creator, /*creatorIsSigner=*/false);
+  auto checked = checkNewAccount(scope_, account, id, creator, /*creatorIsSigner=*/false,
+                                 [this](uint64_t read) { return readAccountIn(scope_, read, state(read)); });
   if (!checked) {
     return checked.error();
   }
@@ -482,8 +474,29 @@ bool holdAccount(const Scope& scope, uint64_t id) {
   return scope.committed != nullptr && scope.bank.seedFromCommittedIfMissing(*scope.committed, id).isOk();
 }
 
+Roe<AccountView> readAccountIn(const Scope& scope, uint64_t id, const ProgramAccount* current) {
+  if (!holdAccount(scope, id)) {
+    return Error(chain_err::E_ACCOUNT_NOT_FOUND, "Account not found: " + std::to_string(id));
+  }
+  // Held by name: getAccount gives a copy, and a reference into a temporary would dangle.
+  const auto found = scope.bank.getAccount(id);
+  const AccountBuffer::Account& account = found.value();
+  AccountView view;
+  view.wallet = account.wallet;
+  if (current == nullptr) {
+    current = account.program.get();
+  }
+  if (current != nullptr) {
+    // The buffer's copy is behind once the transaction wrote the account.
+    view.program =
+        current == account.program.get() ? account.program : std::make_shared<const ProgramAccount>(*current);
+  }
+  return view;
+}
+
 chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccount& account, uint64_t id,
-                                              uint64_t creator, bool creatorIsSigner) {
+                                              uint64_t creator, bool creatorIsSigner,
+                                              std::function<Roe<AccountView>(uint64_t)> readAccount) {
   auto invalid = [](const std::string& why) { return TxError(chain_err::E_TX_VALIDATION, why); };
   if (id < AccountIds::ID_FIRST_USER || id >= AccountIds::ID_LIMIT) {
     return invalid("A program account takes a user id (2^30 up to 2^63): " + std::to_string(id));
@@ -517,8 +530,9 @@ chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccou
   if (auto rent = chain_tx::programRentFee(scope.config, made); !rent) {
     return rent.error();
   }
-  if (auto allowed =
-          program->checkCreate(Creation{account, id, creator, creatorIsSigner, scope.now, networkOf(scope.config)});
+  if (auto allowed = program->checkCreate(
+          Creation{account, id, creator, creatorIsSigner, scope.now, networkOf(scope.config), std::move(readAccount),
+                   [&scope](const NewAccount& asked) { return rentOfNew(scope.config, asked); }});
       !allowed) {
     return fromProgram(allowed.error());
   }

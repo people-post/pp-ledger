@@ -956,3 +956,87 @@ bond's format; decide it with (1), before any network switches programs on); `ch
 host's surface at creation, wider than this gap needs, PG010; worth deciding with (2)); the series checking at its
 creation that the bond is its owner's (the bond isn't there yet); ids derived from their creator (closes every case
 of an id taken first, and changes a transaction that is built).
+
+## PG046 — A bond is bound to its series' terms, and its series lives through every window
+
+**Date:** 2026-12-21  
+**Status:** Accepted (Hongwei, 2026-12-21)  
+**Decision:** Four changes, closing what [PG045](#pg045--a-bond-answers-only-for-a-series-of-its-own-owner) left
+open.
+
+1. **The series comes first, and the ledger says so.** A bond's creation reads the account at `series`. It is refused
+   unless that account is a series whose `owner` is the bond's, whose terms name the bond's id, and whose terms hash to
+   the bond's new term `seriesTerms` (`H("pp-ledger/series-terms/v1" ‖ terms)`, 32 bytes). A program's creation check
+   gains a read of accounts, the one a call has: the state as of the transaction, nothing written.
+2. **The bond answers only for those terms.** Every read of the series through the bond also checks the hash.
+3. **A series with a bond lives through every window that may need it.** A commitment of period `n`, and the bond's
+   creation (as for `n = −1`), is refused unless the series' rent is paid through the end of period `n + 1`'s grace,
+   plus the network's finality bound, plus the bond's `checkWindow`; a final commitment, through its own slot plus
+   the `checkWindow`. Nothing but rent leaves a series' balance, so what a commitment found stays. Paid through is read as a lower bound: renewals
+   are at least `renewalSeconds` apart, so a series holding `k` renewals' rent (`rentOf`) lives at least
+   `k × renewalSeconds` from now. Programs learn the finality bound (`finalitySeconds`) beside `renewalSeconds`.
+4. **A slash copies what `settle` needs.** At its slash the bond copies the series' newest kept commitment into its
+   state (`u8 has ‖ Kept`, 74 bytes). `settle` then reads no series. The check window runs from the copy's slot, and
+   `settle` pays over the copy, or over `beforeBad`
+   ([PG038](#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)), which a timely challenge already
+   copied from its own. A first slash for an unanswered challenge reads no series otherwise; if the series is gone by
+   then (an answer window longer than a period, or a late challenge, after nobody took the miss), the copy is empty
+   and the slash still goes through, its share to the challenger. A timely one then pays over `beforeBad` (by (3),
+   every window has passed before the series can be gone); a late one leaves no base, and the rest is recycled.
+
+**Rationale:** PG045 left three gaps:
+- A bond could be made before its series, and a stranger who took the series' id left it answering for nothing.
+- An owner whose series ended could make it again at the id, empty, then give it a final commitment and release the
+  stake past every fault of the old one.
+- A series gone after a slash took the holders' payout with it, since `settle` read the series, and the stake was
+  recycled instead ([PG029](#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends)).
+
+How each change answers them:
+- (1) closes the first in the ledger, not only in pp-client.
+- (2) closes the second. A series made again after its start slot has other terms, since a start slot is never
+  before its series' creation. Made again no later than its old start slot, it can have the same terms. That is
+  harmless: nothing commits before the start slot, so nothing was lost, and the same keys and domain still answer.
+- (4) closes the third, and is small. The ring is frozen at the slash, since a series commits only while its bond is
+  open. `settle` needs only its newest entry and the one `beforeBad` already holds, so one commitment is copied, not
+  the ring.
+- (3) is what makes (4) safe. Without it, an owner who funds the series to end at a known renewal could commit a tree
+  of its own leaves just before it, slash itself at once and let the series end. Opening a challenge reads the
+  series, so nobody could challenge the tree, and `settle` would pay the stake over it once the window passed: PG038's
+  own hole, and with a vault, the holders' money too.
+
+The bound in (3) is exact for what reads a series:
+- Opening a challenge reads it. An open challenge carries its own copy, and its slash and `settle` read no series.
+- A slash for equivocation or a miss reads it.
+
+So the newest commitment's check window is covered, since its slot is before its period's grace end. A miss of
+period `n + 1` stays slashable for a whole check window once it is final. A service that simply stops leaves that
+miss, with time and the prover's share for anyone to take it. A creation that reads is safe for nodes that hold only
+some accounts: a node warming up applies a creation as its record says and runs no check.  For pg6, by the same rule: after
+its bond's slash or release, a vault reads no series. So `pay` after a drain reads no series, every window having
+passed. `drain` takes `lastSequence` and height from the copy or `beforeBad`. `withdraw` is refused between the slash
+and the drain, as `deposit` is. `close` needs the series until the release delay has passed, so a final commitment's
+bound reaches that far with a vault, or `release` closes the vault.  
+**Costs accepted:**
+- The bond's terms grow by 32 bytes and its state by 74 (capacity 113 to 187), beside its terms' ML-DSA keys of
+  1 952 bytes each. The formats change in place, as no network has a program on.
+- The creation check's surface widens by one read ([PG010](#pg010--no-wider-than-the-first-programs-need)).
+- A series with a bond must keep its rent ahead. Where `renewalSeconds` is longer than the bound, that is one
+  renewal's rent always held. An owner who lets it run low has its commitments refused, and misses unless it funds
+  the series within the grace.
+- The lower bound holds while renewals can't come early and the rent doesn't rise. A rent raised by a config change
+  shortens how long a series' balance lasts (anyone may fund it); that is the genesis quorum's to weigh, as PG042
+  says of `shardLeaves`.
+- A series gone before any slash, with its rent kept as (3) asks, has had every window run out. What it leaves
+  unslashed is a fault found later still: its holders lose what that fault took, and with a vault that is their
+  money, not only a share of the stake.
+
+**Alternatives rejected:**
+- Copying the whole ring at the slash: up to `maxKept` × 73 bytes, 2.2 KB by default, of which `settle` reads one
+  entry.
+- `settle` using the copy only when it had already stood its window at the slash, and reading the series otherwise:
+  safe, but a series gone after a slash on a recent commitment still takes the payout with it.
+- Binding the bond to the series' creation slot or block: not in what a program reads.
+- The hash without the creation read: a bond made first still answers for nothing.
+- Ids derived from their creator: closes every case of an id taken first, and changes a transaction that is built.
+- Proving an equivocation of two statements against a gone series from its terms' bytes: a path for a case (3) now
+  keeps from arising.

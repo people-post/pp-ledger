@@ -33,6 +33,8 @@ constexpr uint64_t kSeries = AccountIds::ID_FIRST_USER + 100;
 constexpr uint64_t kBond = AccountIds::ID_FIRST_USER + 101;
 constexpr uint64_t kNew = AccountIds::ID_FIRST_USER + 200;
 constexpr uint64_t kStake = 10'000;
+/** What a series is funded with: rent of 3 a day, a month ahead (PG046). */
+constexpr uint64_t kSeriesRent = 90;
 constexpr std::string_view kDomain = "example:balance";
 
 bool has(const std::string& text, const std::string& part) {
@@ -80,16 +82,7 @@ struct Scene {
     w.user(AccountIds::ID_RECYCLE, 0);
     w.user(AccountIds::ID_FEE, 0);
 
-    bondTerms.owner = kOwner;
-    bondTerms.series = kSeries;
-    bondTerms.keys = {ownerKey.publicKey};
-    bondTerms.proverShare = 1'000; // 10 %
-    bondTerms.releaseDelaySlots = 720;
-    bondTerms.rentPeriods = 1;
-    bondTerms.checkWindowSlots = 720;
-    NewAccount bond{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
-    EXPECT_EQ(w.make(kOwner, kBond, bond), "");
-
+    // The series first, then the bond that binds its terms (PG045, PG046).
     seriesTerms.owner = kOwner;
     seriesTerms.startSlot = 100;
     seriesTerms.periodSlots = 100;
@@ -103,9 +96,20 @@ struct Scene {
                       seriesTerms.encode(),
                       AccountIds::ID_RECYCLE,
                       seriesTerms.capacityNeeded(w.network.maxPledges),
-                      0,
+                      kSeriesRent, // its rent through every window (PG046)
                       0};
     EXPECT_EQ(w.make(kOwner, kSeries, series), "");
+
+    bondTerms.owner = kOwner;
+    bondTerms.series = kSeries;
+    bondTerms.keys = {ownerKey.publicKey};
+    bondTerms.proverShare = 1'000; // 10 %
+    bondTerms.releaseDelaySlots = 720;
+    bondTerms.rentPeriods = 1;
+    bondTerms.checkWindowSlots = 720;
+    bondTerms.seriesTerms = series::termsHash(seriesTerms.encode());
+    NewAccount bond{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
+    EXPECT_EQ(w.make(kOwner, kBond, bond), "");
   }
 
   Statement statement(uint64_t sequence, const std::string& contentHash) const {
@@ -187,7 +191,10 @@ TEST(BondTest, CreationKeepsToTheNetworksBounds) {
     if (account.terms.empty()) {
       account.terms = t.encode();
     }
-    auto done = bond::Program().checkCreate(Creation{account, kNew, creator, true, s.w.now, s.w.network});
+    test::Frame reader(s.w, creator, creator, true, 0);
+    auto done = bond::Program().checkCreate(Creation{
+        account, kBond, creator, true, s.w.now, s.w.network, [&reader](uint64_t id) { return reader.readAccount(id); },
+        [&reader](const NewAccount& asked) { return reader.rentOf(asked); }});
     return done ? std::string() : done.error().message;
   };
   EXPECT_EQ(check([](bond::Terms&, NewAccount&) {}), "");
@@ -575,6 +582,98 @@ TEST(BondTest, ASeriesOfAnotherOwnerDoesNotAnswerForTheBond) {
   EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "another owner"));
 }
 
+TEST(BondTest, ItAnswersOnlyForTheSeriesTermsItWasMadeFor) {
+  Scene s;
+  const auto remakeBond = [&](const std::string& seriesTermsHash) {
+    bond::Terms t = s.bondTerms;
+    t.seriesTerms = seriesTermsHash;
+    s.w.accounts.erase(kBond);
+    return s.w.make(
+        kOwner, kBond,
+        NewAccount{BuiltIn::BOND, t.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake});
+  };
+  EXPECT_TRUE(has(remakeBond(std::string(32, 'x')), "is not the one the bond was made for"));
+  ASSERT_EQ(remakeBond(series::termsHash(s.seriesTerms.encode())), "");
+
+  // The series ends and its owner makes it again at the id, later, empty: its start slot is never
+  // before its creation, so its terms are other ones, and the bond refuses it (PG046).
+  ASSERT_EQ(s.commit(s.standard(), 1), "");
+  s.w.accounts.erase(kSeries);
+  series::Terms again = s.seriesTerms;
+  again.startSlot = s.w.now.slot + 1;
+  ASSERT_EQ(s.w.make(kOwner, kSeries,
+                     NewAccount{BuiltIn::SERIES, again.encode(), AccountIds::ID_RECYCLE,
+                                again.capacityNeeded(s.w.network.maxPledges), kSeriesRent, 0}),
+            "");
+  s.w.now.slot = *again.endOf(0);
+  series::Commit last{s.standard().root().hash, s.standard().root().sum, s.standard().depth(), 1, true};
+  ASSERT_EQ(s.w.call(kOwner, kSeries, series::M_COMMIT, last.encode()), "") << "the series reads no terms hash";
+  s.w.now.slot += s.bondTerms.releaseDelaySlots + 1;
+  EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "is not the one the bond was made for"))
+      << "its final commitment releases nothing";
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = s.statement(5, bytes32('a'));
+  slash.second = s.statement(5, bytes32('b'));
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "is not the one the bond was made for"));
+}
+
+TEST(BondTest, ItsSeriesPaysItsRentThroughEveryWindow) {
+  // PG046: renewals of a day at 3 each. A bond is made as after a commitment of period −1: its
+  // series' rent through period 0's grace end (slot 930), the finality bound and the check window.
+  Scene s;
+  const NewAccount bond{BuiltIn::BOND, s.bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake,
+                        kStake};
+  auto remake = [&]() {
+    s.w.accounts.erase(kBond);
+    return s.w.make(kOwner, kBond, bond);
+  };
+  s.w.accounts.at(kSeries).balance = 2;
+  EXPECT_TRUE(has(remake(), "needs 3 for its rent through slot 1650, and has 2"));
+  s.w.network.finalitySeconds = 86'400; // a day more: a second renewal
+  EXPECT_TRUE(has(remake(), "needs 6 for its rent through slot 18930"));
+  s.w.accounts.at(kSeries).balance = 6;
+  ASSERT_EQ(remake(), "");
+  s.w.network.finalitySeconds = 0;
+
+  // A commitment of period 0 asks for it through period 1's grace end and the window: slot 1750.
+  s.w.accounts.at(kSeries).balance = 2;
+  EXPECT_TRUE(has(s.commit(s.standard(), 1), "needs 3 for its rent through slot 1750"));
+  s.w.accounts.at(kSeries).balance = 3;
+  ASSERT_EQ(s.commit(s.standard(), 1), "");
+
+  // A final one only through its own window. Renewing every slot, the next period's grace is the
+  // difference: 1 130 + 720 against 300 + 720.
+  s.w.network.renewalSeconds = 5;
+  s.w.accounts.at(kSeries).balance = 720 * 3;
+  EXPECT_TRUE(has(s.commit(s.standard(), 2), "needs 4650 for its rent through slot 1850"));
+  ASSERT_EQ(s.commit(s.standard(), 2, /*final=*/true), "");
+}
+
+TEST(BondTest, ASlashKeepsWhatSettleNeedsSoTheSeriesMayGo) {
+  Scene s;
+  const Tree t = s.standard();
+  ASSERT_EQ(s.commit(t, 1), "");
+  const uint64_t committed = s.newestSlot();
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = s.statement(5, bytes32('a'));
+  slash.second = s.statement(5, bytes32('b'));
+  ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
+  ASSERT_TRUE(s.bondState().newestAtSlash);
+  EXPECT_EQ(s.bondState().newestAtSlash->root, t.root().hash) << "the series' newest, copied";
+
+  s.w.accounts.erase(kSeries); // its rent ran out after the slash
+  s.w.now.slot = committed + 720;
+  EXPECT_TRUE(has(s.w.call(kElsewhere, kBond, bond::M_SETTLE, settlementOf()), "check window runs to slot"))
+      << "the window runs from the copy";
+  s.w.now.slot = committed + 721;
+  s.w.newIds = {kNew};
+  ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SETTLE, settlementOf()), "");
+  EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew).terms).value().root, t.root().hash)
+      << "the holders are paid with the series gone";
+}
+
 // --- the challenge ---
 
 std::string opening(const Statement& s, challenge::Kind kind = challenge::Kind::Included, std::string key = {},
@@ -708,6 +807,46 @@ TEST(ChallengeTest, ALateChallengeNeverMovesTheLastGoodCommitmentBack) {
   ASSERT_EQ(s.settle(), "");
   EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 1).terms).value().root, newest.root().hash)
       << "the newest commitment, which every owner had time to check";
+}
+
+TEST(ChallengeTest, AnUnansweredFirstSlashGoesThroughWithItsSeriesGone) {
+  // A challenge carries its own copies: its slash reads no series (PG046). Timely, settle pays over
+  // the commitment before the challenged one.
+  {
+    Scene s;
+    const Tree before = s.standard();
+    ASSERT_EQ(s.commit(before, 1), "");
+    ASSERT_EQ(s.commit(Scene::tree({s.claimLeaf(s.claimantKey.publicKey, 5)}), 2), "");
+    s.w.newIds = {kNew};
+    ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.statement(2, bytes32('2'))), 200), "");
+    const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
+    ASSERT_TRUE(terms.timely);
+    s.w.accounts.erase(kSeries);
+    s.w.finalized = terms.deadlineSlot + 1;
+    const int64_t prover = s.w.balance(kProver);
+    ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
+    EXPECT_EQ(s.w.balance(kProver), prover + 1'000 + 200) << "the share and the deposit back";
+    EXPECT_FALSE(s.bondState().newestAtSlash) << "nothing to copy";
+    s.w.newIds = {kNew + 1};
+    ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SETTLE, settlementOf()), "");
+    EXPECT_EQ(distribution::Terms::decode(s.w.state(kNew + 1).terms).value().root, before.root().hash);
+  }
+  // Late, there is no base left to pay over: the rest is recycled.
+  {
+    Scene s;
+    ASSERT_EQ(s.commit(s.standard(), 1), "");
+    s.w.now.slot = s.newestSlot() + 721;
+    s.w.newIds = {kNew};
+    ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 200), "");
+    const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
+    ASSERT_FALSE(terms.timely);
+    s.w.accounts.erase(kSeries);
+    s.w.finalized = terms.deadlineSlot + 1;
+    ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew)), "");
+    const int64_t recycled = s.w.balance(AccountIds::ID_RECYCLE);
+    ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SETTLE, settlementOf()), "");
+    EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), recycled + 9'000);
+  }
 }
 
 TEST(ChallengeTest, TheEarliestTimelyPeriodLeftUnansweredDecides) {

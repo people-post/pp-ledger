@@ -7,6 +7,7 @@
 #include "ledger/ledger/ProgramAccount.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -60,6 +61,8 @@ struct Network {
   uint32_t maxPledges{0};
   /** How often an account renews and pays its rent, in seconds (the checkpoint's least age). */
   uint64_t renewalSeconds{0};
+  /** How long a block may take to become final at most, in seconds (PG046). */
+  uint64_t finalitySeconds{0};
   /** The network a signature binds to. */
   std::string networkId;
   /** Each program's parameters, by program id: bytes its program wrote. */
@@ -173,6 +176,10 @@ struct Creation {
   bool creatorIsSigner{true};
   Now now;
   Network network;
+  /** Any account, as the transaction has left it so far (`Host::readAccount`): read only (PG046). */
+  std::function<Roe<AccountView>(uint64_t accountId)> readAccount;
+  /** The rent an account would pay per renewal (`Host::rentOf`; PG046). */
+  std::function<Roe<uint64_t>(const NewAccount& account)> rentOf;
 };
 
 /**
