@@ -645,10 +645,12 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
     return refused("A bond answers for a series account");
   }
   // The series comes first, its owner's, naming this bond, with the terms the bond binds (PG045, PG046).
-  if (!creation.readAccount) {
+  if (!creation.readAccount || !creation.rentOf) {
     return refused("A bond's creation reads its series, and nothing reads accounts here");
   }
-  if (auto series = seriesOf(creation.readAccount(t.series), t, creation.accountId); !series) {
+  const auto seriesAccount = creation.readAccount(t.series);
+  auto series = seriesOf(seriesAccount, t, creation.accountId);
+  if (!series) {
     return series.error();
   }
   if (t.faults == 0 || (t.faults & ~Terms::ALL_FAULTS) != 0) {
@@ -684,7 +686,19 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (creation.account.capacity < capacityNeeded()) {
     return refused("A bond needs a capacity of " + std::to_string(capacityNeeded()) + " bytes");
   }
-  return {};
+  // Its series lives through period 0's grace, its finality and a check window, as after a
+  // commitment of the period before it (PG046).
+  const auto until = series::livesThrough(series.value().terms, 0, t.checkWindowSlots, net);
+  if (!until) {
+    return refused("The series' windows run past any slot");
+  }
+  const ProgramAccount& made = *seriesAccount.value().program;
+  auto rent = creation.rentOf(NewAccount{made.program, made.terms, made.onEnd, made.capacity, 0, made.held});
+  if (!rent) {
+    return rent.error();
+  }
+  return series::checkRentThrough(*until, creation.now.slot, series::rentBalanceOf(seriesAccount.value()), rent.value(),
+                                  net);
 }
 
 Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) const {

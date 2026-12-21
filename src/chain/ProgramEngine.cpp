@@ -52,8 +52,24 @@ Network networkOf(const BlockChainConfig& config) {
     network.params.emplace(entry.program, entry.bytes);
   }
   network.renewalSeconds = config.checkpoint.minAgeSeconds;
+  network.finalitySeconds = config.finalitySeconds;
   network.networkId = config.networkId;
   return network;
+}
+
+/** The rent `account` would pay per renewal, as a program reads it. */
+Roe<uint64_t> rentOfNew(const BlockChainConfig& config, const NewAccount& account) {
+  ProgramAccount made;
+  made.program = account.program;
+  made.terms = account.terms;
+  made.onEnd = account.onEnd;
+  made.capacity = account.capacity;
+  made.held = account.held;
+  auto rent = chain_tx::programRentFee(config, made);
+  if (!rent) {
+    return toProgram(rent.error());
+  }
+  return rent.value();
 }
 
 /** One call on the stack. */
@@ -165,19 +181,7 @@ public:
     return keys[index];
   }
 
-  Roe<uint64_t> rentOf(const NewAccount& account) override {
-    ProgramAccount made;
-    made.program = account.program;
-    made.terms = account.terms;
-    made.onEnd = account.onEnd;
-    made.capacity = account.capacity;
-    made.held = account.held;
-    auto rent = chain_tx::programRentFee(engine_.scope().config, made);
-    if (!rent) {
-      return toProgram(rent.error());
-    }
-    return rent.value();
-  }
+  Roe<uint64_t> rentOf(const NewAccount& account) override { return rentOfNew(engine_.scope().config, account); }
 
   const ProgramAccount& state() const override { return *engine_.state(frame_.self); }
 
@@ -527,7 +531,8 @@ chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccou
     return rent.error();
   }
   if (auto allowed = program->checkCreate(
-          Creation{account, id, creator, creatorIsSigner, scope.now, networkOf(scope.config), std::move(readAccount)});
+          Creation{account, id, creator, creatorIsSigner, scope.now, networkOf(scope.config), std::move(readAccount),
+                   [&scope](const NewAccount& asked) { return rentOfNew(scope.config, asked); }});
       !allowed) {
     return fromProgram(allowed.error());
   }

@@ -960,7 +960,7 @@ of an id taken first, and changes a transaction that is built).
 ## PG046 — A bond is bound to its series' terms, and its series lives through every window
 
 **Date:** 2026-12-21  
-**Status:** Proposed  
+**Status:** Accepted (Hongwei, 2026-12-21)  
 **Decision:** Four changes, closing what [PG045](#pg045--a-bond-answers-only-for-a-series-of-its-own-owner) left
 open.
 

@@ -167,6 +167,24 @@ std::string_view toString(Standing standing);
  */
 uint64_t lateFee(const Terms& terms, uint64_t held, uint64_t slotsLate, uint64_t slotDuration);
 
+/**
+ * The slot a series with a bond lives through once it committed the period before `next` (PG046): the
+ * end of period `next`'s grace, plus the network's finality bound, plus the bond's check window. A
+ * bond's creation is as for `next = 0`. None past any slot.
+ */
+std::optional<uint64_t> livesThrough(const Terms& terms, uint64_t next, uint64_t checkWindowSlots,
+                                     const Network& network);
+
+/** What of `account`'s native balance pays rent: what is above its `held`. */
+uint64_t rentBalanceOf(const AccountView& account);
+
+/**
+ * Refused unless `balance` pays a series' `rent` from `slot` through `until` (PG046). A lower bound:
+ * renewals are at least `max(renewalSeconds, slotDuration)` apart, so `k` renewals' rent lasts at least
+ * `k` of them.
+ */
+Roe<void> checkRentThrough(uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent, const Network& network);
+
 class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;

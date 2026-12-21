@@ -813,7 +813,12 @@ read on every commitment, the bond must be an account running the bond program w
 `owner` is the series' and which is open (not slashed). With cover, `total` ≤ `coverRatio × held` and ≤ the
 sum of the pledged accounts' native balances (a negative one counts 0). Late with a bond, the call's `amount` must be
 at least the fee `⌈lateFee × held × min(t, periodSlots) × slotDuration / (10 000 × 86 400)⌉`, `t` the slots past the
-deadline; the fee goes to the fee account. The rest of `amount` goes back to the caller.
+deadline; the fee goes to the fee account. The rest of `amount` goes back to the caller. With a bond, the series then
+pays its rent through every window the commitment may need ([PG046](../../projects/programs/DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)): its native balance above its
+`held` is at least `k × rentOf(series)`, `k = ⌈(until − slot) × slotDuration / max(renewalSeconds, slotDuration)⌉`
+(renewals come at least that far apart), where `until` is `graceEnd(next + 1) + ⌈finalitySeconds / slotDuration⌉ +`
+the bond's `checkWindowSlots`, or for a final commitment the call's slot plus `checkWindowSlots`. Nothing but rent
+leaves a series' balance; anyone may fund it with a transfer.
 
 **Storage.** `"state"`: `u64 next ‖ u8 ended ‖ u64 floor` (`floor`: the `lastSequence` of the newest commitment no
 longer kept). `"ring"`: commitment `p` at byte `(p mod kept) × 73`: `u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth
@@ -831,21 +836,27 @@ ended, else none yet. Standing (read, never stored): `closed` after a final comm
 Program `2¹⁶ + 2` (design § 9.3). Code: `program::bond`.
 
 **Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u8 keyCount (1–8) ‖ keyCount × LenBytes key ‖ u8 faults ‖
-u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots`. Each key is a raw
+u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots ‖ Bytes32 seriesTerms`.
+Each key is a raw
 ML-DSA-65 public key (1 952 bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one);
 `proverShare` in parts in 10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless:
 the creator is `owner`; the account's `onEnd` is the recycle account; `held` > 0; `series` a user-range id;
 `proverShare` ≤ `proverShareMax`; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
 `checkWindowSlots` from `⌈checkWindowMinSeconds / slotDuration⌉` to 2⁴⁰; `rentPeriods` from `minRentPeriods` to
-100; `capacity` ≥ 113. The series and the bond name each other: a series' terms name the bond, the bond's the
-series, and each refuses the other otherwise when it reads it. Each also refuses the other when their `owner`s
+100; `capacity` ≥ 187; and the series comes first ([PG046](../../projects/programs/DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)): the account at `series`, as the
+transaction finds it, is a series whose `owner` is the bond's, whose terms name this bond, and whose terms hash to
+`seriesTerms` (`SHA-256("pp-ledger/series-terms/v1" ‖ terms)`), and it pays its rent as a commitment's above, through
+`graceEnd(0) + ⌈finalitySeconds / slotDuration⌉ + checkWindowSlots`. Every read of the series through the bond checks
+the hash too: a series made again at the id with other terms answers for nothing. The series and the bond name each
+other: a series' terms name the bond, the bond's the series, and each refuses the other otherwise when it reads it. Each also refuses the other when their `owner`s
 differ ([PG045](../../projects/programs/DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)): an
 id is its creator's choice and free again once its account ends, so naming alone doesn't say who made the account
 there. A series commits only while its bond is open.
 
-**Storage:** `"state"`, 92 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
+**Storage:** `"state"`, 166 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
 u32 openTimely ‖ u8 hasBad ‖ u64 badPeriod ‖ u8 hasBefore ‖ beforeBad (73 bytes, as the series' ring; zeros when
-hasBefore is 0)`. `openTimely` counts the open challenges that are timely; `badPeriod` is the earliest period a timely
+hasBefore is 0) ‖ u8 hasNewest ‖ newestAtSlash (73 bytes, the same; zeros when hasNewest is 0)`. `newestAtSlash` is
+the series' newest kept commitment as the slash found it ([PG046](../../projects/programs/DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)). `openTimely` counts the open challenges that are timely; `badPeriod` is the earliest period a timely
 challenge was left unanswered on, and `beforeBad` the commitment that challenge copied before it, if any
 ([PG038](../../projects/programs/DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
 
@@ -879,11 +890,15 @@ and `beforeBad` to the commitment it copied before it. Then, if the bond was ope
 share (`⌊held × proverShare / 10 000⌋`) leaves `held` for the account above; the rest stays held for `settle`. A bond
 already slashed or settled pays no share: such a call only settles its challenge.
 
+The call that slashes an open bond copies the series' newest kept commitment into `newestAtSlash`, if the series is
+there and keeps one. A first slash for fault 3 reads no series otherwise, and goes through with it gone, the copy
+empty.
+
 **`settle`** (method 5, anyone): `u8 version (1) ‖ u32 count ‖ count × (Bytes32 hash ‖ u64 sum)`, the shard nodes,
 `count` ≤ 2¹⁰.
-Refused unless the bond is slashed, `openTimely` is 0, and the call's slot is past the series' newest kept
-commitment's slot plus `checkWindowSlots`. The last good commitment is `beforeBad` when `badPeriod` is set (none if it
-has none), or else the series' newest kept commitment. `held` is freed, the bond is settled, and the rest goes to
+Refused unless the bond is slashed, `openTimely` is 0, and the call's slot is past `newestAtSlash`'s slot plus
+`checkWindowSlots` (no wait with none). The last good commitment is `beforeBad` when `badPeriod` is set (none if it
+has none), or else `newestAtSlash`. It reads no series. `held` is freed, the bond is settled, and the rest goes to
 `payTo` (the recycle account when `payTo` is no longer an account), or, with none, into distributions over the last good commitment. With no such commitment (or a total of 0),
 the rest goes to the recycle account. A tree no deeper than a shard (`log2 shardLeaves`, the distribution's parameter) makes one
 distribution, and the call carries no nodes; a deeper one (at most 10 levels deeper) needs every node at the shard level, left to right, that

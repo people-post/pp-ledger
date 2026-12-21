@@ -240,7 +240,7 @@ account and pays the size fee (`a + b·x + c·x²`), from the account's own nati
 renewal.
 
 - **Held money never pays rent.** Renewal takes the fee only from the native balance above `held`. Anyone may top up a
-  program account (`fund`, a method every built-in program has), so its rent is paid for as long as someone wants it to
+  program account with a plain transfer, so its rent is paid for as long as someone wants it to
   live, and what it holds for others stays whole.
 - **Ending is a term, not code.** An account that can't pay its renewal ends, as today; a program account's balances,
   `held` included, go where its `onEnd` says (recycle by default), and its `T_END_USER` record carries them and names
@@ -393,6 +393,12 @@ A sequence of commitments by one account, one per period.
   ([PG012](DECISIONS.md#pg012--a-series-commits-in-order-and-checks-cover-when-written)). The bond it reads, on
   every commitment, is one that names the series back and has the series' owner: a bond somebody else made at the
   id backs nothing ([PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
+- **With a bond, the series lives through every window** that may need it ([PG046](DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)). A commitment is
+  refused unless the series' rent is paid through the end of the next period's grace, the finality lag and the bond's
+  `checkWindow`; a final one, through its own `checkWindow`. Paid through is a lower bound: renewals come at least
+  `renewalSeconds` apart, so `k` renewals' rent lasts at least `k` of them. Nothing but rent leaves a series' balance,
+  and anyone may top it up with a transfer. So nobody can let a series lapse right after a commitment its holders
+  still have time to check, and a slash or a challenge finds it there.
 - **On time, late, missed.** Up to its period's deadline a commitment is on time. After the deadline and up to
   deadline + `grace` it is **late**: accepted when the call's `amount` ([§ 4](#4-two-transactions)) covers the late
   fee, refused when it doesn't. After deadline + `grace` it is refused and the series can never commit again: a missed
@@ -435,7 +441,11 @@ Money locked against faults, in `held`.
   back and states the bond's owner as its own: otherwise `slash`, `challenge` and `release` are refused. An account
   id is its creator's choice and free again once its account ends, so the id could hold a series somebody else made,
   and whoever commits to a bond's series chooses what the bond is paid out over. The series is made first, then the
-  bond that names it; `pp-client` makes a bond only for the signer's series that names it ([PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)).
+  bond that names it: the bond's creation reads the series, as the transaction finds it, and is refused unless it is
+  there, its owner's, naming the bond, its rent paid as for a commitment of the period before the first, and its
+  terms the ones the bond binds (`seriesTerms`, their hash). Every later read checks the hash too, so a series made
+  again at the id with other terms answers for nothing ([PG045](DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner),
+  [PG046](DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)).
 - **Faults**, each checked by the ledger alone, with no judge
   ([PG011](DECISIONS.md#pg011--faults-are-checked-by-the-ledger-alone)):
 
@@ -458,11 +468,14 @@ Money locked against faults, in `held`.
   names, whoever calls, so the reward reaches whoever brought the evidence and nobody can take it by calling first
   at the deadline; other unanswered challenges get their deposits back as always. For a missed commitment or
   equivocation the caller brings the proof, and the share goes to the caller. The rest waits for `settle`
-  ([PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)).
+  ([PG038](DECISIONS.md#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)). The slash copies
+  the series' newest kept commitment into the bond, so `settle` reads no series: one gone after the slash doesn't take
+  the holders' payout with it ([PG046](DECISIONS.md#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window)). A first slash for an unanswered challenge goes through with the
+  series gone; the copy is then empty.
 - **A timely challenge** is one opened within `checkWindow` of the commitment it holds the holder to (its period's,
   or its target's). Challenges may still be opened and answered after a slash, until `settle`.
-- **`settle`** (anyone): once every kept commitment has stood `checkWindow` and every timely challenge is answered or
-  past its deadline. The **last good commitment** is the newest one with no timely challenge left unanswered against
+- **`settle`** (anyone): once the newest commitment the slash copied (and so every kept one) has stood `checkWindow`
+  and every timely challenge is answered or past its deadline. The **last good commitment** is the newest one with no timely challenge left unanswered against
   its period or an earlier one. A late challenge, unanswered, slashes and pays its prover's share to its opener if it
   is the challenge the slash names, and nothing more: lost credits found after the window are not paid, since a late
   claim's only evidence is the owner's own signature or tree, which a slashed owner could fabricate for an accomplice

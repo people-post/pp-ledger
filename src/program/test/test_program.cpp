@@ -128,7 +128,7 @@ TEST(ProgramTest, RunsBehindAHostAlone) {
 
   NewAccount small;
   small.capacity = 8;
-  const auto refusedCreate = counter.checkCreate(Creation{small, 7, 9, true, {}, {}, {}});
+  const auto refusedCreate = counter.checkCreate(Creation{small, 7, 9, true, {}, {}, {}, {}});
   ASSERT_FALSE(refusedCreate.isOk());
   EXPECT_LT(refusedCreate.error().code, 0) << "a program's own refusal carries no ledger code";
 }
