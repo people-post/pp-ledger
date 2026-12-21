@@ -534,6 +534,47 @@ TEST(BondTest, TheSeriesAndTheBondNameEachOther) {
       << "and the bond can't read its series either";
 }
 
+TEST(BondTest, ASeriesOfAnotherOwnerDoesNotAnswerForTheBond) {
+  // An account id is its creator's choice, and free again once its account ends: the id a bond names
+  // can come to hold a series somebody else made, naming the bond back. Whoever commits to that
+  // series would choose the tree a slash pays against, and when a commitment is missed (PG045).
+  Scene s;
+  s.w.accounts.erase(kSeries); // taken before the owner made its own, or after its rent ran out
+  series::Terms theirs = s.seriesTerms;
+  theirs.owner = kProver;
+  NewAccount account{
+      BuiltIn::SERIES, theirs.encode(), AccountIds::ID_RECYCLE, theirs.capacityNeeded(s.w.network.maxPledges), 0, 0};
+  ASSERT_EQ(s.w.make(kProver, kSeries, account), "");
+
+  // The stranger's series can't commit with the owner's bond: the series reads its bond on every
+  // commitment and refuses one of another owner.
+  const Tree own = Scene::tree({Leaf{std::string{'\x80', 'x'}, bytes32('x'), 1'000}});
+  s.w.now.slot = *theirs.endOf(0);
+  series::Commit c{own.root().hash, own.root().sum, own.depth(), 1, false};
+  EXPECT_TRUE(has(s.w.call(kProver, kSeries, series::M_COMMIT, c.encode()), "another owner"));
+
+  // So it lets period 0 go by and slashes for the miss: the bond refuses its series too.
+  const uint64_t graceEnd = *theirs.graceEndOf(0);
+  s.w.now.slot = graceEnd + 900;
+  s.w.finalized = graceEnd + 1;
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "another owner"));
+  EXPECT_EQ(s.w.balance(kProver), 1'000) << "no share";
+  EXPECT_EQ(s.w.state(kBond).held, kStake);
+  EXPECT_EQ(s.bondState().status, bond::Status::Open);
+  EXPECT_FALSE(s.w.accounts.count(kNew)) << "and no distribution over the stranger's tree";
+
+  // Nothing else of the bond's goes through that series either: the owner's own statements are not
+  // judged against it, and its final commitment releases nothing.
+  bond::Slash slash;
+  slash.fault = bond::Fault::Equivocation;
+  slash.first = s.statement(5, bytes32('a'));
+  slash.second = s.statement(5, bytes32('b'));
+  s.w.newIds = {kNew};
+  EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "another owner"));
+  EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "another owner"));
+}
+
 // --- the challenge ---
 
 std::string opening(const Statement& s, challenge::Kind kind = challenge::Kind::Included, std::string key = {},

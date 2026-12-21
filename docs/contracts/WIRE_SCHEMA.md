@@ -808,8 +808,9 @@ cover.
 u8 final (0 or 1)`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63. For the next period, judged by the slot of the block that
 includes it: refused before the period's end, after a final commitment, past the grace's end (missed: never again),
 and when `lastSequence` is below the last commitment's. With a bond, `depth` ≤ `log2 shardLeaves + 10` (the
-distribution's parameter, its default where the network sets none): the deepest tree a slash splits. With a bond, read when the commitment is late or the series
-has cover, the bond must be an account running the bond program whose terms name this series. With cover, `total` ≤ `coverRatio × held` and ≤ the
+distribution's parameter, its default where the network sets none): the deepest tree a settlement splits. With a bond,
+read on every commitment, the bond must be an account running the bond program whose terms name this series, whose
+`owner` is the series' and which is open (not slashed). With cover, `total` ≤ `coverRatio × held` and ≤ the
 sum of the pledged accounts' native balances (a negative one counts 0). Late with a bond, the call's `amount` must be
 at least the fee `⌈lateFee × held × min(t, periodSlots) × slotDuration / (10 000 × 86 400)⌉`, `t` the slots past the
 deadline; the fee goes to the fee account. The rest of `amount` goes back to the caller.
@@ -837,7 +838,10 @@ the creator is `owner`; the account's `onEnd` is the recycle account; `held` > 0
 `proverShare` ≤ `proverShareMax`; `releaseDelaySlots` from `⌈releaseDelayMinSeconds / slotDuration⌉` to 2⁴⁰;
 `checkWindowSlots` from `⌈checkWindowMinSeconds / slotDuration⌉` to 2⁴⁰; `rentPeriods` from `minRentPeriods` to
 100; `capacity` ≥ 113. The series and the bond name each other: a series' terms name the bond, the bond's the
-series, and each refuses the other otherwise when it reads it. A series commits only while its bond is open.
+series, and each refuses the other otherwise when it reads it. Each also refuses the other when their `owner`s
+differ ([PG045](../../projects/programs/DECISIONS.md#pg045--a-bond-answers-only-for-a-series-of-its-own-owner)): an
+id is its creator's choice and free again once its account ends, so naming alone doesn't say who made the account
+there. A series commits only while its bond is open.
 
 **Storage:** `"state"`, 92 bytes: `u8 status (0 open, 1 slashed, 2 released, 3 settled) ‖ u32 openChallenges ‖
 u32 openTimely ‖ u8 hasBad ‖ u64 badPeriod ‖ u8 hasBefore ‖ beforeBad (73 bytes, as the series' ring; zeros when

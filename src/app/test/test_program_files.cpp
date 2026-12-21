@@ -120,3 +120,17 @@ TEST(ProgramFilesTest, AnOwnersSayReadsBack) {
   EXPECT_TRUE(back.value().authorization.verify(back.value().publicKey).isOk());
   EXPECT_EQ(back.value().ids.keyFor(back.value().salt), say.authorization.key);
 }
+
+TEST(ProgramFilesTest, ABondIsMadeOnlyForTheOwnersSeriesAtTheIdItNames) {
+  prog::series::Terms terms;
+  terms.owner = 7;
+  terms.bond = 900;
+  auto id = program_files::bondIdFor(terms, 7, 0);
+  ASSERT_TRUE(id.isOk()) << id.error().message;
+  EXPECT_EQ(id.value(), 900u) << "the id the series names";
+  EXPECT_TRUE(program_files::bondIdFor(terms, 7, 900).isOk());
+  EXPECT_FALSE(program_files::bondIdFor(terms, 7, 901).isOk()) << "another id: the series wouldn't name it";
+  EXPECT_FALSE(program_files::bondIdFor(terms, 8, 0).isOk()) << "somebody else's series (PG045)";
+  terms.bond = 0;
+  EXPECT_FALSE(program_files::bondIdFor(terms, 7, 0).isOk()) << "a series with no bond";
+}

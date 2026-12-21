@@ -7,6 +7,7 @@
 #include "ledger/program/Bond.h"
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Owner.h"
+#include "ledger/program/Series.h"
 #include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
 
@@ -99,5 +100,11 @@ pp::Roe<prog::challenge::OwnerProof> readOwnerSay(const std::string& path);
 
 /** Bytes kept in a file as hex: a credit purpose opened, a consent. */
 pp::Roe<std::string> readHexFile(const std::string& path);
+
+/**
+ * The id of the bond `owner` makes for a series with `terms`, `requested` if one was asked (0: none): the series
+ * must be the owner's and name a bond, that one (PG045).
+ */
+pp::Roe<uint64_t> bondIdFor(const prog::series::Terms& terms, uint64_t owner, uint64_t requested);
 
 } // namespace program_files

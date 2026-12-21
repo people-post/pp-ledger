@@ -919,3 +919,40 @@ share of the slash; a watcher that checks for absent owners stays the follow-up 
 above the base's total (the same, as that is the stake); a late pool capped by a bond term under a network maximum
 (bounded, but the owner can always take that share back, so it protects only against a service at fault that doesn't
 bother).
+
+## PG045 — A bond answers only for a series of its own owner
+
+**Date:** 2026-12-20  
+**Status:** Accepted (Hongwei, 2026-12-21)  
+**Decision:** A bond reads the series its terms name only when that series' terms state the bond's `owner` as their
+own; otherwise `slash`, `challenge` and `release` are refused, as they are when the series names another bond. A
+series reads its bond (on every commitment) only when the bond's `owner` is the series'. The two are made in
+this order: the series, then the bond that names it, and `program bond create` refuses a bond whose series
+isn't there, doesn't name it or isn't the signer's.  
+**Rationale:** The series and the bond name each other by account id, and that was the only link either checked. An
+account id is its creator's choice, and it is free again once its account ends
+([PG021](#pg021--cover-is-pledged-by-the-accounts-that-give-it) says the same of a pledge). So the id a bond names
+could hold a series somebody else made: before the owner made its own, since a bond's creation checks the id's range
+and not what is there, or after the owner's series ended for its rent. That series names the bond back, and whoever
+commits to it chooses what the bond is slashed for and paid out over: it commits a tree of one leaf, its own, lets
+the next period go by, and slashes for the miss. As built, a stake of 10 000 at a 10 % share went 1 000 to the
+stranger as prover and 8 997 into a distribution over the stranger's root, and the owner could do nothing, since
+only the stranger's series could make the final commitment a release needs. A series is made by its owner
+(`checkCreate`), so its `owner` can't be another's: equal owners mean the bond's owner made the series.
+[PG038](#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check) caps the prover's share, but the rest
+would still follow the stranger's commitments. The same holds the other way: a bond somebody else made at the id a
+series names would give that series cover its owner never staked.  
+**Costs accepted:** A stranger can still take the id first. The bond then answers for nothing: it is neither slashed
+nor released, and its stake is recycled when it ends
+([PG029](#pg029--a-bonds-money-never-goes-back-to-its-owner-when-it-ends)). The stranger gains nothing and pays for
+an account; an owner avoids it by making the series first, as the L1 smoke does (a stranger who then takes the
+bond's id only makes the bond's creation fail, with nothing staked yet). Not solved here: (1) a bond is still
+accepted when no series is at the id, because `checkCreate` reads no account (`Creation` carries none); (2) an owner
+whose series ended can make a new, empty one at the id, and the bond answers for it, its old commitments gone: the
+bond's terms would have to bind the series' terms, a change of the bond's format; (3) a bond whose series is
+gone can't be slashed for equivocation or a miss.  
+**Alternatives rejected:** the bond's terms carrying a hash of the series' terms now (closes (2) too, but changes the
+bond's format; decide it with (1), before any network switches programs on); `checkCreate` reading accounts, to refuse a bond with no series (the
+host's surface at creation, wider than this gap needs, PG010; worth deciding with (2)); the series checking at its
+creation that the bond is its owner's (the bond isn't there yet); ids derived from their creator (closes every case
+of an id taken first, and changes a transaction that is built).

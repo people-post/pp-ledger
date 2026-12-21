@@ -494,4 +494,17 @@ pp::Roe<std::string> readHexFile(const std::string& path) {
   return bytes;
 }
 
+pp::Roe<uint64_t> bondIdFor(const prog::series::Terms& terms, uint64_t owner, uint64_t requested) {
+  if (terms.owner != owner) {
+    return pp::Error("the series is account " + std::to_string(terms.owner) + "'s, not the bond's owner's");
+  }
+  if (terms.bond == 0) {
+    return pp::Error("the series names no bond");
+  }
+  if (requested != 0 && requested != terms.bond) {
+    return pp::Error("the series names bond " + std::to_string(terms.bond) + ", not " + std::to_string(requested));
+  }
+  return terms.bond;
+}
+
 } // namespace program_files

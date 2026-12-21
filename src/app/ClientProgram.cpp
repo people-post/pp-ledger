@@ -239,8 +239,10 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   bond->require_subcommand(1);
   bondCreate_.cmd = bond->add_subcommand("create", "Make a bond account");
   addSendOptions(bondCreate_, "Its owner");
-  bondCreate_.cmd->add_option("--id", newId_, "Its account id (default: a random one)");
-  bondCreate_.cmd->add_option("--series", series_, "The series it answers for (make it naming this bond)")->required();
+  bondCreate_.cmd->add_option("--id", newId_, "Its account id (default: the one its series names)");
+  bondCreate_.cmd
+      ->add_option("--series", series_, "The series it answers for: made first, by the same owner, naming the bond")
+      ->required();
   bondCreate_.cmd
       ->add_option("--statement-key", statementKeys_, "A key the series' statements are signed with (repeat)")
       ->required();
@@ -822,6 +824,20 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     c.final = final_;
     call(series_, prog::BuiltIn::SERIES, prog::series::M_COMMIT, c.encode(), pay_, {});
   } else if (&send == &bondCreate_) {
+    // The series first, by the same owner, naming the bond: a bond whose series is somebody else's
+    // answers for nothing, and its stake can't come back (PG045).
+    auto seriesAccount = readProgramAccount(client, series_);
+    if (!seriesAccount) {
+      return fail(seriesAccount.error().message + ": make the series first, naming the bond");
+    }
+    auto seriesTerms = termsOf<prog::series::Terms>(seriesAccount.value(), prog::BuiltIn::SERIES, "series");
+    if (!seriesTerms) {
+      return fail("series " + std::to_string(series_) + ": " + seriesTerms.error().message);
+    }
+    auto bondId = bondIdFor(seriesTerms.value(), send.from, newId_);
+    if (!bondId) {
+      return fail("series " + std::to_string(series_) + ": " + bondId.error().message);
+    }
     prog::bond::Terms t;
     t.owner = send.from;
     t.series = series_;
@@ -854,7 +870,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     t.checkWindowSlots = slotsOf(checkWindowSeconds_ != 0 ? checkWindowSeconds_ : params.value().checkWindowMinSeconds,
                                  config.slotDuration);
     op::ProgramAccountSpec spec;
-    spec.id = newId;
+    spec.id = bondId.value();
     spec.program = prog::BuiltIn::BOND;
     spec.terms = t.encode();
     spec.capacity = prog::bond::capacityNeeded();

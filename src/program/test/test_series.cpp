@@ -335,6 +335,23 @@ TEST(SeriesTest, CoverBoundsATotalByTheBondAndThePledges) {
   EXPECT_EQ(host.commit(*t.endOf(1), commitment(2, 290)), "");
 }
 
+TEST(SeriesTest, ABondOfAnotherOwnerDoesNotBackTheSeries) {
+  // The id a series names can hold a bond somebody else made, naming the series back: its stake is
+  // not this owner's to lose, so the series commits with no such bond (PG045).
+  Terms t = terms(kBond);
+  t.coverRatio = 3;
+  FakeHost host(t);
+  host.pledges_ = {{kOwner, 250}};
+  bond::Terms theirs = bond::Terms::decode(host.bondAccount.terms).value();
+  theirs.owner = kOther;
+  host.bondAccount.terms = theirs.encode();
+  EXPECT_TRUE(has(host.commit(*t.endOf(0), commitment(1, 100)), "another owner"));
+  EXPECT_EQ(host.read().next, 0u);
+  theirs.owner = kOwner;
+  host.bondAccount.terms = theirs.encode();
+  EXPECT_EQ(host.commit(*t.endOf(0), commitment(1, 100)), "");
+}
+
 TEST(SeriesTest, WithABondATreeIsNoDeeperThanASettlementCanSplit) {
   // The owner states the depth, and nothing in the root contradicts it. A settlement splits the tree into
   // shards in one call, so a series that a bond answers for commits no tree deeper than that.
