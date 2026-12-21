@@ -17,8 +17,12 @@ namespace pp::ledger::program::bond {
 namespace {
 
 constexpr std::string_view kStateKey = "state";
-/** Status, the two counts, the bad period and the commitment before it, each with its flag. */
-constexpr uint64_t kStateBytes = 1 + 4 + 4 + 1 + 8 + 1 + series::Kept::BYTES;
+/**
+ * Status, the two counts, the bad period and the commitment before it, and the newest commitment at
+ * the slash, each with its flag.
+ */
+constexpr uint64_t kStateBytes = 1 + 4 + 4 + 1 + 8 + 1 + series::Kept::BYTES + 1 + series::Kept::BYTES;
+constexpr size_t kTermsHashBytes = 32;
 constexpr uint32_t kPartsPerWhole = 10'000;
 constexpr uint64_t kNative = AccountIds::ID_GENESIS;
 constexpr uint64_t kMaxSlots = uint64_t{1} << 40;
@@ -39,13 +43,13 @@ struct SeriesView {
   series::State state;
 };
 
-Roe<SeriesView> readSeries(Host& host, const Terms& t) {
-  auto account = host.readAccount(t.series);
+/** The series at `t.series`, as `account` reads, for bond `bondId`: the one its terms bind (PG045, PG046). */
+Roe<SeriesView> seriesOf(const Roe<AccountView>& account, const Terms& t, uint64_t bondId) {
   if (!account || !account.value().program || account.value().program->program != BuiltIn::SERIES) {
     return refused("The bond's series " + std::to_string(t.series) + " is not there");
   }
   auto terms = series::Terms::decode(account.value().program->terms);
-  if (!terms || terms.value().bond != host.self()) {
+  if (!terms || terms.value().bond != bondId) {
     return refused("Series " + std::to_string(t.series) + " names another bond");
   }
   // An id is its creator's choice, and free again once its account ends: whoever holds the id the
@@ -53,11 +57,19 @@ Roe<SeriesView> readSeries(Host& host, const Terms& t) {
   if (terms.value().owner != t.owner) {
     return refused("Series " + std::to_string(t.series) + " has another owner than the bond");
   }
+  // And it is the series the bond was made for: one made again at the id has other terms (PG046).
+  if (series::termsHash(account.value().program->terms) != t.seriesTerms) {
+    return refused("Series " + std::to_string(t.series) + " is not the one the bond was made for");
+  }
   auto state = series::State::read(terms.value(), *account.value().program);
   if (!state) {
     return refused(state.error().message);
   }
   return SeriesView{std::move(terms).value(), std::move(state).value()};
+}
+
+Roe<SeriesView> readSeries(Host& host, const Terms& t) {
+  return seriesOf(host.readAccount(t.series), t, host.self());
 }
 
 /** The commitment the series keeps for `period`, or none. */
@@ -305,6 +317,7 @@ std::string Terms::encode() const {
     out.lenBytes(key);
   }
   out.u8(faults).u32(proverShare).u64(payTo).u64(releaseDelaySlots).u32(rentPeriods).u64(checkWindowSlots);
+  out.raw(seriesTerms);
   return out.take();
 }
 
@@ -329,6 +342,7 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
   t.releaseDelaySlots = in.u64();
   t.rentPeriods = in.u32();
   t.checkWindowSlots = in.u64();
+  t.seriesTerms = in.raw(kTermsHashBytes);
   if (!in.done()) {
     return RoeErrorBase("A bond's terms do not read");
   }
@@ -363,8 +377,10 @@ ResultOrError<State, RoeErrorBase> State::read(const ProgramAccount& account) {
   const uint64_t badPeriod = in.u64();
   const uint8_t hasBefore = in.u8();
   const std::string before = in.raw(series::Kept::BYTES);
+  const uint8_t hasNewest = in.u8();
+  const std::string newest = in.raw(series::Kept::BYTES);
   if (!in.done() || status > static_cast<uint8_t>(Status::Settled) || hasBad > 1 || hasBefore > hasBad ||
-      state.openTimely > state.openChallenges) {
+      hasNewest > 1 || state.openTimely > state.openChallenges) {
     return RoeErrorBase("A bond's state does not read");
   }
   state.status = static_cast<Status>(status);
@@ -378,6 +394,13 @@ ResultOrError<State, RoeErrorBase> State::read(const ProgramAccount& account) {
     }
     state.beforeBad = std::move(kept).value();
   }
+  if (hasNewest == 1) {
+    auto kept = series::Kept::decode(newest);
+    if (!kept) {
+      return RoeErrorBase("A bond's state does not read");
+    }
+    state.newestAtSlash = std::move(kept).value();
+  }
   return state;
 }
 
@@ -386,6 +409,7 @@ std::string State::encode() const {
   out.u8(static_cast<uint8_t>(status)).u32(openChallenges).u32(openTimely);
   out.u8(badPeriod ? 1 : 0).u64(badPeriod.value_or(0));
   out.u8(beforeBad ? 1 : 0).raw(beforeBad ? beforeBad->encode() : std::string(series::Kept::BYTES, '\0'));
+  out.u8(newestAtSlash ? 1 : 0).raw(newestAtSlash ? newestAtSlash->encode() : std::string(series::Kept::BYTES, '\0'));
   return out.take();
 }
 
@@ -620,6 +644,13 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (t.series < AccountIds::ID_FIRST_USER || t.series >= AccountIds::ID_LIMIT) {
     return refused("A bond answers for a series account");
   }
+  // The series comes first, its owner's, naming this bond, with the terms the bond binds (PG045, PG046).
+  if (!creation.readAccount) {
+    return refused("A bond's creation reads its series, and nothing reads accounts here");
+  }
+  if (auto series = seriesOf(creation.readAccount(t.series), t, creation.accountId); !series) {
+    return series.error();
+  }
   if (t.faults == 0 || (t.faults & ~Terms::ALL_FAULTS) != 0) {
     return refused("A bond is slashed for at least one of the three faults, and no other");
   }
@@ -773,6 +804,11 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
   uint64_t share = 0;
   if (slashing) {
     state.status = Status::Slashed;
+    // The series commits no more: what `settle` needs of it is kept now, so a series gone later takes
+    // nothing with it (PG046). With no series to read, nothing was committed that a slash pays over.
+    if (auto series = readSeries(host, t); series && !series.value().state.kept.empty()) {
+      state.newestAtSlash = series.value().state.kept.back();
+    }
     share = mulDiv(account.held, t.proverShare, kPartsPerWhole, false).value_or(0);
   }
   if (auto wrote = writeState(host, state); !wrote) {
@@ -809,13 +845,10 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
   if (state.openTimely > 0) {
     return refused("The bond has " + std::to_string(state.openTimely) + " timely challenge(s) open");
   }
-  auto series = readSeries(host, t);
-  if (!series) {
-    return series.error();
-  }
-  const std::vector<series::Kept>& kept = series.value().state.kept;
-  if (!kept.empty()) {
-    const uint64_t windowEnd = kept.back().slot + t.checkWindowSlots;
+  // The newest commitment as the slash kept it: the series is not read (PG046).
+  const std::optional<series::Kept>& newest = state.newestAtSlash;
+  if (newest) {
+    const uint64_t windowEnd = newest->slot + t.checkWindowSlots;
     if (host.now().slot <= windowEnd) {
       return refused("The newest commitment's check window runs to slot " + std::to_string(windowEnd));
     }
@@ -826,8 +859,8 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
   std::optional<series::Kept> good;
   if (state.badPeriod) {
     good = state.beforeBad;
-  } else if (!kept.empty()) {
-    good = kept.back();
+  } else {
+    good = newest;
   }
   const uint64_t rest = account.held;
   state.status = Status::Settled;
@@ -1180,7 +1213,8 @@ Lines Program::describeTerms(std::string_view terms) const {
           {"The rest goes to", t.payTo == 0 ? "distributions over the last good commitment" : std::to_string(t.payTo)},
           {"Release delay (slots)", std::to_string(t.releaseDelaySlots)},
           {"Rent periods for each distribution", std::to_string(t.rentPeriods)},
-          {"Check window (slots)", std::to_string(t.checkWindowSlots)}};
+          {"Check window (slots)", std::to_string(t.checkWindowSlots)},
+          {"Series' terms (hash)", hexOf(t.seriesTerms)}};
 }
 
 Lines Program::describeCall(uint16_t method, std::string_view args) const {
@@ -1263,6 +1297,9 @@ Lines Program::describeState(const ProgramAccount& account) const {
     lines.emplace_back("Earliest period left unanswered", std::to_string(*st.badPeriod));
     lines.emplace_back("Last good commitment",
                        st.beforeBad ? "period " + std::to_string(st.beforeBad->period) : "none");
+  }
+  if (st.newestAtSlash) {
+    lines.emplace_back("Newest commitment at the slash", "period " + std::to_string(st.newestAtSlash->period));
   }
   return lines;
 }

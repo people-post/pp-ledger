@@ -49,6 +49,9 @@ struct Params {
   Lines describe() const;
 };
 
+/** A series' terms as a bond binds them (PG046): `H("pp-ledger/series-terms/v1" ‖ terms)`, 32 bytes. */
+std::string termsHash(std::string_view terms);
+
 /** Set at creation, never changed. Times are in slots: the creator converts seconds with `⌈s / slotDuration⌉`. */
 struct Terms {
   constexpr static uint8_t VERSION = 1;

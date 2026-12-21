@@ -80,16 +80,7 @@ struct Scene {
     w.user(AccountIds::ID_RECYCLE, 0);
     w.user(AccountIds::ID_FEE, 0);
 
-    bondTerms.owner = kOwner;
-    bondTerms.series = kSeries;
-    bondTerms.keys = {ownerKey.publicKey};
-    bondTerms.proverShare = 1'000; // 10 %
-    bondTerms.releaseDelaySlots = 720;
-    bondTerms.rentPeriods = 1;
-    bondTerms.checkWindowSlots = 720;
-    NewAccount bond{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
-    EXPECT_EQ(w.make(kOwner, kBond, bond), "");
-
+    // The series first, then the bond that binds its terms (PG045, PG046).
     seriesTerms.owner = kOwner;
     seriesTerms.startSlot = 100;
     seriesTerms.periodSlots = 100;
@@ -106,6 +97,17 @@ struct Scene {
                       0,
                       0};
     EXPECT_EQ(w.make(kOwner, kSeries, series), "");
+
+    bondTerms.owner = kOwner;
+    bondTerms.series = kSeries;
+    bondTerms.keys = {ownerKey.publicKey};
+    bondTerms.proverShare = 1'000; // 10 %
+    bondTerms.releaseDelaySlots = 720;
+    bondTerms.rentPeriods = 1;
+    bondTerms.checkWindowSlots = 720;
+    bondTerms.seriesTerms = series::termsHash(seriesTerms.encode());
+    NewAccount bond{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(), kStake, kStake};
+    EXPECT_EQ(w.make(kOwner, kBond, bond), "");
   }
 
   Statement statement(uint64_t sequence, const std::string& contentHash) const {
@@ -187,7 +189,9 @@ TEST(BondTest, CreationKeepsToTheNetworksBounds) {
     if (account.terms.empty()) {
       account.terms = t.encode();
     }
-    auto done = bond::Program().checkCreate(Creation{account, kNew, creator, true, s.w.now, s.w.network});
+    test::Frame reader(s.w, creator, creator, true, 0);
+    auto done = bond::Program().checkCreate(Creation{account, kBond, creator, true, s.w.now, s.w.network,
+                                                     [&reader](uint64_t id) { return reader.readAccount(id); }});
     return done ? std::string() : done.error().message;
   };
   EXPECT_EQ(check([](bond::Terms&, NewAccount&) {}), "");

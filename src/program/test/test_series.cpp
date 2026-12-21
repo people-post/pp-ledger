@@ -68,6 +68,7 @@ struct FakeHost : Host {
     named.owner = kOwner;
     named.series = kSeries;
     named.keys = {std::string(utl::kMlDsaPublicKeyBytes, 'k')};
+    named.seriesTerms = std::string(32, 't'); // the series doesn't check what the bond binds
     bondAccount.terms = named.encode();
   }
 
@@ -168,7 +169,7 @@ TEST(SeriesTest, CreationKeepsToTheNetworksBounds) {
     account.capacity = t.capacityNeeded(testNetwork().maxPledges);
     Now now;
     now.slot = slot;
-    auto done = Program().checkCreate(Creation{account, kSeries, creator, true, now, testNetwork()});
+    auto done = Program().checkCreate(Creation{account, kSeries, creator, true, now, testNetwork(), {}});
     return done ? std::string() : done.error().message;
   };
   EXPECT_EQ(check(terms()), "");
@@ -210,7 +211,7 @@ TEST(SeriesTest, CreationKeepsToTheNetworksBounds) {
   small.program = BuiltIn::SERIES;
   small.terms = terms().encode();
   small.capacity = terms().capacityNeeded(testNetwork().maxPledges) - 1;
-  EXPECT_FALSE(Program().checkCreate(Creation{small, kSeries, kOwner, true, {}, testNetwork()}).isOk());
+  EXPECT_FALSE(Program().checkCreate(Creation{small, kSeries, kOwner, true, {}, testNetwork(), {}}).isOk());
 }
 
 TEST(SeriesTest, TheLateFeeIsByTimeLate) {

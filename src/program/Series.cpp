@@ -12,6 +12,10 @@
 
 namespace pp::ledger::program::series {
 
+std::string termsHash(std::string_view terms) {
+  return taggedHash("pp-ledger/series-terms/v1", terms);
+}
+
 namespace {
 
 constexpr size_t kHashBytes = 32;

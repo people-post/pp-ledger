@@ -7,6 +7,7 @@
 #include "ledger/ledger/ProgramAccount.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -173,6 +174,8 @@ struct Creation {
   bool creatorIsSigner{true};
   Now now;
   Network network;
+  /** Any account, as the transaction has left it so far (`Host::readAccount`): read only (PG046). */
+  std::function<Roe<AccountView>(uint64_t accountId)> readAccount;
 };
 
 /**
