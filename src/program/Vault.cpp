@@ -213,6 +213,73 @@ Roe<void> recordPayout(Host& host, const Terms& t, State& state, const series::S
   return host.writeStorage(kStateKey, 0, state.encode());
 }
 
+/**
+ * A drain or a close over the last good commitment, of `period` counting `deposits` (none: nothing was
+ * good). Payouts of later periods are cancelled: their money is still in that tree's leaves. It keeps
+ * what it owes, the deposits that tree doesn't count (for refunds), and its own rent for `rentPeriods`
+ * from its balance above `held` first (PG047 (6), (9)). What is left is free for the distributions.
+ */
+Roe<uint64_t> cut(Host& host, const Terms& t, State& state, std::optional<uint64_t> period, uint64_t deposits,
+                  uint32_t rentPeriods, Phase phase) {
+  uint64_t owed = 0;
+  const uint64_t first = state.payouts > t.payoutsKept ? state.payouts - t.payoutsKept : 0;
+  for (uint64_t n = first; n < state.payouts; ++n) {
+    auto p = payoutAt(host.state(), t, state, n);
+    if (!p || p.value().status != PayoutStatus::Owed) {
+      continue;
+    }
+    Payout payout = p.value();
+    if (period && payout.period <= *period) {
+      owed = std::min(kMaxAmount, owed + payout.amount);
+      continue;
+    }
+    if (payout.deposit > 0) {
+      if (auto d = depositAt(host.state(), t, state, payout.deposit - 1); d) {
+        Deposit deposit = d.value();
+        deposit.returning -= std::min(deposit.returning, payout.amount);
+        if (auto wrote = writeDeposit(host, t, payout.deposit - 1, deposit); !wrote) {
+          return wrote.error();
+        }
+      }
+    }
+    payout.status = PayoutStatus::Cancelled;
+    if (auto wrote = writePayout(host, t, n, payout); !wrote) {
+      return wrote.error();
+    }
+  }
+  // A deposit the good tree doesn't count can't have been dropped: dropping waits for a commitment
+  // that counts it to stand the check window, which makes that commitment good.
+  uint64_t refunds = 0;
+  for (uint64_t n = deposits; n < state.deposits; ++n) {
+    if (auto d = depositAt(host.state(), t, state, n); d) {
+      refunds = std::min(kMaxAmount, refunds + (d.value().left - d.value().returning));
+    }
+  }
+  const uint64_t held = host.state().held;
+  const uint64_t keep = std::min(held, std::min(kMaxAmount, owed + refunds));
+  auto self = host.readAccount(host.self());
+  if (!self) {
+    return self.error();
+  }
+  const ProgramAccount& account = host.state();
+  auto rent = host.rentOf(NewAccount{account.program, account.terms, account.onEnd, account.capacity, 0, keep});
+  if (!rent) {
+    return rent.error();
+  }
+  const uint64_t needed = mulDiv(rent.value(), rentPeriods, 1, false).value_or(kMaxAmount);
+  const uint64_t above = series::rentBalanceOf(self.value());
+  const uint64_t fromHeld = needed > above ? std::min(needed - above, held - keep) : 0;
+  state.phase = phase;
+  state.refundFrom = deposits;
+  if (auto wrote = host.writeStorage(kStateKey, 0, state.encode()); !wrote) {
+    return wrote.error();
+  }
+  if (auto set = host.setHeld(keep); !set) {
+    return set.error();
+  }
+  return held - keep - fromHeld;
+}
+
 } // namespace
 
 std::string payoutPurpose(uint64_t vault, uint64_t amount, uint64_t destination) {
@@ -358,6 +425,47 @@ ResultOrError<RedirectArgs, RoeErrorBase> RedirectArgs::decode(std::string_view 
   a.signature = in.lenBytes(kMaxSignatureBytes);
   if (!in.done()) {
     return RoeErrorBase("A redirect does not read");
+  }
+  return a;
+}
+
+std::string DrainArgs::encode() const {
+  Writer out;
+  out.u8(VERSION).u8(hasGood ? 1 : 0).u64(period).u64(deposits);
+  return out.take();
+}
+
+ResultOrError<DrainArgs, RoeErrorBase> DrainArgs::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return RoeErrorBase("A drain of another version: update needed");
+  }
+  DrainArgs a;
+  const uint8_t hasGood = in.u8();
+  a.period = in.u64();
+  a.deposits = in.u64();
+  if (!in.done() || hasGood > 1) {
+    return RoeErrorBase("A drain does not read");
+  }
+  a.hasGood = hasGood == 1;
+  return a;
+}
+
+std::string RefundArgs::encode() const {
+  Writer out;
+  out.u8(VERSION).u64(deposit);
+  return out.take();
+}
+
+ResultOrError<RefundArgs, RoeErrorBase> RefundArgs::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return RoeErrorBase("A refund of another version: update needed");
+  }
+  RefundArgs a;
+  a.deposit = in.u64();
+  if (!in.done()) {
+    return RoeErrorBase("A refund does not read");
   }
   return a;
 }
@@ -519,6 +627,7 @@ ResultOrError<State, RoeErrorBase> State::read(const ProgramAccount& account) {
   s.deposits = in.u64();
   s.payouts = in.u64();
   const uint8_t phase = in.u8();
+  s.refundFrom = in.u64();
   if (!in.done() || phase > static_cast<uint8_t>(Phase::Closed)) {
     return RoeErrorBase("A vault's state does not read");
   }
@@ -528,7 +637,7 @@ ResultOrError<State, RoeErrorBase> State::read(const ProgramAccount& account) {
 
 std::string State::encode() const {
   Writer out;
-  out.u64(deposits).u64(payouts).u8(static_cast<uint8_t>(phase));
+  out.u64(deposits).u64(payouts).u8(static_cast<uint8_t>(phase)).u64(refundFrom);
   return out.take();
 }
 
@@ -606,6 +715,12 @@ Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) cons
       return pay(host, args);
     case M_REDIRECT:
       return redirect(host, args);
+    case M_DRAIN:
+      return drain(host, args);
+    case M_REFUND:
+      return refund(host, args);
+    case M_CLOSE:
+      return close(host, args);
     default:
       return refused("A vault has no method " + std::to_string(method));
   }
@@ -962,6 +1077,136 @@ Roe<void> Program::redirect(Host& host, std::string_view args) const {
   return writePayout(host, t, a.payout, payout);
 }
 
+Roe<void> Program::drain(Host& host, std::string_view args) const {
+  const ProgramAccount& account = host.state();
+  auto terms = Terms::decode(account.terms);
+  if (!terms) {
+    return refused(terms.error().message);
+  }
+  const Terms& t = terms.value();
+  if (host.caller() != t.bond) {
+    return refused("Only the vault's bond drains it, as it settles");
+  }
+  auto decoded = DrainArgs::decode(args);
+  if (!decoded) {
+    return refused(decoded.error().message);
+  }
+  const DrainArgs& a = decoded.value();
+  auto read = readState(account);
+  if (!read) {
+    return read.error();
+  }
+  State state = read.value();
+  if (state.phase != Phase::Open) {
+    return {}; // closed before the slash: what it held went out then
+  }
+  auto bond = readBond(host, t);
+  if (!bond) {
+    return bond.error();
+  }
+  auto free = cut(host, t, state, a.hasGood ? std::optional<uint64_t>(a.period) : std::nullopt, a.deposits,
+                  bond.value().terms.rentPeriods, Phase::Drained);
+  if (!free) {
+    return refused(free.error().message);
+  }
+  // The rest is the good tree's: the bond pays it into the distributions with what is left of its stake.
+  return free.value() > 0 ? host.transfer(t.bond, kNative, free.value()) : Roe<void>{};
+}
+
+Roe<void> Program::refund(Host& host, std::string_view args) const {
+  const ProgramAccount& account = host.state();
+  auto terms = Terms::decode(account.terms);
+  if (!terms) {
+    return refused(terms.error().message);
+  }
+  const Terms& t = terms.value();
+  auto decoded = RefundArgs::decode(args);
+  if (!decoded) {
+    return refused(decoded.error().message);
+  }
+  const uint64_t number = decoded.value().deposit;
+  auto read = readState(account);
+  if (!read) {
+    return read.error();
+  }
+  const State& state = read.value();
+  if (state.phase == Phase::Open) {
+    return refused("A deposit is refunded only once the vault is drained or closed");
+  }
+  if (number < state.refundFrom) {
+    return refused("Deposit " + std::to_string(number) + " was credited: its money is in the leaves");
+  }
+  auto d = depositAt(account, t, state, number);
+  if (!d) {
+    return refused(d.error().message);
+  }
+  Deposit deposit = d.value();
+  const uint64_t amount = deposit.left - deposit.returning;
+  if (amount == 0) {
+    return refused("Deposit " + std::to_string(number) + " has nothing left to refund");
+  }
+  deposit.left = deposit.returning;
+  if (auto wrote = writeDeposit(host, t, number, deposit); !wrote) {
+    return wrote;
+  }
+  if (account.held < amount) {
+    return refused("The vault holds less than deposit " + std::to_string(number) + " has left");
+  }
+  if (auto held = host.setHeld(account.held - amount); !held) {
+    return held;
+  }
+  return host.transfer(deposit.sender, kNative, amount);
+}
+
+Roe<void> Program::close(Host& host, std::string_view args) const {
+  const ProgramAccount& account = host.state();
+  auto terms = Terms::decode(account.terms);
+  if (!terms) {
+    return refused(terms.error().message);
+  }
+  const Terms& t = terms.value();
+  auto decoded = bond::Settlement::decode(args);
+  if (!decoded) {
+    return refused(decoded.error().message);
+  }
+  auto read = readState(account);
+  if (!read) {
+    return read.error();
+  }
+  State state = read.value();
+  auto live = readLive(host, t, state);
+  if (!live) {
+    return live.error();
+  }
+  const SeriesView& series = live.value().series;
+  const BondView& bond = live.value().bond;
+  if (!series.state.ended || series.state.kept.empty()) {
+    return refused("The vault's series has made no final commitment");
+  }
+  // The final commitment has stood the release delay and its check window, with nothing open against it.
+  const series::Kept& final = series.state.kept.back();
+  const uint64_t slot = host.now().slot;
+  const uint64_t wait = std::max(bond.terms.releaseDelaySlots, bond.terms.checkWindowSlots + 1);
+  if (slot < final.slot || slot - final.slot < wait) {
+    return refused("The vault closes from slot " + std::to_string(final.slot + wait));
+  }
+  if (bond.state.openChallenges > 0) {
+    return refused("The vault's bond has " + std::to_string(bond.state.openChallenges) + " challenge(s) open");
+  }
+  auto free = cut(host, t, state, final.period, final.deposits, bond.terms.rentPeriods, Phase::Closed);
+  if (!free) {
+    return refused(free.error().message);
+  }
+  if (free.value() == 0) {
+    return {};
+  }
+  // As a settlement over the final commitment, the vault making the distributions itself. Nothing pays the owner.
+  if (final.total == 0) {
+    return host.transfer(AccountIds::ID_RECYCLE, kNative, free.value());
+  }
+  return bond::distribute(host, bond.terms.rentPeriods, final, decoded.value().shards, free.value());
+}
+
 Lines Program::describeCall(uint16_t method, std::string_view args) const {
   if (method == M_DEPOSIT) {
     auto read = DepositArgs::decode(args);
@@ -997,6 +1242,26 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
       return {};
     }
     return {{"Method", "pay"}, {"Payout", std::to_string(read.value().payout)}};
+  }
+  if (method == M_DRAIN) {
+    auto read = DrainArgs::decode(args);
+    if (!read) {
+      return {};
+    }
+    const DrainArgs& a = read.value();
+    return {{"Method", "drain"},
+            {"Last good commitment", a.hasGood ? "period " + std::to_string(a.period) : "none"},
+            {"Deposits it counted", std::to_string(a.deposits)}};
+  }
+  if (method == M_REFUND) {
+    auto read = RefundArgs::decode(args);
+    if (!read) {
+      return {};
+    }
+    return {{"Method", "refund"}, {"Deposit", std::to_string(read.value().deposit)}};
+  }
+  if (method == M_CLOSE) {
+    return {{"Method", "close"}};
   }
   if (method == M_REDIRECT) {
     auto read = RedirectArgs::decode(args);
@@ -1083,10 +1348,14 @@ Lines Program::describeState(const ProgramAccount& account) const {
   }
   const State& s = read.value();
   const char* phase = s.phase == Phase::Open ? "open" : s.phase == Phase::Drained ? "drained" : "closed";
-  return {{"Phase", phase},
-          {"Deposits recorded", std::to_string(s.deposits)},
-          {"Payouts recorded", std::to_string(s.payouts)},
-          {"Held", std::to_string(account.held)}};
+  Lines lines{{"Phase", phase},
+              {"Deposits recorded", std::to_string(s.deposits)},
+              {"Payouts recorded", std::to_string(s.payouts)},
+              {"Held", std::to_string(account.held)}};
+  if (s.phase != Phase::Open) {
+    lines.emplace_back("Refunded from deposit", std::to_string(s.refundFrom));
+  }
+  return lines;
 }
 
 } // namespace pp::ledger::program::vault

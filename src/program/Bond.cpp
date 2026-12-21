@@ -276,13 +276,15 @@ Roe<void> countTimely(Host& host, const Terms& t, uint64_t period, bool opened) 
   return host.writeStorage(kTimelyKey, 0, timely.encode());
 }
 
+} // namespace
+
 /**
- * `rest` into distributions over `good` (§ 9.3, PG016): one over the whole tree when it fits a
+ * `rest` into distributions over `good` (§ 9.3, PG016), each with `rentPeriods` of rent: one over the whole tree when it fits a
  * shard, else one per non-empty node at the shard level, each given its rent for the bond's window
  * first and a pot pro rata to its sum. Too little to pay the rents: all of it to the recycle account,
  * as are what rounding leaves and, through their `onEnd`, what holders leave unclaimed (PG029).
  */
-Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const std::vector<Node>& shards,
+Roe<void> distribute(Host& host, uint32_t rentPeriods, const series::Kept& good, const std::vector<Node>& shards,
                      uint64_t rest) {
   auto shardParams = paramsOf<distribution::Params>(host.network(), BuiltIn::DISTRIBUTION);
   if (!shardParams) {
@@ -344,7 +346,7 @@ Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const
     if (!rent) {
       return rent.error();
     }
-    const auto window = mulDiv(rent.value(), t.rentPeriods, 1, false);
+    const auto window = mulDiv(rent.value(), rentPeriods, 1, false);
     if (!window || *window > kMaxAmount - rents) {
       return refused("The distributions' rent is out of range");
     }
@@ -370,8 +372,6 @@ Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const
   }
   return left == 0 ? Roe<void>{} : host.transfer(AccountIds::ID_RECYCLE, kNative, left); // rounding
 }
-
-} // namespace
 
 Roe<void> checkOpened(const series::State& state, const OpenedLeaf& l) {
   const auto kept = keptFor(state, l.period);
@@ -1129,13 +1129,42 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
   } else {
     good = newest;
   }
-  const uint64_t rest = account.held;
+  uint64_t rest = account.held;
   state.status = Status::Settled;
   if (auto wrote = writeState(host, state); !wrote) {
     return wrote;
   }
   if (auto freed = host.setHeld(0); !freed) {
     return freed;
+  }
+  if (t.vault != 0) {
+    // The vault gives up what the good tree's leaves hold: it keeps the payouts that tree covers, the
+    // deposits it doesn't count and its own rent, and pays the rest here (§ 9.6, PG047). One already
+    // gone holds nothing.
+    if (auto vaultAccount = host.readAccount(t.vault); vaultAccount && vaultAccount.value().program) {
+      const auto nativeNow = [&host]() -> Roe<uint64_t> {
+        auto self = host.readAccount(host.self());
+        if (!self) {
+          return self.error();
+        }
+        const auto it = self.value().wallet.mBalances.find(kNative);
+        return it == self.value().wallet.mBalances.end() || it->second < 0 ? uint64_t{0}
+                                                                           : static_cast<uint64_t>(it->second);
+      };
+      auto before = nativeNow();
+      if (!before) {
+        return before.error();
+      }
+      const vault::DrainArgs drain{good.has_value(), good ? good->period : 0, good ? good->deposits : 0};
+      if (auto drained = host.call(t.vault, vault::M_DRAIN, drain.encode(), 0); !drained) {
+        return drained;
+      }
+      auto after = nativeNow();
+      if (!after) {
+        return after.error();
+      }
+      rest += after.value() > before.value() ? after.value() - before.value() : 0;
+    }
   }
   if (rest == 0) {
     return {};
@@ -1149,7 +1178,7 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
   if (!good || good->total == 0) {
     return host.transfer(AccountIds::ID_RECYCLE, kNative, rest); // no tree to pay against
   }
-  return distribute(host, t, *good, decoded.value().shards, rest);
+  return distribute(host, t.rentPeriods, *good, decoded.value().shards, rest);
 }
 
 Roe<void> Program::release(Host& host) const {

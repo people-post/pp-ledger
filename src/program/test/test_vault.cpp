@@ -4,6 +4,7 @@
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Challenge.h"
+#include "ledger/program/Distribution.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Vault.h"
 
@@ -48,6 +49,7 @@ struct Scene {
     w.network.params[BuiltIn::BOND] = bond::Params{3600, 1, 3600, 1'000}.encode();
     w.network.params[BuiltIn::VAULT] = vault::Params{50}.encode();
     w.network.params[BuiltIn::CHALLENGE] = challenge::Params{100, 3600}.encode(); // an answer window of 720 slots
+    w.network.params[BuiltIn::DISTRIBUTION] = distribution::Params{}.encode();
     w.network.renewalSeconds = 86'400;
     w.network.networkId = "test-net";
     w.now.slot = 50;
@@ -114,7 +116,7 @@ TEST(VaultTest, TermsAndRecordsReadBackExactly) {
   other[0] = 2;
   EXPECT_TRUE(has(vault::Terms::decode(other).error().message, "update needed"));
   EXPECT_FALSE(vault::Terms::decode(t.encode() + "x").isOk());
-  EXPECT_EQ(vault::capacityNeeded(t), (16u + 5 + 17) + (16 + 8 + 8 * 64) + (16 + 7 + 4 * 65));
+  EXPECT_EQ(vault::capacityNeeded(t), (16u + 5 + 25) + (16 + 8 + 8 * 64) + (16 + 7 + 4 * 65));
 
   vault::Deposit d{kStranger, 70, 20, 123, std::string(32, 'r')};
   ASSERT_EQ(d.encode().size(), vault::Deposit::BYTES);
@@ -131,9 +133,10 @@ TEST(VaultTest, TermsAndRecordsReadBackExactly) {
 
   ProgramAccount account;
   EXPECT_EQ(vault::State::read(account).value().deposits, 0u) << "nothing recorded yet";
-  vault::State st{3, 1, vault::Phase::Drained};
+  vault::State st{3, 1, vault::Phase::Drained, 2};
   account.storage["state"] = st.encode();
   EXPECT_EQ(vault::State::read(account).value().phase, vault::Phase::Drained);
+  EXPECT_EQ(vault::State::read(account).value().refundFrom, 2u);
   account.storage["state"][16] = 3;
   EXPECT_FALSE(vault::State::read(account).isOk());
 
@@ -490,12 +493,12 @@ struct Paying : Scene {
                 1000 - auth.decrease};
   }
   /** Commits the next period at its end: a tree of `leaves`, counting the deposit. */
-  std::string commitTree(const std::vector<Leaf>& leaves, uint64_t lastSequence = 1) {
+  std::string commitTree(const std::vector<Leaf>& leaves, uint64_t lastSequence = 1, bool final = false) {
     tree = Tree::build(leaves).value();
     const auto read = series::State::read(seriesTerms, w.state(kSeries));
     w.now.slot = std::max(w.now.slot, *seriesTerms.endOf(read.value().next));
     return w.call(kOwner, kSeries, series::M_COMMIT,
-                  series::Commit{tree.root().hash, tree.root().sum, tree.depth(), lastSequence, false, 1}.encode());
+                  series::Commit{tree.root().hash, tree.root().sum, tree.depth(), lastSequence, final, 1}.encode());
   }
   /** Commits every period ending by `slot` on time, each a tree of `leaves`, and moves the clock to `slot`. */
   std::string commitUntil(uint64_t slot, const std::vector<Leaf>& leaves) {
@@ -736,6 +739,81 @@ TEST(VaultTest, NothingMovesBetweenTheSlashAndTheDrain) {
   s.w.accounts.erase(kSeries);
   ASSERT_EQ(s.pay(0), "");
   EXPECT_EQ(s.w.balance(kDest), 250);
+}
+
+constexpr uint64_t kShare = AccountIds::ID_FIRST_USER + 200;
+
+std::string refundArgs(uint64_t deposit) {
+  return vault::RefundArgs{deposit}.encode();
+}
+
+TEST(VaultTest, ASettlementDrainsTheVaultIntoTheDistributions) {
+  Paying s;
+  const challenge::OwnerProof p = s.proof(250);
+  ASSERT_EQ(s.commitTree({s.leaf(p.authorization)}), ""); // period 0 counts deposit 0
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "");
+  s.w.now.slot = 210;
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('b'), 500), "");
+  ASSERT_EQ(s.w.call(kOwner, kVault, vault::M_RETURN, vault::ReturnArgs{1, 100}.encode()), "");
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_REFUND, refundArgs(1)), "drained or closed"));
+  EXPECT_TRUE(
+      has(s.w.call(kStranger, kVault, vault::M_DRAIN, vault::DrainArgs{true, 0, 1}.encode()), "Only the vault's bond"));
+
+  // Period 1 is missed: the last good commitment is period 0's, which counted deposit 0.
+  const uint64_t graceEnd = *s.seriesTerms.graceEndOf(1);
+  s.w.now.slot = graceEnd + 10;
+  s.w.finalized = graceEnd + 1;
+  ASSERT_EQ(s.w.call(kStranger, kBond, bond::M_SLASH, missed()), "");
+  s.w.newIds = {kShare};
+  ASSERT_EQ(s.w.call(kStranger, kBond, bond::M_SETTLE, bond::Settlement{}.encode()), "");
+
+  // It keeps the withdrawal period 0 covers (250) and deposit 1, in no good tree (500); the return
+  // period 1 would have covered is cancelled. The other 750 went to the distribution over period 0.
+  const vault::State st = s.vaultState();
+  EXPECT_EQ(st.phase, vault::Phase::Drained);
+  EXPECT_EQ(st.refundFrom, 1u);
+  EXPECT_EQ(s.w.state(kVault).held, 750u);
+  EXPECT_EQ(s.payout(0).status, vault::PayoutStatus::Owed);
+  EXPECT_EQ(s.payout(1).status, vault::PayoutStatus::Cancelled);
+  EXPECT_GE(s.w.state(kShare).held, 750u);
+
+  // After the drain nothing reads the series.
+  s.w.accounts.erase(kSeries);
+  ASSERT_EQ(s.pay(0), "");
+  EXPECT_EQ(s.w.balance(kDest), 250);
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_REFUND, refundArgs(0)), "was credited"));
+  const int64_t before = s.w.balance(kStranger);
+  ASSERT_EQ(s.w.call(kOwner, kVault, vault::M_REFUND, refundArgs(1)), "");
+  EXPECT_EQ(s.w.balance(kStranger), before + 500) << "its sender's, whoever asks";
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_REFUND, refundArgs(1)), "nothing left"));
+  EXPECT_EQ(s.w.state(kVault).held, 0u);
+}
+
+TEST(VaultTest, ACloseAfterTheFinalCommitmentDistributesItself) {
+  Paying s;
+  const challenge::OwnerProof p = s.proof(250);
+  ASSERT_EQ(s.commitTree({s.leaf(p.authorization)}, 1, true), "");
+  const uint64_t final = s.w.now.slot;
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "");
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('b'), 500), "commits no more"));
+  EXPECT_TRUE(has(s.w.call(kOwner, kVault, vault::M_RETURN, vault::ReturnArgs{0, 100}.encode()), "commits no more"));
+
+  // The release delay (720) and the check window (720) both stood, and nothing open.
+  s.w.now.slot = final + 720;
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_CLOSE, bond::Settlement{}.encode()),
+                  "closes from slot " + std::to_string(final + 721)));
+  EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "not closed yet"));
+  s.w.now.slot = final + 721;
+  s.w.newIds = {kShare};
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_CLOSE, bond::Settlement{}.encode()), "");
+  EXPECT_EQ(s.vaultState().phase, vault::Phase::Closed);
+  EXPECT_EQ(s.w.state(kVault).held, 250u) << "the payout it owes";
+  EXPECT_EQ(s.w.state(kShare).held + s.w.state(kVault).held + s.w.balance(AccountIds::ID_RECYCLE), 1000u - 3)
+      << "the rest to the distribution over the final tree, less its rent";
+  ASSERT_EQ(s.pay(0), "");
+  EXPECT_EQ(s.w.balance(kDest), 250);
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_CLOSE, bond::Settlement{}.encode()), "drained or closed"));
+  ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "") << "the holders' money went out first";
 }
 
 } // namespace

@@ -223,6 +223,14 @@ struct OpenedLeaf {
   Path path;
 };
 
+/**
+ * `rest`, which the running account has above its `held`, into distributions over `good` (§ 9.3, PG016),
+ * each given `rentPeriods` of rent first; split at the shard level by `shards` for a deep tree. Too little
+ * for the rents: all of it to the recycle account.
+ */
+Roe<void> distribute(Host& host, uint32_t rentPeriods, const series::Kept& good, const std::vector<Node>& shards,
+                     uint64_t rest);
+
 /** An owned leaf, opened, in the commitment the series keeps for its period (its key, its path). */
 Roe<void> checkOpened(const series::State& state, const OpenedLeaf& leaf);
 

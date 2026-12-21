@@ -221,6 +221,31 @@ struct RedirectArgs {
   static ResultOrError<RedirectArgs, RoeErrorBase> decode(std::string_view bytes);
 };
 
+/**
+ * `drain`'s arguments, from its bond's `settle` (§ 9.6, PG047): the last good commitment's period and
+ * the deposits it counted, or none.
+ */
+struct DrainArgs {
+  constexpr static uint8_t VERSION = 1;
+
+  bool hasGood{false};
+  uint64_t period{0};
+  uint64_t deposits{0};
+
+  std::string encode() const;
+  static ResultOrError<DrainArgs, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** `refund`'s arguments. */
+struct RefundArgs {
+  constexpr static uint8_t VERSION = 1;
+
+  uint64_t deposit{0};
+
+  std::string encode() const;
+  static ResultOrError<RefundArgs, RoeErrorBase> decode(std::string_view bytes);
+};
+
 /** Where the vault is in its life. */
 enum class Phase : uint8_t {
   /** Taking deposits and paying payouts as they come due. */
@@ -233,12 +258,17 @@ enum class Phase : uint8_t {
 
 /** The vault's state, read from its account's `"state"`. */
 struct State {
-  constexpr static size_t BYTES = 8 + 8 + 1;
+  constexpr static size_t BYTES = 8 + 8 + 1 + 8;
 
   /** How many deposits and payouts it has recorded: the next of each takes this number. */
   uint64_t deposits{0};
   uint64_t payouts{0};
   Phase phase{Phase::Open};
+  /**
+   * Drained or closed: the deposits the last good commitment counted. Those from this number on are
+   * in no good tree, and are refunded (PG047 (9)).
+   */
+  uint64_t refundFrom{0};
 
   static ResultOrError<State, RoeErrorBase> read(const ProgramAccount& account);
   std::string encode() const;
@@ -285,6 +315,10 @@ private:
   Roe<void> giveBack(Host& host, std::string_view args) const;
   Roe<void> pay(Host& host, std::string_view args) const;
   Roe<void> redirect(Host& host, std::string_view args) const;
+  Roe<void> drain(Host& host, std::string_view args) const;
+  Roe<void> refund(Host& host, std::string_view args) const;
+  /** Its arguments are a bond's `Settlement`: the shard nodes of a deep final tree. */
+  Roe<void> close(Host& host, std::string_view args) const;
 };
 
 } // namespace pp::ledger::program::vault
