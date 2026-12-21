@@ -1,7 +1,9 @@
 # Programs — decisions
 
-Rationale for [DESIGN.md](DESIGN.md). An entry is **Accepted** where Hongwei agreed it and **Proposed** where it waits.
-When a part ships, promote it into `docs/contracts/` and mark the entry **superseded by** that doc.
+Rationale for the programs. An entry is **Accepted** where Hongwei agreed it and **Proposed** where it waits. Every
+entry here is built and promoted (pg7): what the rule is lives in [PROGRAMS.md](../../docs/contracts/PROGRAMS.md)
+and [WIRE_SCHEMA § Programs](../../docs/contracts/WIRE_SCHEMA.md#programs-records-24-and-25), which supersede the
+entries' wording; where an entry and those docs differ, the docs are right. The entries stay for why.
 
 ## PG001 — Generic programs, two users each
 
@@ -1048,7 +1050,7 @@ bound reaches that far with a vault, or `release` closes the vault.
 **Decision:** How the vault ([PG035](#pg035--a-vault-holds-money-that-leaves-only-as-its-owners-ask)) fits the series
 and bond as [PG045](#pg045--a-bond-answers-only-for-a-series-of-its-own-owner) and
 [PG046](#pg046--a-bond-is-bound-to-its-series-terms-and-its-series-lives-through-every-window) left them (1–6, 9), and two
-amendments to PG035's design in [§ 9.6](DESIGN.md#96-vault) (7, 8).
+amendments to PG035's design in [§ 9.6](../../docs/contracts/PROGRAMS.md#96-vault) (7, 8).
 
 1. **The series and the bond both name the vault.** The series' terms gain `vault` (0 for none). With one, the series
    has a bond and no cover ratio: the vault is its cover. The bond's terms gain `vault` too, and its creation refuses

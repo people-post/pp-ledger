@@ -1,6 +1,6 @@
 # Programs — phases
 
-Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DESIGN.md](DESIGN.md).
+Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [PROGRAMS.md](../../docs/contracts/PROGRAMS.md).
 
 - [x] **pg0** Design: program accounts, two transactions, host functions, effects, rent, the shared formats, the four
   programs (this folder)
@@ -39,7 +39,9 @@ Ordering only; status lives in [CURRENT_STATE.md](CURRENT_STATE.md). Design: [DE
   by a vault; `drain` from `settle`, refunds and close; pp-client commands; a chain test of a deposit credited,
   withdrawn and paid; the L1 smoke gains a vault, a deposit and a return (a withdrawal waits for a commitment and a
   payment for a check window: the chain tests')
-- [ ] **pg7** Docs: WIRE_SCHEMA sections, this project closed into `docs/contracts/`
+- [x] **pg7** Docs: the design checked against the code and promoted to
+  [docs/contracts/PROGRAMS.md](../../docs/contracts/PROGRAMS.md), the bytes in WIRE_SCHEMA § Programs; the series'
+  `pledge` and `unpledge` (PG021's pledge had no method that set it), with a chain test and pp-client commands
 - [ ] **pg8** Switching on, per network: a `lib-v*` release with the rules, the hosts running the network's nodes take
   it and release to them, then a `T_CONFIG` switches the first program on at an epoch. Until then, types 24 and 25
   are refused, so nodes on mixed versions never fork. **No program is switched on, on any network people use, before pg5
