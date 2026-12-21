@@ -457,9 +457,9 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
       return refused("A commitment of period " + std::to_string(state.next) +
                      " counts every deposit final before it: " + std::to_string(due.value()) + " at least");
     }
-    // The vault is its cover: the money behind its total is held there, less the payouts it owes whose
-    // debits are already out of the tree (§ 9.6).
-    const uint64_t owed = vault::owedThrough(vaultAccount, vaultTerms.value(), vaultState.value(), c.lastSequence);
+    // The vault is its cover: the money behind its total is held there, less the payouts it owes, whose
+    // debits are already out of the tree or whose deposits are going back (§ 9.6).
+    const uint64_t owed = vault::owed(vaultAccount, vaultTerms.value(), vaultState.value());
     const uint64_t backing = vaultAccount.held > owed ? vaultAccount.held - owed : 0;
     if (c.total > backing) {
       return refused("A total of " + std::to_string(c.total) + " passes the " + std::to_string(backing) +

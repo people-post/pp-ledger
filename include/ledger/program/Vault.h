@@ -1,7 +1,11 @@
 #ifndef PP_LEDGER_PROGRAM_VAULT_H
 #define PP_LEDGER_PROGRAM_VAULT_H
 
+#include "ledger/program/Challenge.h"
+#include "ledger/program/Owner.h"
 #include "ledger/program/Program.h"
+#include "ledger/program/Statement.h"
+#include "ledger/program/Tree.h"
 
 #include <cstdint>
 #include <string>
@@ -112,16 +116,17 @@ enum class PayoutStatus : uint8_t {
 
 /** A payout as the vault records it, numbered in order from 0: a withdrawal, or a deposit's return. */
 struct Payout {
-  constexpr static size_t BYTES = 1 + 8 + 8 + 8 + 32 + 8 + 8;
+  constexpr static size_t BYTES = 1 + 8 + 8 + 32 + 8 + 8;
 
   PayoutStatus status{PayoutStatus::None};
-  /** The statement sequence that covers it: a commitment at or past it shows its debit. */
-  uint64_t sequence{0};
   uint64_t amount{0};
   uint64_t destination{0};
-  /** 32 bytes: the debit it pays, `H(key ‖ prevDebited)`; zeros for a return. */
+  /** 32 bytes: the debit it pays, `debitOf(key, prevDebited)`; zeros for a return. */
   std::string debit;
-  /** The debit's period: its record stays until that period leaves the series' ring. */
+  /**
+   * The period whose commitment covers it: a withdrawal's, its debit's (its record stays, once paid,
+   * until that period leaves the series' ring); a return's, the next the series commits after it.
+   */
   uint64_t period{0};
   /** A return's deposit number plus one; 0 for a withdrawal. */
   uint64_t deposit{0};
@@ -129,6 +134,91 @@ struct Payout {
   bool operator==(const Payout& other) const = default;
   std::string encode() const;
   static ResultOrError<Payout, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** `H("pp-ledger/payout/v1" ‖ u64 vault ‖ u64 amount ‖ u64 destination)`: a withdrawal's authorization purpose. */
+std::string payoutPurpose(uint64_t vault, uint64_t amount, uint64_t destination);
+/** `H("pp-ledger/payout-debit/v1" ‖ LenBytes key ‖ u64 prevDebited)`: the debit a withdrawal pays. */
+std::string debitOf(std::string_view key, uint64_t prevDebited);
+/**
+ * What a leaf's owner signs to re-point its owed payout from `from` to `to`:
+ * `"pp-ledger:payout-redirect" ‖ 00 ‖ u8 1 ‖ u64 vault ‖ LenBytes key ‖ u64 prevDebited ‖ u64 from ‖ u64 to`.
+ */
+std::string redirectBytes(uint64_t vault, std::string_view key, uint64_t prevDebited, uint64_t from, uint64_t to);
+
+/**
+ * `withdraw`'s arguments (§ 9.6): the owner's authorization with its say, the payout, and the proof its
+ * leaf was lowered by it, a debit statement or the leaf in its period's commitment.
+ */
+struct WithdrawArgs {
+  constexpr static uint8_t VERSION = 1;
+
+  enum class Proof : uint8_t {
+    /** A statement by one of the bond's keys naming the leaf, `debited` and `lastAuth` the authorization's (PG040). */
+    Statement = 1,
+    /** The leaf in its period's commitment, `debited` and `lastAuth` the same, with its path. */
+    Leaf = 2,
+  };
+
+  /** Its key, salt and ids rebuild the claimable leaf the authorization lowers. */
+  challenge::OwnerProof owner;
+  uint64_t amount{0};
+  uint64_t destination{0};
+  Proof proof{Proof::Statement};
+  /** The leaf's amount after the debit, as the statement or the commitment shows it. */
+  uint64_t leafAmount{0};
+  /** `Statement`: the statement and the service's 32 bytes it names. */
+  Statement statement;
+  std::string other;
+  /** `Leaf`: its period and its content opened, with its path. */
+  uint64_t period{0};
+  uint64_t creditedBefore{0};
+  owned::ListOpening credits;
+  std::string content;
+  Path path;
+
+  std::string encode() const;
+  static ResultOrError<WithdrawArgs, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** `return`'s arguments: up to a deposit's amount left, back to its sender. */
+struct ReturnArgs {
+  constexpr static uint8_t VERSION = 1;
+
+  uint64_t deposit{0};
+  uint64_t amount{0};
+
+  std::string encode() const;
+  static ResultOrError<ReturnArgs, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** `pay`'s arguments. */
+struct PayArgs {
+  constexpr static uint8_t VERSION = 1;
+
+  uint64_t payout{0};
+
+  std::string encode() const;
+  static ResultOrError<PayArgs, RoeErrorBase> decode(std::string_view bytes);
+};
+
+/** `redirect`'s arguments: an owed withdrawal re-pointed by its leaf's owner. */
+struct RedirectArgs {
+  constexpr static uint8_t VERSION = 1;
+
+  uint64_t payout{0};
+  uint64_t destination{0};
+  /** The debit it pays: its leaf's key and `prevDebited`. */
+  std::string key;
+  uint64_t prevDebited{0};
+  /** The owner's key (raw ML-DSA-65), the salt and ids that rebuild `key`, and its signature over `redirectBytes`. */
+  std::string publicKey;
+  std::string salt;
+  owned::Ids ids;
+  std::string signature;
+
+  std::string encode() const;
+  static ResultOrError<RedirectArgs, RoeErrorBase> decode(std::string_view bytes);
 };
 
 /** Where the vault is in its life. */
@@ -164,10 +254,11 @@ ResultOrError<Deposit, RoeErrorBase> depositAt(const ProgramAccount& account, co
 ResultOrError<Payout, RoeErrorBase> payoutAt(const ProgramAccount& account, const Terms& terms, const State& state,
                                              uint64_t number);
 /**
- * What the vault owes in payouts a commitment through `sequence` covers: their debits are out of its
- * tree, so its cover is the vault's `held` less these (§ 9.6).
+ * What the vault owes in payouts. Each is covered by a period committed or the next to commit: a
+ * withdrawal's debit is out of the tree and a return's deposit is going back, so a commitment's cover
+ * is the vault's `held` less all of them (§ 9.6).
  */
-uint64_t owedThrough(const ProgramAccount& account, const Terms& terms, const State& state, uint64_t sequence);
+uint64_t owed(const ProgramAccount& account, const Terms& terms, const State& state);
 /**
  * The fewest deposits a commitment of a period starting at `periodStart` counts (PG047 (9)): every one
  * final before that period starts, `finalitySlots` after its own slot. `from` is a count already
@@ -190,6 +281,10 @@ public:
 
 private:
   Roe<void> deposit(Host& host, std::string_view args) const;
+  Roe<void> withdraw(Host& host, std::string_view args) const;
+  Roe<void> giveBack(Host& host, std::string_view args) const;
+  Roe<void> pay(Host& host, std::string_view args) const;
+  Roe<void> redirect(Host& host, std::string_view args) const;
 };
 
 } // namespace pp::ledger::program::vault

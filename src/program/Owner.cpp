@@ -396,13 +396,13 @@ constexpr uint8_t kConsentOwn = 1;
 constexpr uint8_t kConsentDelegated = 2;
 constexpr uint64_t kMaxSignatureBytes = 1 + 4096;
 
+} // namespace
+
 bool verifyTyped(const std::string& publicKey, const std::string& bytes, const std::string& signature) {
   return publicKey.size() == utl::kMlDsaPublicKeyBytes && !signature.empty() &&
          static_cast<uint8_t>(signature[0]) == Authorization::ALG_ML_DSA_65 &&
          utl::mlDsaVerify(publicKey, bytes, signature.substr(1));
 }
-
-} // namespace
 
 ResultOrError<std::string, RoeErrorBase> signTyped(const std::string& secretKey, const std::string& bytes) {
   auto signedWith = utl::mlDsaSign(secretKey, bytes);

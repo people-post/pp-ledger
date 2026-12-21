@@ -117,6 +117,18 @@ ResultOrError<std::optional<OwnerProof>, RoeErrorBase> readOwner(Reader& in) {
 
 } // namespace
 
+std::string OwnerProof::encode() const {
+  return proofBytes(*this);
+}
+
+ResultOrError<OwnerProof, RoeErrorBase> OwnerProof::decode(std::string_view bytes) {
+  return readProof(bytes);
+}
+
+uint64_t OwnerProof::maxBytes() {
+  return kMaxProofBytes;
+}
+
 std::string Opening::encode() const {
   Writer out;
   out.u8(VERSION).u8(static_cast<uint8_t>(kind));

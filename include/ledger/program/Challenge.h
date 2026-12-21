@@ -67,6 +67,12 @@ struct OwnerProof {
   std::string publicKey;
   std::string salt;
   owned::Ids ids;
+
+  /** `LenBytes authorization ‖ LenBytes publicKey ‖ Bytes32 salt ‖ LenBytes ids`. */
+  std::string encode() const;
+  static ResultOrError<OwnerProof, RoeErrorBase> decode(std::string_view bytes);
+  /** The most bytes one encodes to, for a record that carries one as `LenBytes`. */
+  static uint64_t maxBytes();
 };
 
 /** What a challenge says, as its challenger asks the bond. */

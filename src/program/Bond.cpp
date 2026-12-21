@@ -85,29 +85,6 @@ std::optional<series::Kept> keptFor(const series::State& state, uint64_t period)
   return std::nullopt;
 }
 
-/** An owned leaf, opened, in the commitment the series keeps for its period, under `key`. */
-Roe<void> checkOpened(const series::State& state, const OpenedLeaf& l) {
-  const auto kept = keptFor(state, l.period);
-  if (!kept) {
-    return refused("Period " + std::to_string(l.period) + " is not one the series keeps");
-  }
-  auto list = l.credits.root();
-  if (!list) {
-    return refused(list.error().message);
-  }
-  const Leaf leaf{l.key, owned::contentHash(l.debited, l.lastAuth, l.creditedBefore, list.value().hash, l.content),
-                  l.amount};
-  if (l.lastAuth.size() != 32 || l.content.size() != 32 || !leaf.check() || !leaf.owned()) {
-    return refused("The leaf is not an owned leaf that reads");
-  }
-  auto root = l.path.rootFrom(leaf);
-  if (l.path.siblings.size() != kept->depth || !root || root.value().hash != kept->root ||
-      root.value().sum != kept->total) {
-    return refused("The leaf is not in period " + std::to_string(l.period) + "'s commitment");
-  }
-  return {};
-}
-
 /**
  * An equivocation's proof (§ 9.3): two contents for one sequence; or, of an owned leaf (PG033, PG039),
  * `debited` going down between two statements or two committed leaves, a leaf breaking the sum rule,
@@ -395,6 +372,28 @@ Roe<void> distribute(Host& host, const Terms& t, const series::Kept& good, const
 }
 
 } // namespace
+
+Roe<void> checkOpened(const series::State& state, const OpenedLeaf& l) {
+  const auto kept = keptFor(state, l.period);
+  if (!kept) {
+    return refused("Period " + std::to_string(l.period) + " is not one the series keeps");
+  }
+  auto list = l.credits.root();
+  if (!list) {
+    return refused(list.error().message);
+  }
+  const Leaf leaf{l.key, owned::contentHash(l.debited, l.lastAuth, l.creditedBefore, list.value().hash, l.content),
+                  l.amount};
+  if (l.lastAuth.size() != 32 || l.content.size() != 32 || !leaf.check() || !leaf.owned()) {
+    return refused("The leaf is not an owned leaf that reads");
+  }
+  auto root = l.path.rootFrom(leaf);
+  if (l.path.siblings.size() != kept->depth || !root || root.value().hash != kept->root ||
+      root.value().sum != kept->total) {
+    return refused("The leaf is not in period " + std::to_string(l.period) + "'s commitment");
+  }
+  return {};
+}
 
 std::string Terms::encode() const {
   Writer out;

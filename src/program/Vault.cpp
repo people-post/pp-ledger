@@ -1,5 +1,6 @@
 #include "ledger/program/Vault.h"
 
+#include "ledger/common/Utilities.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Bytes.h"
@@ -13,6 +14,13 @@ namespace pp::ledger::program::vault {
 namespace {
 
 constexpr size_t kHashBytes = 32;
+constexpr uint64_t kNative = AccountIds::ID_GENESIS;
+constexpr uint64_t kMaxStatementBytes = 16 * 1024;
+constexpr uint64_t kMaxIdsBytes = 1 + 32 + 32 + 8;
+constexpr uint64_t kMaxSignatureBytes = 1 + 4096;
+/** A credit list opened one level: at most its one entry, with a key past any credit id. */
+constexpr uint64_t kMaxListOpeningBytes = 2 * (32 + 8) + 1 + 4 + Leaf::MAX_KEY_BYTES;
+constexpr std::string_view kRedirectDomain = "pp-ledger:payout-redirect";
 constexpr std::string_view kStateKey = "state";
 constexpr std::string_view kDepositsKey = "deposits";
 constexpr std::string_view kPayoutsKey = "payouts";
@@ -128,7 +136,231 @@ Roe<void> checkDroppable(const Deposit& d, uint64_t number, const SeriesView& se
   return {};
 }
 
+/** The series and the bond as a payout reads them: the vault open, its bond not slashed (PG047 (4)). */
+struct Live {
+  SeriesView series;
+  BondView bond;
+};
+
+Roe<Live> readLive(Host& host, const Terms& t, const State& state) {
+  if (state.phase != Phase::Open) {
+    return refused("The vault was drained or closed");
+  }
+  auto bond = readBond(host, t);
+  if (!bond) {
+    return bond.error();
+  }
+  if (bond.value().state.status != bond::Status::Open) {
+    return refused("The vault's bond was slashed: nothing moves until its settlement drains the vault");
+  }
+  auto series = readSeries(host, t);
+  if (!series) {
+    return series.error();
+  }
+  return Live{std::move(series).value(), std::move(bond).value()};
+}
+
+/**
+ * The commitment statement `sequence` falls in: the oldest kept whose `lastSequence` reaches it. One a
+ * dropped commitment covered gives none, as does one not committed yet; `dropped` tells which.
+ */
+std::optional<series::Kept> coveringOf(const series::State& s, uint64_t sequence, bool* dropped) {
+  *dropped = !s.kept.empty() && s.kept.front().period > 0 && sequence <= s.floor;
+  if (*dropped) {
+    return std::nullopt;
+  }
+  for (const series::Kept& k : s.kept) {
+    if (k.lastSequence >= sequence) {
+      return k;
+    }
+  }
+  return std::nullopt;
+}
+
+Roe<void> writeDeposit(Host& host, const Terms& t, uint64_t number, const Deposit& d) {
+  return host.writeStorage(kDepositsKey, (number % t.depositsKept) * Deposit::BYTES, d.encode());
+}
+
+Roe<void> writePayout(Host& host, const Terms& t, uint64_t number, const Payout& p) {
+  return host.writeStorage(kPayoutsKey, (number % t.payoutsKept) * Payout::BYTES, p.encode());
+}
+
+/**
+ * Records payout `p` as the next, the ring dropping its oldest only once nothing can still name it: paid
+ * or cancelled, and a withdrawal's period gone from the series' ring, so no proof of its debit is left
+ * to withdraw it twice with (§ 9.6).
+ */
+Roe<void> recordPayout(Host& host, const Terms& t, State& state, const series::State& series, const Payout& p) {
+  const uint64_t number = state.payouts;
+  if (number >= t.payoutsKept) {
+    const uint64_t oldest = number - t.payoutsKept;
+    auto old = payoutAt(host.state(), t, state, oldest);
+    if (!old) {
+      return refused(old.error().message);
+    }
+    if (old.value().status == PayoutStatus::Owed) {
+      return refused("The payout ring is full: payout " + std::to_string(oldest) + " is still owed");
+    }
+    if (old.value().deposit == 0 && !series.kept.empty() && old.value().period >= series.kept.front().period) {
+      return refused("The payout ring is full: payout " + std::to_string(oldest) + "'s period " +
+                     std::to_string(old.value().period) + " is still in the series' ring");
+    }
+  }
+  if (auto wrote = writePayout(host, t, number, p); !wrote) {
+    return wrote;
+  }
+  state.payouts = number + 1;
+  return host.writeStorage(kStateKey, 0, state.encode());
+}
+
 } // namespace
+
+std::string payoutPurpose(uint64_t vault, uint64_t amount, uint64_t destination) {
+  Writer out;
+  out.u64(vault).u64(amount).u64(destination);
+  return taggedHash("pp-ledger/payout/v1", out.take());
+}
+
+std::string debitOf(std::string_view key, uint64_t prevDebited) {
+  Writer out;
+  out.lenBytes(key).u64(prevDebited);
+  return taggedHash("pp-ledger/payout-debit/v1", out.take());
+}
+
+std::string redirectBytes(uint64_t vault, std::string_view key, uint64_t prevDebited, uint64_t from, uint64_t to) {
+  Writer out;
+  out.raw(kRedirectDomain).u8(0).u8(1).u64(vault).lenBytes(key).u64(prevDebited).u64(from).u64(to);
+  return out.take();
+}
+
+std::string WithdrawArgs::encode() const {
+  Writer out;
+  out.u8(VERSION).lenBytes(owner.encode()).u64(amount).u64(destination).u8(static_cast<uint8_t>(proof));
+  out.u64(leafAmount);
+  if (proof == Proof::Statement) {
+    out.lenBytes(statement.encode()).raw(other);
+  } else {
+    out.u64(period).u64(creditedBefore).lenBytes(credits.encode()).raw(content).raw(path.encode());
+  }
+  return out.take();
+}
+
+ResultOrError<WithdrawArgs, RoeErrorBase> WithdrawArgs::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return RoeErrorBase("A withdrawal of another version: update needed");
+  }
+  WithdrawArgs a;
+  auto owner = challenge::OwnerProof::decode(in.lenBytes(challenge::OwnerProof::maxBytes()));
+  if (!owner) {
+    return RoeErrorBase("A withdrawal's authorization does not read: " + owner.error().message);
+  }
+  a.owner = std::move(owner).value();
+  a.amount = in.u64();
+  a.destination = in.u64();
+  const uint8_t proof = in.u8();
+  a.leafAmount = in.u64();
+  if (proof == static_cast<uint8_t>(Proof::Statement)) {
+    a.proof = Proof::Statement;
+    auto statement = Statement::decode(in.lenBytes(kMaxStatementBytes));
+    if (!statement) {
+      return RoeErrorBase("A withdrawal's statement does not read: " + statement.error().message);
+    }
+    a.statement = std::move(statement).value();
+    a.other = in.raw(kHashBytes);
+  } else if (proof == static_cast<uint8_t>(Proof::Leaf)) {
+    a.proof = Proof::Leaf;
+    a.period = in.u64();
+    a.creditedBefore = in.u64();
+    auto credits = owned::ListOpening::decode(in.lenBytes(kMaxListOpeningBytes));
+    if (!credits) {
+      return RoeErrorBase("A withdrawal's credit list does not read: " + credits.error().message);
+    }
+    a.credits = std::move(credits).value();
+    a.content = in.raw(kHashBytes);
+    auto path = Path::read(in);
+    if (!path) {
+      return path.error();
+    }
+    a.path = std::move(path).value();
+  } else {
+    return RoeErrorBase("A withdrawal's proof is of no form this version knows");
+  }
+  if (!in.done()) {
+    return RoeErrorBase("A withdrawal does not read");
+  }
+  return a;
+}
+
+std::string ReturnArgs::encode() const {
+  Writer out;
+  out.u8(VERSION).u64(deposit).u64(amount);
+  return out.take();
+}
+
+ResultOrError<ReturnArgs, RoeErrorBase> ReturnArgs::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return RoeErrorBase("A return of another version: update needed");
+  }
+  ReturnArgs a;
+  a.deposit = in.u64();
+  a.amount = in.u64();
+  if (!in.done()) {
+    return RoeErrorBase("A return does not read");
+  }
+  return a;
+}
+
+std::string PayArgs::encode() const {
+  Writer out;
+  out.u8(VERSION).u64(payout);
+  return out.take();
+}
+
+ResultOrError<PayArgs, RoeErrorBase> PayArgs::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return RoeErrorBase("A payment of another version: update needed");
+  }
+  PayArgs a;
+  a.payout = in.u64();
+  if (!in.done()) {
+    return RoeErrorBase("A payment does not read");
+  }
+  return a;
+}
+
+std::string RedirectArgs::encode() const {
+  Writer out;
+  out.u8(VERSION).u64(payout).u64(destination).lenBytes(key).u64(prevDebited).lenBytes(publicKey).raw(salt);
+  out.lenBytes(ids.encode()).lenBytes(signature);
+  return out.take();
+}
+
+ResultOrError<RedirectArgs, RoeErrorBase> RedirectArgs::decode(std::string_view bytes) {
+  Reader in(bytes);
+  if (in.u8() != VERSION) {
+    return RoeErrorBase("A redirect of another version: update needed");
+  }
+  RedirectArgs a;
+  a.payout = in.u64();
+  a.destination = in.u64();
+  a.key = in.lenBytes(Leaf::MAX_KEY_BYTES);
+  a.prevDebited = in.u64();
+  a.publicKey = in.lenBytes(utl::kMlDsaPublicKeyBytes);
+  a.salt = in.raw(kHashBytes);
+  auto ids = owned::Ids::decode(in.lenBytes(kMaxIdsBytes));
+  if (!ids) {
+    return ids.error();
+  }
+  a.ids = std::move(ids).value();
+  a.signature = in.lenBytes(kMaxSignatureBytes);
+  if (!in.done()) {
+    return RoeErrorBase("A redirect does not read");
+  }
+  return a;
+}
 
 std::string DepositArgs::encode() const {
   Writer out;
@@ -155,7 +387,7 @@ std::string depositReference(std::string_view accountId, std::string_view refNon
 
 std::string Payout::encode() const {
   Writer out;
-  out.u8(static_cast<uint8_t>(status)).u64(sequence).u64(amount).u64(destination).raw(debit).u64(period).u64(deposit);
+  out.u8(static_cast<uint8_t>(status)).u64(amount).u64(destination).raw(debit).u64(period).u64(deposit);
   return out.take();
 }
 
@@ -163,7 +395,6 @@ ResultOrError<Payout, RoeErrorBase> Payout::decode(std::string_view bytes) {
   Reader in(bytes);
   Payout p;
   const uint8_t status = in.u8();
-  p.sequence = in.u64();
   p.amount = in.u64();
   p.destination = in.u64();
   p.debit = in.raw(kHashBytes);
@@ -194,12 +425,12 @@ ResultOrError<Payout, RoeErrorBase> payoutAt(const ProgramAccount& account, cons
   return Payout::decode(bytes.value());
 }
 
-uint64_t owedThrough(const ProgramAccount& account, const Terms& terms, const State& state, uint64_t sequence) {
+uint64_t owed(const ProgramAccount& account, const Terms& terms, const State& state) {
   uint64_t owed = 0;
   const uint64_t first = state.payouts > terms.payoutsKept ? state.payouts - terms.payoutsKept : 0;
   for (uint64_t n = first; n < state.payouts; ++n) {
     auto p = payoutAt(account, terms, state, n);
-    if (p && p.value().status == PayoutStatus::Owed && p.value().sequence <= sequence) {
+    if (p && p.value().status == PayoutStatus::Owed) {
       owed = std::min(kMaxAmount, owed + p.value().amount);
     }
   }
@@ -367,6 +598,14 @@ Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) cons
   switch (method) {
     case M_DEPOSIT:
       return deposit(host, args);
+    case M_WITHDRAW:
+      return withdraw(host, args);
+    case M_RETURN:
+      return giveBack(host, args);
+    case M_PAY:
+      return pay(host, args);
+    case M_REDIRECT:
+      return redirect(host, args);
     default:
       return refused("A vault has no method " + std::to_string(method));
   }
@@ -437,6 +676,292 @@ Roe<void> Program::deposit(Host& host, std::string_view args) const {
   return host.setHeld(account.held + value);
 }
 
+Roe<void> Program::withdraw(Host& host, std::string_view args) const {
+  const ProgramAccount& account = host.state();
+  auto terms = Terms::decode(account.terms);
+  if (!terms) {
+    return refused(terms.error().message);
+  }
+  const Terms& t = terms.value();
+  auto decoded = WithdrawArgs::decode(args);
+  if (!decoded) {
+    return refused(decoded.error().message);
+  }
+  const WithdrawArgs& a = decoded.value();
+  const Authorization& auth = a.owner.authorization;
+  auto read = readState(account);
+  if (!read) {
+    return read.error();
+  }
+  State state = read.value();
+  auto live = readLive(host, t, state);
+  if (!live) {
+    return live.error();
+  }
+  const SeriesView& series = live.value().series;
+  const BondView& bond = live.value().bond;
+
+  // A claimable leaf's owner asked for exactly this payout, inside what it signed (§ 9.6).
+  if (auth.key.empty() || static_cast<uint8_t>(auth.key.front()) != Leaf::KIND_CLAIM) {
+    return refused(
+        "A withdrawal lowers a claimable leaf: a hold pays out from the leaf its capture or release credits");
+  }
+  if (a.amount == 0 || a.amount > auth.decrease) {
+    return refused("A withdrawal is 1 to the authorization's decrease, " + std::to_string(auth.decrease));
+  }
+  if (auth.purpose != payoutPurpose(host.self(), a.amount, a.destination)) {
+    return refused("The authorization is not for this payout");
+  }
+  if (!host.readAccount(a.destination)) {
+    return refused("The destination " + std::to_string(a.destination) + " is not there");
+  }
+
+  // The leaf was lowered by it, in a period the series keeps: the debit's period is the key's (PG040).
+  std::optional<series::Kept> period;
+  if (a.proof == WithdrawArgs::Proof::Statement) {
+    const Statement& s = a.statement;
+    if (s.domain != series.terms.domain) {
+      return refused("The statement is not of the series' domain");
+    }
+    bool dropped = false;
+    period = coveringOf(series.state, s.sequence, &dropped);
+    if (!period) {
+      return refused(dropped ? "Statement " + std::to_string(s.sequence) + "'s period has left the series' ring"
+                             : "Statement " + std::to_string(s.sequence) +
+                                   " is not committed yet: withdraw once a commitment covers it");
+    }
+    if (a.other.size() != kHashBytes ||
+        s.contentHash != Leaf::leafStatementHash(auth.key, a.leafAmount, auth.debitedAfter(), auth.id(), a.other)) {
+      return refused("The statement does not name the leaf as lowered by this authorization");
+    }
+    if (bond.terms.signerOf(s) == nullptr) {
+      return refused("The statement is not signed by one of the bond's keys");
+    }
+  } else {
+    for (const series::Kept& k : series.state.kept) {
+      if (k.period == a.period) {
+        period = k;
+      }
+    }
+    if (!period) {
+      return refused("Period " + std::to_string(a.period) + " is not one the series keeps");
+    }
+    bond::OpenedLeaf leaf;
+    leaf.period = a.period;
+    leaf.key = auth.key;
+    leaf.amount = a.leafAmount;
+    leaf.debited = auth.debitedAfter();
+    leaf.lastAuth = auth.id();
+    leaf.creditedBefore = a.creditedBefore;
+    leaf.credits = a.credits;
+    leaf.content = a.content;
+    leaf.path = a.path;
+    if (auto ok = bond::checkOpened(series.state, leaf); !ok) {
+      return refused("The leaf, lowered by this authorization, is not in period " + std::to_string(a.period) +
+                     "'s commitment");
+    }
+  }
+  const auto start = series.terms.startOf(period->period);
+  if (!start) {
+    return refused("The period is out of range");
+  }
+  if (auto owner = challenge::checkOwner(a.owner, t.series, series.terms.domain, *start); !owner) {
+    return refused(owner.error().message);
+  }
+
+  // One payout a debit: its record stays while a proof of it can still be shown.
+  const std::string debit = debitOf(auth.key, auth.prevDebited);
+  const uint64_t first = state.payouts > t.payoutsKept ? state.payouts - t.payoutsKept : 0;
+  for (uint64_t n = first; n < state.payouts; ++n) {
+    auto p = payoutAt(account, t, state, n);
+    if (p && p.value().deposit == 0 && p.value().debit == debit) {
+      return refused("This debit was withdrawn already, as payout " + std::to_string(n));
+    }
+  }
+  const Payout payout{PayoutStatus::Owed, a.amount, a.destination, debit, period->period, 0};
+  return recordPayout(host, t, state, series.state, payout);
+}
+
+Roe<void> Program::giveBack(Host& host, std::string_view args) const {
+  const ProgramAccount& account = host.state();
+  auto terms = Terms::decode(account.terms);
+  if (!terms) {
+    return refused(terms.error().message);
+  }
+  const Terms& t = terms.value();
+  auto decoded = ReturnArgs::decode(args);
+  if (!decoded) {
+    return refused(decoded.error().message);
+  }
+  const ReturnArgs& a = decoded.value();
+  if (host.caller() != t.owner) {
+    return refused("Only the vault's owner returns a deposit");
+  }
+  auto read = readState(account);
+  if (!read) {
+    return read.error();
+  }
+  State state = read.value();
+  auto live = readLive(host, t, state);
+  if (!live) {
+    return live.error();
+  }
+  const SeriesView& series = live.value().series;
+  const series::Standing standing = series::standing(series.terms, series.state, host.now().slot);
+  if (standing == series::Standing::Closed || standing == series::Standing::Missed) {
+    return refused("The vault's series commits no more: no commitment would cover a return");
+  }
+  auto d = depositAt(account, t, state, a.deposit);
+  if (!d) {
+    return refused(d.error().message);
+  }
+  Deposit deposit = d.value();
+  if (a.amount == 0 || a.amount > deposit.left - deposit.returning) {
+    return refused("Deposit " + std::to_string(a.deposit) + " has " + std::to_string(deposit.left - deposit.returning) +
+                   " left to return");
+  }
+  deposit.returning += a.amount;
+  if (auto wrote = writeDeposit(host, t, a.deposit, deposit); !wrote) {
+    return wrote;
+  }
+  // Covered by the next commitment, whose cover counts it: money both credited and returned leaves it short.
+  const Payout payout{PayoutStatus::Owed, a.amount, deposit.sender, owned::zeros(), series.state.next, a.deposit + 1};
+  return recordPayout(host, t, state, series.state, payout);
+}
+
+Roe<void> Program::pay(Host& host, std::string_view args) const {
+  const ProgramAccount& account = host.state();
+  auto terms = Terms::decode(account.terms);
+  if (!terms) {
+    return refused(terms.error().message);
+  }
+  const Terms& t = terms.value();
+  auto decoded = PayArgs::decode(args);
+  if (!decoded) {
+    return refused(decoded.error().message);
+  }
+  const uint64_t number = decoded.value().payout;
+  auto read = readState(account);
+  if (!read) {
+    return read.error();
+  }
+  const State state = read.value();
+  auto p = payoutAt(account, t, state, number);
+  if (!p) {
+    return refused(p.error().message);
+  }
+  Payout payout = p.value();
+  if (payout.status != PayoutStatus::Owed) {
+    return refused("Payout " + std::to_string(number) + " is not owed");
+  }
+  // After a drain or a close every window has passed: what is still owed is payable (PG047 (4)).
+  if (state.phase == Phase::Open) {
+    auto live = readLive(host, t, state);
+    if (!live) {
+      return live.error();
+    }
+    const SeriesView& series = live.value().series;
+    const BondView& bond = live.value().bond;
+    const uint64_t slot = host.now().slot;
+    const series::Standing standing = series::standing(series.terms, series.state, slot);
+    if (standing != series::Standing::Current && standing != series::Standing::Closed) {
+      return refused("Payouts wait while the vault's series is " + std::string(series::toString(standing)));
+    }
+    // Its period's commitment has stood the check window, and no timely challenge that could move the
+    // last good commitment behind it is open (PG047 (7)).
+    const series::State& ss = series.state;
+    if (payout.period >= ss.next || ss.kept.empty()) {
+      return refused("Payout " + std::to_string(number) + " waits for period " + std::to_string(payout.period) +
+                     "'s commitment");
+    }
+    // One the ring dropped was made before the ring's oldest, and by its own grace's end.
+    uint64_t made = ss.kept.front().slot;
+    if (const auto kept = std::find_if(ss.kept.begin(), ss.kept.end(),
+                                       [&](const series::Kept& k) { return k.period == payout.period; });
+        kept != ss.kept.end()) {
+      made = kept->slot;
+    } else if (const auto graceEnd = series.terms.graceEndOf(payout.period)) {
+      made = std::min(made, *graceEnd);
+    }
+    if (slot <= made + bond.terms.checkWindowSlots) {
+      return refused("Payout " + std::to_string(number) + "'s commitment stands its check window to slot " +
+                     std::to_string(made + bond.terms.checkWindowSlots));
+    }
+    if (bond.lowestTimely && *bond.lowestTimely <= payout.period) {
+      return refused("Payout " + std::to_string(number) + " waits: a timely challenge of period " +
+                     std::to_string(*bond.lowestTimely) + " is open");
+    }
+  }
+  if (payout.deposit > 0) {
+    auto d = depositAt(account, t, state, payout.deposit - 1);
+    if (!d) {
+      return refused(d.error().message);
+    }
+    Deposit deposit = d.value();
+    deposit.left -= payout.amount;
+    deposit.returning -= payout.amount;
+    if (auto wrote = writeDeposit(host, t, payout.deposit - 1, deposit); !wrote) {
+      return wrote;
+    }
+  }
+  payout.status = PayoutStatus::Paid;
+  if (auto wrote = writePayout(host, t, number, payout); !wrote) {
+    return wrote;
+  }
+  if (account.held < payout.amount) {
+    return refused("The vault holds less than payout " + std::to_string(number));
+  }
+  if (auto held = host.setHeld(account.held - payout.amount); !held) {
+    return held;
+  }
+  // A destination the ledger refuses leaves the payout owed, the others unblocked (§ 9.6).
+  return host.transfer(payout.destination, kNative, payout.amount);
+}
+
+Roe<void> Program::redirect(Host& host, std::string_view args) const {
+  const ProgramAccount& account = host.state();
+  auto terms = Terms::decode(account.terms);
+  if (!terms) {
+    return refused(terms.error().message);
+  }
+  const Terms& t = terms.value();
+  auto decoded = RedirectArgs::decode(args);
+  if (!decoded) {
+    return refused(decoded.error().message);
+  }
+  const RedirectArgs& a = decoded.value();
+  auto read = readState(account);
+  if (!read) {
+    return read.error();
+  }
+  auto p = payoutAt(account, t, read.value(), a.payout);
+  if (!p) {
+    return refused(p.error().message);
+  }
+  Payout payout = p.value();
+  if (payout.status != PayoutStatus::Owed || payout.deposit != 0) {
+    return refused("Payout " + std::to_string(a.payout) + " is not an owed withdrawal");
+  }
+  if (debitOf(a.key, a.prevDebited) != payout.debit) {
+    return refused("Payout " + std::to_string(a.payout) + " pays another debit");
+  }
+  // The leaf's owner: a claimable leaf's, whatever the period (withdrawals lower only those).
+  if (a.ids.kind != Leaf::KIND_CLAIM || a.salt.size() != kHashBytes || a.ids.keyFor(a.salt) != a.key ||
+      !a.ids.ownedBy(a.publicKey, 0)) {
+    return refused("The key does not own the payout's leaf");
+  }
+  if (!owned::verifyTyped(a.publicKey,
+                          redirectBytes(host.self(), a.key, a.prevDebited, payout.destination, a.destination),
+                          a.signature)) {
+    return refused("The redirect's signature does not verify");
+  }
+  if (!host.readAccount(a.destination)) {
+    return refused("The destination " + std::to_string(a.destination) + " is not there");
+  }
+  payout.destination = a.destination;
+  return writePayout(host, t, a.payout, payout);
+}
+
 Lines Program::describeCall(uint16_t method, std::string_view args) const {
   if (method == M_DEPOSIT) {
     auto read = DepositArgs::decode(args);
@@ -444,6 +969,43 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
       return {};
     }
     return {{"Method", "deposit"}, {"Reference", hexOf(read.value().reference)}};
+  }
+  if (method == M_WITHDRAW) {
+    auto read = WithdrawArgs::decode(args);
+    if (!read) {
+      return {};
+    }
+    const WithdrawArgs& a = read.value();
+    return {{"Method", "withdraw"},
+            {"Amount", std::to_string(a.amount)},
+            {"Destination", std::to_string(a.destination)},
+            {"Proof", a.proof == WithdrawArgs::Proof::Statement ? "statement " + std::to_string(a.statement.sequence)
+                                                                : "the leaf in period " + std::to_string(a.period)}};
+  }
+  if (method == M_RETURN) {
+    auto read = ReturnArgs::decode(args);
+    if (!read) {
+      return {};
+    }
+    return {{"Method", "return"},
+            {"Deposit", std::to_string(read.value().deposit)},
+            {"Amount", std::to_string(read.value().amount)}};
+  }
+  if (method == M_PAY) {
+    auto read = PayArgs::decode(args);
+    if (!read) {
+      return {};
+    }
+    return {{"Method", "pay"}, {"Payout", std::to_string(read.value().payout)}};
+  }
+  if (method == M_REDIRECT) {
+    auto read = RedirectArgs::decode(args);
+    if (!read) {
+      return {};
+    }
+    return {{"Method", "redirect"},
+            {"Payout", std::to_string(read.value().payout)},
+            {"Destination", std::to_string(read.value().destination)}};
   }
   return {};
 }

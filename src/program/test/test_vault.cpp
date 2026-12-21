@@ -114,13 +114,20 @@ TEST(VaultTest, TermsAndRecordsReadBackExactly) {
   other[0] = 2;
   EXPECT_TRUE(has(vault::Terms::decode(other).error().message, "update needed"));
   EXPECT_FALSE(vault::Terms::decode(t.encode() + "x").isOk());
-  EXPECT_EQ(vault::capacityNeeded(t), (16u + 5 + 17) + (16 + 8 + 8 * 64) + (16 + 7 + 4 * 73));
+  EXPECT_EQ(vault::capacityNeeded(t), (16u + 5 + 17) + (16 + 8 + 8 * 64) + (16 + 7 + 4 * 65));
 
   vault::Deposit d{kStranger, 70, 20, 123, std::string(32, 'r')};
   ASSERT_EQ(d.encode().size(), vault::Deposit::BYTES);
   EXPECT_EQ(vault::Deposit::decode(d.encode()).value(), d);
   d.returning = 71;
   EXPECT_FALSE(vault::Deposit::decode(d.encode()).isOk()) << "never returning more than is left";
+
+  vault::Payout p{vault::PayoutStatus::Owed, 250, kStranger, std::string(32, 'd'), 7, 0};
+  ASSERT_EQ(p.encode().size(), vault::Payout::BYTES);
+  EXPECT_EQ(vault::Payout::decode(p.encode()).value(), p);
+  std::string bad = p.encode();
+  bad[0] = 4;
+  EXPECT_FALSE(vault::Payout::decode(bad).isOk());
 
   ProgramAccount account;
   EXPECT_EQ(vault::State::read(account).value().deposits, 0u) << "nothing recorded yet";
@@ -426,6 +433,309 @@ TEST(VaultTest, NoDepositOnceTheBondIsSlashed) {
       << "a missed series credits nothing";
   ASSERT_EQ(s.w.call(kStranger, kBond, bond::M_SLASH, missed()), "");
   EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "slashed"));
+}
+
+constexpr uint64_t kDest = AccountIds::ID_FIRST_USER + 3;
+
+utl::MlDsaKeyPair keyPair() {
+  auto keys = utl::mlDsaGenerate();
+  EXPECT_TRUE(keys.isOk());
+  return keys.value();
+}
+
+/**
+ * All three made, the bond's key a real one, 1 000 deposited at slot 60, and a claimant whose leaf in
+ * period 0 (1 000 credited) a withdrawal to `kDest` lowers.
+ */
+struct Paying : Scene {
+  utl::MlDsaKeyPair holder = keyPair();
+  utl::MlDsaKeyPair claimant = keyPair();
+  owned::Ids ids;
+  std::string salt = std::string(32, 's');
+  std::string content = std::string(32, 'c');
+  std::string other = std::string(32, 'o');
+  std::string key;
+  Tree tree = Tree::build({}).value();
+
+  Paying() {
+    bondTerms.keys = {holder.publicKey};
+    EXPECT_EQ(makeSeries(), "");
+    EXPECT_EQ(makeVault(), "");
+    EXPECT_EQ(makeBond(), "");
+    w.user(kDest, 0);
+    ids.accountId = utl::accountIdOf(claimant.publicKey);
+    key = ids.keyFor(salt);
+    w.now.slot = 60;
+    EXPECT_EQ(w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 1000), "");
+  }
+
+  /** The claimant's say: lower its leaf by `decrease` for `amount` to `kDest`, signed by `signer`. */
+  challenge::OwnerProof proof(uint64_t amount, uint64_t decrease = 300, const utl::MlDsaKeyPair* signer = nullptr) {
+    const utl::MlDsaKeyPair& by = signer != nullptr ? *signer : claimant;
+    challenge::OwnerProof p;
+    p.authorization.series = kSeries;
+    p.authorization.domain = seriesTerms.domain;
+    p.authorization.key = key;
+    p.authorization.decrease = decrease;
+    p.authorization.purpose = vault::payoutPurpose(kVault, amount, kDest);
+    EXPECT_TRUE(p.authorization.sign(by.privateKey).isOk());
+    p.publicKey = by.publicKey;
+    p.salt = salt;
+    p.ids = ids;
+    return p;
+  }
+  /** The leaf as lowered by `auth`. */
+  Leaf leaf(const Authorization& auth) const {
+    return Leaf{key, owned::contentHash(auth.debitedAfter(), auth.id(), 1000, Node::empty().hash, content),
+                1000 - auth.decrease};
+  }
+  /** Commits the next period at its end: a tree of `leaves`, counting the deposit. */
+  std::string commitTree(const std::vector<Leaf>& leaves, uint64_t lastSequence = 1) {
+    tree = Tree::build(leaves).value();
+    const auto read = series::State::read(seriesTerms, w.state(kSeries));
+    w.now.slot = std::max(w.now.slot, *seriesTerms.endOf(read.value().next));
+    return w.call(kOwner, kSeries, series::M_COMMIT,
+                  series::Commit{tree.root().hash, tree.root().sum, tree.depth(), lastSequence, false, 1}.encode());
+  }
+  /** Commits every period ending by `slot` on time, each a tree of `leaves`, and moves the clock to `slot`. */
+  std::string commitUntil(uint64_t slot, const std::vector<Leaf>& leaves) {
+    for (;;) {
+      const auto read = series::State::read(seriesTerms, w.state(kSeries));
+      if (*seriesTerms.endOf(read.value().next) > slot) {
+        break;
+      }
+      if (auto failed = commitTree(leaves); !failed.empty()) {
+        return failed;
+      }
+    }
+    w.now.slot = slot;
+    return "";
+  }
+  /** A withdrawal of `amount` proved by the holder's statement `sequence` naming the lowered leaf. */
+  std::string byStatement(const challenge::OwnerProof& p, uint64_t amount, uint64_t sequence = 1,
+                          const utl::MlDsaKeyPair* signer = nullptr) {
+    const Authorization& auth = p.authorization;
+    vault::WithdrawArgs a;
+    a.owner = p;
+    a.amount = amount;
+    a.destination = kDest;
+    a.proof = vault::WithdrawArgs::Proof::Statement;
+    a.leafAmount = 1000 - auth.decrease;
+    a.other = other;
+    a.statement.domain = seriesTerms.domain;
+    a.statement.sequence = sequence;
+    a.statement.contentHash = Leaf::leafStatementHash(key, a.leafAmount, auth.debitedAfter(), auth.id(), other);
+    EXPECT_TRUE(a.statement.sign((signer != nullptr ? *signer : holder).privateKey).isOk());
+    return a.encode();
+  }
+  /** A withdrawal of `amount` proved by the lowered leaf in period 0's commitment. */
+  std::string byLeaf(const challenge::OwnerProof& p, uint64_t amount) {
+    vault::WithdrawArgs a;
+    a.owner = p;
+    a.amount = amount;
+    a.destination = kDest;
+    a.proof = vault::WithdrawArgs::Proof::Leaf;
+    a.leafAmount = 1000 - p.authorization.decrease;
+    a.period = 0;
+    a.creditedBefore = 1000;
+    a.content = content;
+    a.path = tree.path(0);
+    return a.encode();
+  }
+  std::string pay(uint64_t payout) { return w.call(kStranger, kVault, vault::M_PAY, vault::PayArgs{payout}.encode()); }
+  vault::State vaultState() const { return vault::State::read(w.state(kVault)).value(); }
+  vault::Payout payout(uint64_t n) const {
+    return vault::payoutAt(w.state(kVault), vaultTerms, vaultState(), n).value();
+  }
+};
+
+TEST(VaultTest, AWithdrawalIsTheLeafOwnersAndProvedByTheHoldersStatement) {
+  Paying s;
+  const challenge::OwnerProof p = s.proof(250);
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "not committed yet"))
+      << "its period pins it: withdrawn once a commitment covers it";
+  ASSERT_EQ(s.commitTree({s.leaf(p.authorization)}), "");
+
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 260)), "not for this payout"));
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(s.proof(301), 301)),
+                  "1 to the authorization's decrease"))
+      << "the payout comes out of the debit; the rest is the holder's fee";
+  const utl::MlDsaKeyPair stranger = keyPair();
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250, 1, &stranger)),
+                  "not signed by one of the bond's keys"));
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(s.proof(250, 300, &stranger), 250)),
+                  "does not own"))
+      << "only the leaf's owner asks";
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250, 2)), "not committed yet"));
+  s.w.accounts.erase(kDest);
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "not there"));
+  s.w.user(kDest, 0);
+
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "");
+  const vault::Payout owed = s.payout(0);
+  EXPECT_EQ(owed.status, vault::PayoutStatus::Owed);
+  EXPECT_EQ(owed.amount, 250u);
+  EXPECT_EQ(owed.destination, kDest);
+  EXPECT_EQ(owed.debit, vault::debitOf(s.key, 0));
+  EXPECT_EQ(owed.period, 0u);
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "withdrawn already"));
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byLeaf(p, 250)), "withdrawn already"))
+      << "one payout a debit, however it is proved";
+}
+
+TEST(VaultTest, AWithdrawalIsProvedByTheLeafInItsCommitment) {
+  // The owner withdraws though the holder keeps the statement back.
+  Paying s;
+  const challenge::OwnerProof p = s.proof(250);
+  ASSERT_EQ(s.commitTree({s.leaf(p.authorization)}), "");
+  const challenge::OwnerProof other = s.proof(150, 200);
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byLeaf(other, 150)), "not in period 0"))
+      << "the leaf's last authorization is another";
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byLeaf(p, 250)), "");
+  EXPECT_EQ(s.payout(0).period, 0u) << "covered by its period's commitment";
+}
+
+TEST(VaultTest, APayoutIsPaidOnceItsCommitmentStoodTheCheckWindow) {
+  Paying s;
+  const challenge::OwnerProof p = s.proof(250);
+  ASSERT_EQ(s.commitTree({s.leaf(p.authorization)}), "");
+  const uint64_t committed = s.w.now.slot;
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "");
+  EXPECT_TRUE(has(s.pay(0), "check window to slot " + std::to_string(committed + 720)));
+  s.w.now.slot = committed + 721;
+  // Payouts wait while the series is late.
+  EXPECT_TRUE(has(s.pay(0), "late"));
+  // Period 0 has left the series' ring of 3: its commitment is bounded by the ring's oldest and its own
+  // grace's end (930), a fixed point the payout waits past.
+  s.w.now.slot = committed; // back, to commit on time
+  ASSERT_EQ(s.commitUntil(committed + 721, {s.leaf(p.authorization)}), "");
+  EXPECT_TRUE(has(s.pay(0), "check window to slot 1420"));
+  ASSERT_EQ(s.commitUntil(1'500, {s.leaf(p.authorization)}), "");
+  EXPECT_TRUE(has(s.pay(0), "check window to slot 1650"));
+  ASSERT_EQ(s.commitUntil(1'651, {s.leaf(p.authorization)}), "");
+  ASSERT_EQ(s.pay(0), "");
+  EXPECT_EQ(s.w.balance(kDest), 250);
+  EXPECT_EQ(s.w.state(kVault).held, 750u);
+  EXPECT_EQ(s.payout(0).status, vault::PayoutStatus::Paid);
+  EXPECT_TRUE(has(s.pay(0), "not owed"));
+  EXPECT_TRUE(has(s.pay(1), "not kept"));
+}
+
+TEST(VaultTest, APayoutWaitsForEveryTimelyChallengeAtOrBelowItsPeriod) {
+  // PG047 (7): however old, an open timely challenge of its period or an earlier one holds it.
+  Paying s;
+  const challenge::OwnerProof p = s.proof(250);
+  ASSERT_EQ(s.commitTree({s.leaf(p.authorization)}), "");
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "");
+  bond::Timely timely;
+  timely.ring.assign(s.bondTerms.timelyPeriods, {0, 0});
+  timely.open(1);
+  s.w.accounts.at(kBond).program->storage["timely"] = timely.encode();
+  ASSERT_EQ(s.commitUntil(2'000, {s.leaf(p.authorization)}), "");
+  timely.open(0);
+  s.w.accounts.at(kBond).program->storage["timely"] = timely.encode();
+  EXPECT_TRUE(has(s.pay(0), "timely challenge of period 0"));
+  ASSERT_TRUE(timely.close(0));
+  s.w.accounts.at(kBond).program->storage["timely"] = timely.encode();
+  ASSERT_EQ(s.pay(0), "") << "a challenge of a later period never holds it";
+}
+
+TEST(VaultTest, AReturnGoesBackOnceTheNextCommitmentCoversIt) {
+  Paying s;
+  const auto give = [&](uint64_t by, uint64_t deposit, uint64_t amount) {
+    return s.w.call(by, kVault, vault::M_RETURN, vault::ReturnArgs{deposit, amount}.encode());
+  };
+  EXPECT_TRUE(has(give(kStranger, 0, 400), "Only the vault's owner"));
+  EXPECT_TRUE(has(give(kOwner, 1, 400), "not kept"));
+  EXPECT_TRUE(has(give(kOwner, 0, 1001), "1000 left to return"));
+  ASSERT_EQ(give(kOwner, 0, 400), "");
+  EXPECT_TRUE(has(give(kOwner, 0, 601), "600 left to return"));
+  const vault::Payout owed = s.payout(0);
+  EXPECT_EQ(owed.period, 0u) << "covered by the next commitment";
+  EXPECT_EQ(owed.destination, kStranger);
+  EXPECT_EQ(owed.deposit, 1u);
+  EXPECT_TRUE(has(s.pay(0), "waits for period 0's commitment"));
+
+  // The commitment that covers it counts it: the vault's 1 000 less the 400 returning.
+  const Leaf six00{Leaf::claimKey(std::string(32, 't'), std::string(32, 'u')), std::string(32, 'h'), 601};
+  EXPECT_TRUE(has(s.commitTree({six00}), "passes"));
+  const Leaf six{six00.key, six00.contentHash, 600};
+  ASSERT_EQ(s.commitTree({six}), "");
+  ASSERT_EQ(s.commitUntil(1'651, {six}), "");
+  ASSERT_EQ(s.pay(0), "");
+  EXPECT_EQ(s.w.balance(kStranger), 100'000 - 1000 + 400);
+  const vault::Deposit d = vault::depositAt(s.w.state(kVault), s.vaultTerms, s.vaultState(), 0).value();
+  EXPECT_EQ(d.left, 600u);
+  EXPECT_EQ(d.returning, 0u);
+}
+
+TEST(VaultTest, AFullPayoutRingDropsOnlyWhatNothingCanNameAgain) {
+  Paying s;
+  for (int i = 0; i < 4; ++i) {
+    ASSERT_EQ(s.w.call(kOwner, kVault, vault::M_RETURN, vault::ReturnArgs{0, 100}.encode()), "") << i;
+  }
+  EXPECT_TRUE(has(s.w.call(kOwner, kVault, vault::M_RETURN, vault::ReturnArgs{0, 100}.encode()), "still owed"));
+  ASSERT_EQ(s.commitUntil(1'651, {}), "");
+  ASSERT_EQ(s.pay(0), "");
+  ASSERT_EQ(s.w.call(kOwner, kVault, vault::M_RETURN, vault::ReturnArgs{0, 100}.encode()), "")
+      << "a paid return names nothing";
+  ASSERT_EQ(s.pay(1), "");
+  // A paid withdrawal stays while its period is in the series' ring: its proof could be shown again.
+  const uint64_t oldest = series::State::read(s.seriesTerms, s.w.state(kSeries)).value().kept.front().period;
+  vault::Payout paid = s.payout(1);
+  paid.deposit = 0;
+  paid.period = oldest;
+  s.w.accounts.at(kVault).program->storage["payouts"].replace(1 * vault::Payout::BYTES, vault::Payout::BYTES,
+                                                              paid.encode());
+  EXPECT_TRUE(has(s.w.call(kOwner, kVault, vault::M_RETURN, vault::ReturnArgs{0, 100}.encode()),
+                  "period " + std::to_string(oldest) + " is still in the series' ring"));
+}
+
+TEST(VaultTest, ARedirectIsSignedByTheLeafsOwner) {
+  Paying s;
+  const challenge::OwnerProof p = s.proof(250);
+  ASSERT_EQ(s.commitTree({s.leaf(p.authorization)}), "");
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "");
+  constexpr uint64_t kElsewhere = AccountIds::ID_FIRST_USER + 4;
+  s.w.user(kElsewhere, 0);
+  const auto redirect = [&](const utl::MlDsaKeyPair& by, uint64_t from, uint64_t to) {
+    vault::RedirectArgs a;
+    a.payout = 0;
+    a.destination = kElsewhere;
+    a.key = s.key;
+    a.publicKey = by.publicKey;
+    a.salt = s.salt;
+    a.ids = s.ids;
+    a.signature = owned::signTyped(by.privateKey, vault::redirectBytes(kVault, s.key, 0, from, to)).value();
+    return s.w.call(kStranger, kVault, vault::M_REDIRECT, a.encode());
+  };
+  EXPECT_TRUE(has(redirect(keyPair(), kDest, kElsewhere), "does not own"));
+  EXPECT_TRUE(has(redirect(s.claimant, kStranger, kElsewhere), "does not verify")) << "signed from another";
+  ASSERT_EQ(redirect(s.claimant, kDest, kElsewhere), "");
+  EXPECT_EQ(s.payout(0).destination, kElsewhere);
+  ASSERT_EQ(s.commitUntil(1'651, {s.leaf(p.authorization)}), "");
+  ASSERT_EQ(s.pay(0), "");
+  EXPECT_EQ(s.w.balance(kElsewhere), 250);
+}
+
+TEST(VaultTest, NothingMovesBetweenTheSlashAndTheDrain) {
+  // PG047 (4): a payout paid before the drain could be one it cancels.
+  Paying s;
+  const challenge::OwnerProof p = s.proof(250);
+  ASSERT_EQ(s.commitTree({s.leaf(p.authorization)}), "");
+  ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "");
+  const uint64_t graceEnd = *s.seriesTerms.graceEndOf(1);
+  s.w.now.slot = graceEnd + 10;
+  s.w.finalized = graceEnd + 1;
+  ASSERT_EQ(s.w.call(kStranger, kBond, bond::M_SLASH, missed()), "");
+  EXPECT_TRUE(has(s.pay(0), "slashed"));
+  EXPECT_TRUE(has(s.w.call(kOwner, kVault, vault::M_RETURN, vault::ReturnArgs{0, 100}.encode()), "slashed"));
+  EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_WITHDRAW, s.byStatement(p, 250)), "slashed"));
+  // Drained, what is still owed is paid with no series to read.
+  s.w.accounts.at(kVault).program->storage["state"] = vault::State{1, 1, vault::Phase::Drained}.encode();
+  s.w.accounts.erase(kSeries);
+  ASSERT_EQ(s.pay(0), "");
+  EXPECT_EQ(s.w.balance(kDest), 250);
 }
 
 } // namespace

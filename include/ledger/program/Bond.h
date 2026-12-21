@@ -223,6 +223,9 @@ struct OpenedLeaf {
   Path path;
 };
 
+/** An owned leaf, opened, in the commitment the series keeps for its period (its key, its path). */
+Roe<void> checkOpened(const series::State& state, const OpenedLeaf& leaf);
+
 /** The chain linking two keys of one owned leaf (PG036, PG041): the earlier one's state, and its owner's ids. */
 struct Link {
   /** 32 bytes. */
