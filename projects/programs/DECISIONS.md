@@ -979,7 +979,10 @@ open.
    state (`u8 has ‖ Kept`, 74 bytes). `settle` then reads no series. The check window runs from the copy's slot, and
    `settle` pays over the copy, or over `beforeBad`
    ([PG038](#pg038--a-slash-settles-on-a-commitment-its-owners-had-time-to-check)), which a timely challenge already
-   copied from its own.
+   copied from its own. A first slash for an unanswered challenge reads no series otherwise; if the series is gone by
+   then (an answer window longer than a period, or a late challenge, after nobody took the miss), the copy is empty
+   and the slash still goes through, its share to the challenger. A timely one then pays over `beforeBad` (by (3),
+   every window has passed before the series can be gone); a late one leaves no base, and the rest is recycled.
 
 **Rationale:** PG045 left three gaps:
 - A bond could be made before its series, and a stranger who took the series' id left it answering for nothing.
@@ -1008,16 +1011,21 @@ The bound in (3) is exact for what reads a series:
 So the newest commitment's check window is covered, since its slot is before its period's grace end. A miss of
 period `n + 1` stays slashable for a whole check window once it is final. A service that simply stops leaves that
 miss, with time and the prover's share for anyone to take it. A creation that reads is safe for nodes that hold only
-some accounts: a node warming up applies a creation as its record says and runs no check. After its bond's slash or
-release, the vault (pg6) reads no series, by the same rule.  
+some accounts: a node warming up applies a creation as its record says and runs no check.  For pg6, by the same rule: after
+its bond's slash or release, a vault reads no series. So `pay` after a drain reads no series, every window having
+passed. `drain` takes `lastSequence` and height from the copy or `beforeBad`. `withdraw` is refused between the slash
+and the drain, as `deposit` is. `close` needs the series until the release delay has passed, so a final commitment's
+bound reaches that far with a vault, or `release` closes the vault.  
 **Costs accepted:**
 - The bond's terms grow by 32 bytes and its state by 74 (capacity 113 to 187), beside its terms' ML-DSA keys of
   1 952 bytes each. The formats change in place, as no network has a program on.
 - The creation check's surface widens by one read ([PG010](#pg010--no-wider-than-the-first-programs-need)).
 - A series with a bond must keep its rent ahead. Where `renewalSeconds` is longer than the bound, that is one
-  renewal's rent always held.
-- A rent raised by a config change shortens how long a series' balance lasts; that is the genesis quorum's to weigh,
-  as PG042 says of `shardLeaves`.
+  renewal's rent always held. An owner who lets it run low has its commitments refused, and misses unless it funds
+  the series within the grace.
+- The lower bound holds while renewals can't come early and the rent doesn't rise. A rent raised by a config change
+  shortens how long a series' balance lasts (anyone may fund it); that is the genesis quorum's to weigh, as PG042
+  says of `shardLeaves`.
 - A series gone before any slash, with its rent kept as (3) asks, has had every window run out. What it leaves
   unslashed is a fault found later still: its holders lose what that fault took, and with a vault that is their
   money, not only a share of the stake.
