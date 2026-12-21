@@ -874,7 +874,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     spec.id = bondId.value();
     spec.program = prog::BuiltIn::BOND;
     spec.terms = t.encode();
-    spec.capacity = prog::bond::capacityNeeded();
+    spec.capacity = prog::bond::capacityNeeded(t);
     spec.held = stake_;
     uint64_t rent = amount_;
     if (rent == 0) {

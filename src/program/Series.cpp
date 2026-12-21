@@ -6,6 +6,7 @@
 #include "ledger/program/Distribution.h"
 #include "ledger/program/Statement.h"
 #include "ledger/program/Tree.h"
+#include "ledger/program/Vault.h"
 
 #include <algorithm>
 #include <limits>
@@ -397,8 +398,11 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   const bool late = standing == Standing::Late;
   uint64_t held = 0;
   uint64_t checkWindow = 0;
+  uint64_t releaseDelay = 0;
+  Roe<AccountView> bond = Error("no bond");
+  Roe<AccountView> vault = Error("no vault");
   if (t.bond != 0) {
-    auto bond = host.readAccount(t.bond);
+    bond = host.readAccount(t.bond);
     if (!bond || !bond.value().program || bond.value().program->program != BuiltIn::BOND) {
       return refused("The series' bond " + std::to_string(t.bond) + " is not there");
     }
@@ -417,6 +421,19 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     }
     held = bond.value().program->held;
     checkWindow = bondTerms.value().checkWindowSlots;
+    releaseDelay = bondTerms.value().releaseDelaySlots;
+  }
+  if (t.vault != 0) {
+    // The vault the series names, naming it and its bond back, its owner's (PG047).
+    vault = host.readAccount(t.vault);
+    if (!vault || !vault.value().program || vault.value().program->program != BuiltIn::VAULT) {
+      return refused("The series' vault " + std::to_string(t.vault) + " is not there");
+    }
+    auto vaultTerms = vault::Terms::decode(vault.value().program->terms);
+    if (!vaultTerms || vaultTerms.value().series != host.self() || vaultTerms.value().bond != t.bond ||
+        vaultTerms.value().owner != t.owner) {
+      return refused("The series' vault " + std::to_string(t.vault) + " backs another series or bond");
+    }
   }
   if (t.coverRatio > 0) {
     // What a commitment owes is no more than the bond backs, nor what the accounts pledged to it hold.
@@ -460,10 +477,13 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   }
 
   // A series with a bond lives through every window this commitment may need: the next period's
-  // grace, its finality and a check window, or a final one's check window (PG046). Nothing but rent
-  // leaves its balance, so what this finds stays.
+  // grace, its finality and a check window (PG046), or after a final one its bond's release delay and a
+  // check window to close its vault in (PG047). Nothing but rent leaves its balance, so what this finds
+  // stays. Its bond and its vault live as long.
   if (t.bond != 0) {
-    const auto until = c.final ? add(slot, checkWindow) : livesThrough(t, state.next + 1, checkWindow, host.network());
+    const auto released = add(releaseDelay, checkWindow);
+    const auto until = c.final ? (released ? add(slot, *released) : std::nullopt)
+                               : livesThrough(t, state.next + 1, checkWindow, host.network());
     if (!until) {
       return refused("The series' windows run past any slot");
     }
@@ -480,6 +500,15 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
             checkRentThrough("The series", *until, slot, rentBalanceOf(self.value()), rent.value(), host.network());
         !paid) {
       return paid;
+    }
+    const auto rentOf = [&host](const NewAccount& asked) { return host.rentOf(asked); };
+    if (auto paid = checkAccountRentThrough("The bond", bond, *until, slot, rentOf, host.network()); !paid) {
+      return paid;
+    }
+    if (t.vault != 0) {
+      if (auto paid = checkAccountRentThrough("The vault", vault, *until, slot, rentOf, host.network()); !paid) {
+        return paid;
+      }
     }
   }
 
@@ -523,15 +552,19 @@ uint64_t rentBalanceOf(const AccountView& account) {
   return native > held ? native - held : 0;
 }
 
-Roe<void> checkRentThrough(std::string_view who, uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent,
-                           const Network& network) {
+std::optional<uint64_t> rentThrough(uint64_t until, uint64_t slot, uint64_t rent, const Network& network) {
   if (until <= slot || rent == 0) {
-    return {};
+    return uint64_t{0};
   }
   // Renewals are at least this far apart, so k of them reach at least k intervals past now.
   const uint64_t interval = std::max<uint64_t>(network.renewalSeconds, network.slotDuration);
   const auto renewals = interval == 0 ? std::nullopt : mulDivUp(until - slot, network.slotDuration, interval);
-  const auto needed = renewals ? mulDivUp(*renewals, rent, 1) : std::nullopt;
+  return renewals ? mulDivUp(*renewals, rent, 1) : std::nullopt;
+}
+
+Roe<void> checkRentThrough(std::string_view who, uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent,
+                           const Network& network) {
+  const auto needed = rentThrough(until, slot, rent, network);
   if (!needed || balance < *needed) {
     return refused(std::string(who) + " needs " +
                    (needed ? std::to_string(*needed) : std::string("more than any balance")) +

@@ -1124,7 +1124,7 @@ Ledger::TxProgramCreate bondCreation(Net& net, uint64_t owner, uint64_t bondId, 
   Ledger::TxProgramCreate tx = net.creation(owner, bondId, 100'000 + kSeriesRent, 100'000); // its rent too (PG047)
   tx.program = program::BuiltIn::BOND;
   tx.meta = terms.encode();
-  tx.capacity = program::bond::capacityNeeded();
+  tx.capacity = program::bond::capacityNeeded(terms);
   tx.fee = 100; // rent on the terms' keys, and the new-account fee
   return tx;
 }
@@ -1140,6 +1140,9 @@ void shortWindows(Chain::BlockChainConfig& config) {
       entry.bytes = p.encode();
     } else if (entry.program == program::BuiltIn::BOND) {
       entry.bytes = b.encode();
+    } else if (entry.program == program::BuiltIn::CHALLENGE) {
+      // The least answer window: what a slash keeps for rent through `settle` stays small (PG047).
+      entry.bytes = program::challenge::Params{100, program::challenge::Params::MIN_ANSWER_WINDOW_SECONDS}.encode();
     }
   }
 }

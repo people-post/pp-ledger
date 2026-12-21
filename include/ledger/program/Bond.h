@@ -96,6 +96,11 @@ struct Terms {
   std::string seriesTerms;
   /** The series' vault, 0 for none: the bond finds it without reading the series (PG047). */
   uint64_t vault{0};
+  /**
+   * With a vault, how many periods its count of open timely challenges covers (PG047): at least
+   * `timelyPeriodsNeeded` when made. 0 without one.
+   */
+  uint32_t timelyPeriods{0};
 
   std::string encode() const;
   static ResultOrError<Terms, RoeErrorBase> decode(std::string_view bytes);
@@ -136,8 +141,46 @@ struct State {
   std::string encode() const;
 };
 
-/** What a bond's account needs for its state. */
-uint64_t capacityNeeded();
+/**
+ * The timely challenges a bond with a vault has open, by the period each holds its series to (PG047):
+ * exact, so a vault's payout waits for every one that could undo it and for no other. A ring of
+ * `(period, count)` over the periods that can still have one answerable, and the lowest period whose
+ * count left the ring unanswered, with how many: those end only in a slash.
+ */
+struct Timely {
+  constexpr static uint32_t MAX_PERIODS = uint32_t{1} << 20;
+  constexpr static size_t ENTRY_BYTES = 8 + 4;
+
+  uint64_t stuckPeriod{0};
+  uint32_t stuckCount{0};
+  /** `timelyPeriods` entries; period `p` at `p mod` their number, a count of 0 empty. */
+  std::vector<std::pair<uint64_t, uint32_t>> ring;
+
+  /** As `account` stores it, for a ring of `periods`; empty when nothing was stored. */
+  static ResultOrError<Timely, RoeErrorBase> read(const ProgramAccount& account, uint32_t periods);
+  std::string encode() const;
+  /** A timely challenge of `period` opened. An entry it finds of another period left the ring: stuck. */
+  void open(uint64_t period);
+  /** One of `period` was answered or slashed; false when none is counted. */
+  bool close(uint64_t period);
+  /** The lowest period with a timely challenge open; none when none is. */
+  std::optional<uint64_t> lowest() const;
+};
+
+/**
+ * How many periods can have an answerable timely challenge at once (PG047): a timely challenge of
+ * period `q` opens by `q`'s commitment plus `checkWindowSlots` and is answered by an answer window
+ * later, and `q` is committed by its grace's end. Past `⌊(deadline + grace + checkWindow + answer
+ * window) / period⌋ + 1` periods none of an older one is answerable. None past range.
+ */
+std::optional<uint64_t> timelyPeriodsNeeded(const series::Terms& series, uint64_t checkWindowSlots,
+                                            const Network& network);
+
+/** A challenge's answer window on this network, in slots. */
+uint64_t answerWindowSlots(const Network& network);
+
+/** What a bond's account needs for its state, and with a vault its count of timely challenges. */
+uint64_t capacityNeeded(const Terms& terms);
 
 /**
  * What an equivocation proves (PG011, PG033, PG039): every form is something the bond's keys or its

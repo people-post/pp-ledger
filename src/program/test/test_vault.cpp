@@ -3,6 +3,7 @@
 #include "ledger/common/Utilities.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Challenge.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Vault.h"
 
@@ -26,6 +27,12 @@ bool has(const std::string& text, const std::string& part) {
   return text.find(part) != std::string::npos;
 }
 
+std::string missed() {
+  bond::Slash slash;
+  slash.fault = bond::Fault::Missed;
+  return slash.encode();
+}
+
 /** A series with a vault and a bond, made in order: series, vault, bond (PG047). */
 struct Scene {
   test::World w;
@@ -39,6 +46,7 @@ struct Scene {
     w.network.params[BuiltIn::SERIES] = series::Params{30, 3600, 86'400, 100}.encode();
     w.network.params[BuiltIn::BOND] = bond::Params{3600, 1, 3600, 1'000}.encode();
     w.network.params[BuiltIn::VAULT] = vault::Params{50}.encode();
+    w.network.params[BuiltIn::CHALLENGE] = challenge::Params{100, 3600}.encode(); // an answer window of 720 slots
     w.network.renewalSeconds = 86'400;
     w.network.networkId = "test-net";
     w.now.slot = 50;
@@ -75,6 +83,7 @@ struct Scene {
     bondTerms.checkWindowSlots = 720;
     bondTerms.seriesTerms = vaultTerms.seriesTerms;
     bondTerms.vault = kVault;
+    bondTerms.timelyPeriods = 22; // ⌊(10 + 720 + 720 + 720) / 100⌋ + 1
   }
 
   std::string makeSeries(uint64_t by = kOwner) {
@@ -89,7 +98,7 @@ struct Scene {
   }
   std::string makeBond() {
     return w.make(kOwner, kBond,
-                  NewAccount{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(),
+                  NewAccount{BuiltIn::BOND, bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(bondTerms),
                              kStake + kRent, kStake});
   }
 };
@@ -199,7 +208,13 @@ TEST(VaultTest, ABondWithAVaultSlashesForEverythingIntoDistributions) {
   EXPECT_TRUE(has(s.makeBond(), "all three faults"));
   s.bondTerms = good;
   s.bondTerms.vault = 0;
+  s.bondTerms.timelyPeriods = 0;
   EXPECT_TRUE(has(s.makeBond(), "names another bond or vault")) << "the series' vault, not none";
+  // Its timely challenges counted by period over every period that can have one answerable (PG047).
+  s.bondTerms = good;
+  EXPECT_EQ(bond::timelyPeriodsNeeded(s.seriesTerms, good.checkWindowSlots, s.w.network), 22u);
+  s.bondTerms.timelyPeriods = 21;
+  EXPECT_TRUE(has(s.makeBond(), "over 22 to"));
   s.bondTerms = good;
   ASSERT_EQ(s.makeBond(), "");
 }
@@ -217,9 +232,102 @@ TEST(VaultTest, TheBondsCreationChecksTheRentOfAllThree) {
   EXPECT_TRUE(has(s.makeBond(), "The series needs 3"));
   s.w.accounts.at(kSeries).balance = 3;
   ASSERT_EQ(s.w.make(kOwner, kBond,
-                     NewAccount{BuiltIn::BOND, s.bondTerms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(),
-                                kStake + 2, kStake}),
+                     NewAccount{BuiltIn::BOND, s.bondTerms.encode(), AccountIds::ID_RECYCLE,
+                                bond::capacityNeeded(s.bondTerms), kStake + 2, kStake}),
             "The bond needs 3 for its rent through slot 1650, and has 2");
+}
+
+TEST(VaultTest, TheBondCountsTimelyChallengesByPeriodExactly) {
+  // PG047 (8): a ring of (period, count) and a stuck period for counts that left it unanswered.
+  bond::Timely t;
+  t.ring.assign(4, {0, 0});
+  EXPECT_FALSE(t.lowest());
+  t.open(5);
+  t.open(6);
+  t.open(5);
+  EXPECT_EQ(t.lowest(), 5u);
+  ASSERT_TRUE(t.close(5));
+  EXPECT_EQ(t.lowest(), 5u) << "one of period 5 is still open";
+  ASSERT_TRUE(t.close(5));
+  EXPECT_EQ(t.lowest(), 6u) << "exact: no stale lowest";
+  EXPECT_FALSE(t.close(5)) << "none counted";
+
+  // Period 10 takes 6's place in the ring: 6's challenge is past answering, and holds as stuck.
+  t.open(10);
+  EXPECT_EQ(t.stuckCount, 1u);
+  EXPECT_EQ(t.lowest(), 6u);
+  ASSERT_TRUE(t.close(6)) << "its slash ends it";
+  EXPECT_EQ(t.stuckCount, 0u);
+  EXPECT_EQ(t.lowest(), 10u);
+
+  ProgramAccount account;
+  account.storage["timely"] = t.encode();
+  auto read = bond::Timely::read(account, 4);
+  ASSERT_TRUE(read.isOk());
+  EXPECT_EQ(read.value().lowest(), 10u);
+  EXPECT_FALSE(bond::Timely::read(account, 5).isOk()) << "a ring of another size";
+}
+
+TEST(VaultTest, ASeriesCommitsOnlyWithItsVaultAliveAndNamingItBack) {
+  Scene s;
+  ASSERT_EQ(s.makeSeries(), "");
+  ASSERT_EQ(s.makeVault(), "");
+  ASSERT_EQ(s.makeBond(), "");
+  series::Commit c{std::string(32, 'a'), 0, 0, 1, false, 0};
+  s.w.now.slot = *s.seriesTerms.endOf(0);
+  // The vault's rent through the next period's windows, as the series' own and the bond's (PG047).
+  s.w.accounts.at(kVault).balance = 2;
+  EXPECT_TRUE(has(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "The vault needs 3"));
+  s.w.accounts.at(kVault).balance = kRent;
+  s.w.accounts.at(kBond).balance = kStake + 2;
+  EXPECT_TRUE(has(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "The bond needs 3"));
+  s.w.accounts.at(kBond).balance = kStake + kRent;
+  const auto vault = s.w.accounts.at(kVault);
+  s.w.accounts.erase(kVault);
+  EXPECT_TRUE(has(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "vault " + std::to_string(kVault)));
+  s.w.accounts.emplace(kVault, vault);
+  ASSERT_EQ(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "");
+}
+
+TEST(VaultTest, ASlashKeepsTheRentThroughSettleFromTheStake) {
+  // PG047 (6): before the prover's share, the stake pays what the bond and its vault lack for rent
+  // through the slot `settle` may be needed by, plus a check window to call it in.
+  Scene s;
+  ASSERT_EQ(s.makeSeries(), "");
+  ASSERT_EQ(s.makeVault(), "");
+  ASSERT_EQ(s.makeBond(), "");
+  s.w.accounts.at(kBond).balance = kStake; // nothing above its stake
+  s.w.accounts.at(kVault).balance = 1;     // 2 short of a renewal
+  const uint64_t graceEnd = *s.seriesTerms.graceEndOf(0);
+  s.w.now.slot = graceEnd + 10;
+  s.w.finalized = graceEnd + 1;
+  ASSERT_EQ(s.w.call(kStranger, kBond, bond::M_SLASH, missed()), "");
+  // Kept: 3 for the bond, 2 for the vault; the share is 10 % of the rest, 9 995.
+  EXPECT_EQ(s.w.balance(kStranger), 100'000 + 999);
+  EXPECT_EQ(s.w.balance(kVault), 3);
+  EXPECT_EQ(s.w.state(kBond).held, kStake - 5 - 999);
+  EXPECT_EQ(s.w.balance(kBond), static_cast<int64_t>(kStake - 2 - 999)) << "its own rent stays in it, above held";
+}
+
+TEST(VaultTest, ReleaseWaitsForTheVaultToClose) {
+  Scene s;
+  ASSERT_EQ(s.makeSeries(), "");
+  ASSERT_EQ(s.makeVault(), "");
+  ASSERT_EQ(s.makeBond(), "");
+  s.w.now.slot = *s.seriesTerms.endOf(0);
+  // A final commitment holds the series, its bond and its vault through the release delay and a check
+  // window: 200 + 720 + 720.
+  s.w.accounts.at(kSeries).balance = 2;
+  EXPECT_TRUE(
+      has(s.w.call(kOwner, kSeries, series::M_COMMIT, series::Commit{std::string(32, 'a'), 0, 0, 1, true, 0}.encode()),
+          "The series needs 3 for its rent through slot 1640"));
+  s.w.accounts.at(kSeries).balance = kRent;
+  ASSERT_EQ(
+      s.w.call(kOwner, kSeries, series::M_COMMIT, series::Commit{std::string(32, 'a'), 0, 0, 1, true, 0}.encode()), "");
+  s.w.now.slot += s.bondTerms.releaseDelaySlots;
+  EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "not closed yet"));
+  s.w.accounts.at(kVault).program->storage["state"] = vault::State{0, 0, vault::Phase::Closed}.encode();
+  ASSERT_EQ(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "");
 }
 
 } // namespace

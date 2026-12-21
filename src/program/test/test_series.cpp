@@ -95,6 +95,7 @@ struct FakeHost : Host {
       return Error("no account " + std::to_string(accountId));
     }
     AccountView view;
+    view.wallet.mBalances[AccountIds::ID_GENESIS] = static_cast<int64_t>(bondAccount.held) + balance_;
     view.program = std::make_shared<const ProgramAccount>(bondAccount);
     return view;
   }

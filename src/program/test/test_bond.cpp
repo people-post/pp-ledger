@@ -108,8 +108,9 @@ struct Scene {
     bondTerms.rentPeriods = 1;
     bondTerms.checkWindowSlots = 720;
     bondTerms.seriesTerms = series::termsHash(seriesTerms.encode());
-    NewAccount bond{BuiltIn::BOND,          bondTerms.encode(),   AccountIds::ID_RECYCLE,
-                    bond::capacityNeeded(), kStake + kSeriesRent, kStake};
+    NewAccount bond{BuiltIn::BOND,          bondTerms.encode(),
+                    AccountIds::ID_RECYCLE, bond::capacityNeeded(bondTerms),
+                    kStake + kSeriesRent,   kStake};
     EXPECT_EQ(w.make(kOwner, kBond, bond), "");
   }
 
@@ -187,7 +188,8 @@ TEST(BondTest, CreationKeepsToTheNetworksBounds) {
   Scene s;
   auto check = [&](const std::function<void(bond::Terms&, NewAccount&)>& change, uint64_t creator = kOwner) {
     bond::Terms t = s.bondTerms;
-    NewAccount account{BuiltIn::BOND, {}, AccountIds::ID_RECYCLE, bond::capacityNeeded(), 10 + kSeriesRent, 10};
+    NewAccount account{BuiltIn::BOND,    {}, AccountIds::ID_RECYCLE, bond::capacityNeeded(s.bondTerms),
+                       10 + kSeriesRent, 10};
     change(t, account);
     if (account.terms.empty()) {
       account.terms = t.encode();
@@ -419,8 +421,8 @@ TEST(BondTest, WithNothingCommittedOrAnAccountNamedTheRestGoesThere) {
   bond::Terms terms = p.bondTerms;
   terms.payTo = kElsewhere;
   terms.faults = 0x02; // missed only
-  NewAccount account{BuiltIn::BOND,          terms.encode(),       AccountIds::ID_RECYCLE,
-                     bond::capacityNeeded(), kStake + kSeriesRent, kStake};
+  NewAccount account{BuiltIn::BOND,        terms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(terms),
+                     kStake + kSeriesRent, kStake};
   p.w.accounts.erase(kBond);
   ASSERT_EQ(p.w.make(kOwner, kBond, account), "");
   bond::Slash slash;
@@ -499,8 +501,8 @@ TEST(BondTest, ARestOwedToAnAccountThatIsGoneIsRecycled) {
   Scene s;
   bond::Terms terms = s.bondTerms;
   terms.payTo = kElsewhere;
-  NewAccount account{BuiltIn::BOND,          terms.encode(),       AccountIds::ID_RECYCLE,
-                     bond::capacityNeeded(), kStake + kSeriesRent, kStake};
+  NewAccount account{BuiltIn::BOND,        terms.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(terms),
+                     kStake + kSeriesRent, kStake};
   s.w.accounts.erase(kBond);
   ASSERT_EQ(s.w.make(kOwner, kBond, account), "");
   // The account the terms pay ended since (its rent, or it never was): the settlement still goes through.
@@ -592,7 +594,7 @@ TEST(BondTest, ItAnswersOnlyForTheSeriesTermsItWasMadeFor) {
     t.seriesTerms = seriesTermsHash;
     s.w.accounts.erase(kBond);
     return s.w.make(kOwner, kBond,
-                    NewAccount{BuiltIn::BOND, t.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(),
+                    NewAccount{BuiltIn::BOND, t.encode(), AccountIds::ID_RECYCLE, bond::capacityNeeded(t),
                                kStake + kSeriesRent, kStake});
   };
   EXPECT_TRUE(has(remakeBond(std::string(32, 'x')), "is not the one the bond was made for"));
@@ -625,8 +627,9 @@ TEST(BondTest, ItsSeriesPaysItsRentThroughEveryWindow) {
   // PG046: renewals of a day at 3 each. A bond is made as after a commitment of period −1: its
   // series' rent through period 0's grace end (slot 930), the finality bound and the check window.
   Scene s;
-  const NewAccount bond{BuiltIn::BOND,          s.bondTerms.encode(), AccountIds::ID_RECYCLE,
-                        bond::capacityNeeded(), kStake + kSeriesRent, kStake};
+  const NewAccount bond{BuiltIn::BOND,          s.bondTerms.encode(),
+                        AccountIds::ID_RECYCLE, bond::capacityNeeded(s.bondTerms),
+                        kStake + kSeriesRent,   kStake};
   auto remake = [&]() {
     s.w.accounts.erase(kBond);
     return s.w.make(kOwner, kBond, bond);
@@ -645,10 +648,12 @@ TEST(BondTest, ItsSeriesPaysItsRentThroughEveryWindow) {
   s.w.accounts.at(kSeries).balance = 3;
   ASSERT_EQ(s.commit(s.standard(), 1), "");
 
-  // A final one only through its own window. Renewing every slot, the next period's grace is the
-  // difference: 1 130 + 720 against 300 + 720.
+  // A final one through its bond's release delay and a check window to close a vault in (PG047).
+  // Renewing every slot, the next period's grace is the difference: 1 130 + 720 against 300 + 720 + 720.
+  // The bond's rent is checked as far: it has its own month and more.
   s.w.network.renewalSeconds = 5;
-  s.w.accounts.at(kSeries).balance = 720 * 3;
+  s.w.accounts.at(kSeries).balance = 1440 * 3;
+  s.w.accounts.at(kBond).balance += 1550 * 3;
   EXPECT_TRUE(has(s.commit(s.standard(), 2), "needs 4650 for its rent through slot 1850"));
   ASSERT_EQ(s.commit(s.standard(), 2, /*final=*/true), "");
 }

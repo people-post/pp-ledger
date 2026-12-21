@@ -189,6 +189,12 @@ uint64_t rentBalanceOf(const AccountView& account);
  * renewals are at least `max(renewalSeconds, slotDuration)` apart, so `k` renewals' rent lasts at least
  * `k` of them.
  */
+/**
+ * The rent that pays an account's renewals from `slot` through `until` (PG046): `k × rent`, `k` the
+ * renewals at least `max(renewalSeconds, slotDuration)` apart that can come in between. None past range.
+ */
+std::optional<uint64_t> rentThrough(uint64_t until, uint64_t slot, uint64_t rent, const Network& network);
+
 Roe<void> checkRentThrough(std::string_view who, uint64_t until, uint64_t slot, uint64_t balance, uint64_t rent,
                            const Network& network);
 
