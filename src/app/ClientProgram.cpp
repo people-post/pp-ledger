@@ -244,6 +244,14 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
                                 "With a vault: how many of its deposits the commitments have credited so far");
   seriesCommit_.cmd->add_option("--pay", pay_, "Paid in: a late commitment's fee (the rest comes back)");
 
+  seriesPledge_.cmd =
+      series->add_subcommand("pledge", "Pledge your account to a series with cover: its balance covers it");
+  addSendOptions(seriesPledge_, "The account that pledges: it signs, its consent");
+  seriesPledge_.cmd->add_option("--series", series_, "The series account")->required();
+  seriesUnpledge_.cmd = series->add_subcommand("unpledge", "Lift your account's pledge to a series");
+  addSendOptions(seriesUnpledge_, "The account pledged");
+  seriesUnpledge_.cmd->add_option("--series", series_, "The series account")->required();
+
   auto* bond = program_->add_subcommand("bond", "A bond answering for a series");
   bond->require_subcommand(1);
   bondCreate_.cmd = bond->add_subcommand("create", "Make a bond account");
@@ -460,10 +468,10 @@ bool ProgramCommands::needsNode() const {
 }
 
 const ProgramCommands::Send* ProgramCommands::parsedSend() const {
-  for (const Send* send :
-       {&seriesCreate_, &seriesCommit_, &bondCreate_, &bondRelease_, &bondSlash_, &bondSettle_, &challengeOpen_,
-        &challengeAnswer_, &distributionCreate_, &claim_, &vaultCreate_, &vaultDeposit_, &vaultWithdraw_, &vaultReturn_,
-        &vaultPay_, &vaultRedirect_, &vaultRefund_, &vaultClose_}) {
+  for (const Send* send : {&seriesCreate_,       &seriesCommit_, &seriesPledge_,  &seriesUnpledge_, &bondCreate_,
+                           &bondRelease_,        &bondSlash_,    &bondSettle_,    &challengeOpen_,  &challengeAnswer_,
+                           &distributionCreate_, &claim_,        &vaultCreate_,   &vaultDeposit_,   &vaultWithdraw_,
+                           &vaultReturn_,        &vaultPay_,     &vaultRedirect_, &vaultRefund_,    &vaultClose_}) {
     if (send->cmd->parsed()) {
       return send;
     }
@@ -1624,6 +1632,9 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
   } else if (&send == &vaultReturn_) {
     call(vault_, prog::BuiltIn::VAULT, prog::vault::M_RETURN, prog::vault::ReturnArgs{depositNumber_, amount_}.encode(),
          0, {});
+  } else if (&send == &seriesPledge_ || &send == &seriesUnpledge_) {
+    call(series_, prog::BuiltIn::SERIES, &send == &seriesPledge_ ? prog::series::M_PLEDGE : prog::series::M_UNPLEDGE,
+         "", 0, {});
   } else if (&send == &vaultPay_) {
     call(vault_, prog::BuiltIn::VAULT, prog::vault::M_PAY, prog::vault::PayArgs{payoutNumber_}.encode(), 0, {});
   } else if (&send == &vaultRedirect_) {
