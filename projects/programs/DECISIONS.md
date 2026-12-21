@@ -1072,8 +1072,9 @@ amendments to PG035's design in [§ 9.6](DESIGN.md#96-vault) (7, 8).
 6. **Everything a series with a bond needs stays alive.** Each commitment, and each creation that reads the series,
    needs the rent of the series, its bond and its vault paid through the bound, each from its balance above `held`.
    At its slash the bond keeps, from the stake and before the prover's share, its own rent and its vault's through the
-   latest slot `settle` can be needed (the newest commitment's slot plus `checkWindow`, an answer window and the
-   finality lag), and pays the vault's part to it. At a drain or a close the vault keeps the bond's `rentPeriods` of its
+   later of the first slot `settle` can run (the newest commitment's slot plus `checkWindow`, an answer window and the
+   finality lag) and the slash's own slot, plus a `checkWindow` to call `settle` in, and pays the vault's part to it.
+   Where the stake can't cover that, it keeps what there is. At a drain or a close the vault keeps the bond's `rentPeriods` of its
    own rent, from its balance above `held` first, then from what it holds, so refunds and owed payouts have as long as
    a distribution's claims.
 7. **A payout waits for every timely challenge that could undo it** (amends § 9.6). A payout covered by period `p` is
@@ -1089,7 +1090,9 @@ amendments to PG035's design in [§ 9.6](DESIGN.md#96-vault) (7, 8).
    `deposits`: the highest deposit number credited so far, at least the last due by its period and at most the last
    recorded, never going back, checked by the series against the vault. The drain refunds every deposit above the last
    good commitment's number and keeps none below it; a `credited` challenge holds the holder to every deposit at or
-   below the number of the commitment that first counts it. Kept, and the bond's copies of it, gain those 8 bytes.
+   below the number of the commitment that first counts it. A deposit record stays until that commitment has stood
+   `checkWindow` with no timely challenge open against it or an earlier period, and no return of it is pending. Kept,
+   and the bond's copies of it, gain those 8 bytes.
 
 **Rationale:**
 - (1) and (2) are PG045 and PG046 applied to a third account. The stake goes last because a stranger taking the id of
@@ -1103,7 +1106,8 @@ amendments to PG035's design in [§ 9.6](DESIGN.md#96-vault) (7, 8).
   series too.
 - (6) A bond or vault that can't pay its rent ends into the recycle account, the vault with its holders' money. The
   series reads both at every commitment, so it checks their rent where it checks its own. After a slash nothing may
-  depend on the owner paying, so the stake pays the rent through `settle`.
+  depend on the owner paying, so the stake pays the rent through `settle`, with a check window to call it in: a slash
+  for a miss comes long after the newest commitment, and nobody is bound to settle at the first slot it can.
 - (7) § 9.6 freed a payout by its commitment's age, since "a timely challenge can't still be open against an older
   commitment". It can: one left unanswered stays open until somebody calls `slash`, and at the moment the clamp
   lifted it was slashable, not slashed. The owner commits a tree crediting an accomplice, signs the payout, leaves a
@@ -1128,6 +1132,9 @@ amendments to PG035's design in [§ 9.6](DESIGN.md#96-vault) (7, 8).
 - The holder keeps the vault's rent ahead, rings included (about 3.5 MB for the example in § 9.6).
 - Everything in the vault waits while a slash settles: at most the check window, as a payout already does.
 - A slash takes the rent through `settle` from the stake before the prover's share.
+- A config change that lengthens the answer window can age a count out of the bond's ring while its challenge is still
+  answerable: its answer then lowers the stuck count, and the stuck period holds payouts until that count is 0. That
+  costs liveness, never safety.
 
 **Alternatives rejected:**
 - Series, bond, then vault: the stake locked before everything it answers for exists.
