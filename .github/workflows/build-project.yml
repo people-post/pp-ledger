@@ -202,11 +202,80 @@ jobs:
       - name: Configure it with this repository's tests on
         run: cmake -S cmake/consumers/library -B build-consumer-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DPP_LEDGER_BUILD_TESTS=ON
 
+  # pp-ledger's own tests under AddressSanitizer (leaks included) and UndefinedBehaviorSanitizer; the decoders' fuzz
+  # targets (pp-specs cpp-source-layout CS027) join this job when they exist. Every library is built instrumented, the
+  # pinned dependencies included, so a fault reached through them is seen; their own tests run in their own repositories.
+  sanitizers:
+    needs: changes
+    if: needs.changes.outputs.build_os != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CCACHE_COMPRESSLEVEL: 5
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache clang cmake ninja-build
+
+      - name: ccache directory and key
+        run: |
+          mkdir -p .cache/ccache
+          echo "CCACHE_DIR=${{ github.workspace }}/.cache/ccache" >> "$GITHUB_ENV"
+          echo "PP_RUNNER_IMAGE=${ImageOS:-self-hosted}-${ImageVersion:-none}" >> "$GITHUB_ENV"
+
+      # Restored on every run, saved from main alone: a PR's objects would crowd the repository's cache quota.
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: Linux-sanitizers-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake', '.github/workflows/build-project.yml') }}-${{ github.sha }}
+          restore-keys: |
+            Linux-sanitizers-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake', '.github/workflows/build-project.yml') }}-
+            Linux-sanitizers-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          ccache --zero-stats || true
+          flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          cmake -S . -B build-san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DPP_LEDGER_BUILD_TESTS=ON -DPP_LEDGER_BUILD_HTTP=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
+
+      - name: Build
+        run: cmake --build build-san -j 4
+
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        # Two at a time, as the build job's tests (scripts/ci-build.sh): some tests time slots and syncs.
+        run: ctest --test-dir build-san --output-on-failure --no-tests=error --parallel 2 --timeout 900
+
+      - name: ccache stats
+        if: always()
+        run: ccache --show-stats || true
+
+      - name: Save ccache
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
+
   # The one check branch protection requires: every job passed or was skipped as planned. A build the changes job skips
   # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
   # asks for this one instead of each build.
   required:
-    needs: [format, changes, build, consumer]
+    needs: [format, changes, build, consumer, sanitizers]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -216,11 +285,16 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           PLANNED: ${{ needs.changes.outputs.build_os }}
           BUILD: ${{ needs.build.result }}
+          SANITIZERS: ${{ needs.sanitizers.result }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' >/dev/null
-          # A build was planned yet skipped: a skip passed down where none was meant.
-          if [ "$CHANGES" = success ] && [ "$PLANNED" != '[]' ] && [ "$BUILD" = skipped ]; then
-            echo "::error::a build was planned ($PLANNED) but the build job was skipped"
-            exit 1
+          # A build was planned yet a job that runs with it was skipped: a skip passed down where none was meant.
+          if [ "$CHANGES" = success ] && [ "$PLANNED" != '[]' ]; then
+            for job in "build:$BUILD" "sanitizers:$SANITIZERS"; do
+              if [ "${job#*:}" = skipped ]; then
+                echo "::error::a build was planned ($PLANNED) but the ${job%%:*} job was skipped"
+                exit 1
+              fi
+            done
           fi
