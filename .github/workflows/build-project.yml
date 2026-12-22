@@ -202,9 +202,9 @@ jobs:
       - name: Configure it with this repository's tests on
         run: cmake -S cmake/consumers/library -B build-consumer-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DPP_LEDGER_BUILD_TESTS=ON
 
-  # pp-ledger's own tests under AddressSanitizer (leaks included) and UndefinedBehaviorSanitizer (pp-specs
-  # cpp-source-layout CS027: the decoders' fuzz targets run here too). Every library is built instrumented, the pinned
-  # dependencies included, so a fault reached through them is seen; their own tests run in their own repositories.
+  # pp-ledger's own tests under AddressSanitizer (leaks included) and UndefinedBehaviorSanitizer; the decoders' fuzz
+  # targets (pp-specs cpp-source-layout CS027) join this job when they exist. Every library is built instrumented, the
+  # pinned dependencies included, so a fault reached through them is seen; their own tests run in their own repositories.
   sanitizers:
     needs: changes
     if: needs.changes.outputs.build_os != '[]'
@@ -285,11 +285,16 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           PLANNED: ${{ needs.changes.outputs.build_os }}
           BUILD: ${{ needs.build.result }}
+          SANITIZERS: ${{ needs.sanitizers.result }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' >/dev/null
-          # A build was planned yet skipped: a skip passed down where none was meant.
-          if [ "$CHANGES" = success ] && [ "$PLANNED" != '[]' ] && [ "$BUILD" = skipped ]; then
-            echo "::error::a build was planned ($PLANNED) but the build job was skipped"
-            exit 1
+          # A build was planned yet a job that runs with it was skipped: a skip passed down where none was meant.
+          if [ "$CHANGES" = success ] && [ "$PLANNED" != '[]' ]; then
+            for job in "build:$BUILD" "sanitizers:$SANITIZERS"; do
+              if [ "${job#*:}" = skipped ]; then
+                echo "::error::a build was planned ($PLANNED) but the ${job%%:*} job was skipped"
+                exit 1
+              fi
+            done
           fi
