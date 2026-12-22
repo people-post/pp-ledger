@@ -1181,3 +1181,38 @@ bond's `held` went with it, since a series with a vault never had one.
 **Alternatives rejected:**
 - Keeping pledges beside the vault: two covers, and the weaker one needs the most code.
 - Removing the reserved fields now: a consensus change on every running network, to save 12 bytes.
+
+## PG049 — A commitment names its period
+
+**Date:** 2026-12-22  
+**Status:** Accepted (Hongwei, 2026-12-22)  
+**Decision:** The series' `commit` arguments carry the period they commit (`u64 period`, after the version byte), and
+the series refuses a commitment unless that is the period it has due (`next`). Its version byte goes to 2, so a
+reader of the old layout refuses it as another version instead of reading the period as the root; nothing else is
+kept for version 1, since the series is not switched on on any network and its arguments are not frozen (pg8).  
+**Rationale:** A commitment took the period due when it was included. So one signed for period *p*, still pending
+when *p* is committed by another, could be included later as *p + 1*'s once *p + 1* had ended: a service catching up
+in its grace would find a tree committed for a period it was not made for, with its total, its `lastSequence` and its
+deposits counted there. Naming the period binds the signature to it, at 8 bytes a commitment.  
+**Costs accepted:** A commitment is 8 bytes longer, and its sender reads which period is due before signing
+(`pp-client program series commit` reads it from the node unless `--period` names it).  
+**Alternatives rejected:** Relying on the call's validity window alone: it bounds when a record can be included, not
+which period it lands in, and a window is chosen by the sender.
+
+## PG050 — A return names what the deposit keeps
+
+**Date:** 2026-12-22  
+**Status:** Accepted (Hongwei, 2026-12-22)  
+**Decision:** The vault's `return` arguments name `keep`, what stays of a deposit's amount not yet returned
+(`left − returning`) once the return is queued, in place of the amount that goes back. It is refused unless `keep` is
+below `left − returning`; it queues one payout of the difference. Version 2, as PG049's commitment, with nothing kept
+for version 1.  
+**Rationale:** A return of an amount adds up: sent twice, by a retry after a lost reply or a resend after a rewind
+past its validity window, it returns twice. `left − returning` moves only by a return (down) and by a drain's cancel
+(up, after which no return is taken), while paying a return lowers `left` and `returning` alike. So a return named by
+what stays counts once, whenever it is sent again. Naming the total `returning` would not, since paying lowers it.  
+**Costs accepted:** Its sender reads the deposit before signing (`pp-client program vault return --amount` reads it
+from the node; `--keep` names it).  
+**Alternatives rejected:** Relying on the idempotency key alone: it refuses the same key only inside the sender's
+validity window, and a resend after that window is a new record. A no-op in place of a refusal when nothing is left
+to return: it would put a record that changes nothing in a block, and PG049 refuses the same way.

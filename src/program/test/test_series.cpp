@@ -31,6 +31,8 @@ Network testNetwork() {
 
 /** One day of 5 s slots. */
 constexpr uint64_t kDay = 17'280;
+// A commitment for whatever period the series has due (the harness fills it in).
+constexpr uint64_t kDue = ~uint64_t{0};
 
 Terms terms(uint64_t bond = 0) {
   Terms t;
@@ -114,7 +116,11 @@ struct FakeHost : Host {
     return s ? s.value() : State{};
   }
   /** "" or why the commitment was refused. */
+  /** `c` at `slot`; a commitment whose period is kDue commits the period the series has due. */
   std::string commit(uint64_t slot, Commit c, uint64_t value = 0) {
+    if (c.period == kDue) {
+      c.period = read().next;
+    }
     now_.slot = slot;
     now_.height = slot / 2;
     value_ = value;
@@ -126,6 +132,7 @@ struct FakeHost : Host {
 
 Commit commitment(uint64_t lastSequence, uint64_t total = 0, bool final = false) {
   Commit c;
+  c.period = kDue;
   c.root = std::string(32, static_cast<char>('a' + lastSequence % 26));
   c.total = total;
   c.depth = 3;
@@ -289,6 +296,25 @@ TEST(SeriesTest, CommitmentsComeInOrderAfterEachPeriod) {
   EXPECT_EQ(s.periodOf(6)->period, 2u);
   EXPECT_EQ(s.periodOf(9)->period, 2u);
   EXPECT_FALSE(s.periodOf(10)) << "not committed yet";
+}
+
+TEST(SeriesTest, ACommitmentCountsForItsOwnPeriodOnly) {
+  const Terms t = terms();
+  FakeHost host(t);
+  Commit first = commitment(5);
+  first.period = 1;
+  EXPECT_TRUE(has(host.commit(*t.endOf(0), first), "period 0 is due")) << "one made for a later period";
+  first.period = 0;
+  ASSERT_EQ(host.commit(*t.endOf(0), first), "");
+
+  // PG049: the same signed commitment sent again, once period 1 has ended too (an owner catching up in its grace),
+  // is not taken as period 1's.
+  EXPECT_TRUE(has(host.commit(*t.endOf(1), first), "period 1 is due"));
+  EXPECT_EQ(host.read().next, 1u);
+  Commit second = commitment(6);
+  second.period = 1;
+  ASSERT_EQ(host.commit(*t.endOf(1), second), "");
+  EXPECT_EQ(host.read().next, 2u);
 }
 
 TEST(SeriesTest, ALateCommitmentPaysTheFeeAndAMissedOneNeverComes) {
