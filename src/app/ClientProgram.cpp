@@ -415,7 +415,11 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   addSendOptions(vaultReturn_, "The vault's owner");
   vaultReturn_.cmd->add_option("--vault", vault_, "The vault account")->required();
   vaultReturn_.cmd->add_option("--deposit", depositNumber_, "The deposit's number")->required();
-  vaultReturn_.cmd->add_option("--amount", amount_, "What goes back")->required();
+  auto* keep = vaultReturn_.cmd->add_option(
+      "--keep", returnKeep_, "What stays of the deposit's amount not returned; refused unless it is less");
+  vaultReturn_.cmd
+      ->add_option("--amount", returnAmount_, "Or: what goes back, from what the node has not returned of it")
+      ->excludes(keep);
 
   vaultPay_.cmd = vault->add_subcommand("pay", "Pay a payout that has come due");
   addSendOptions(vaultPay_, "Anyone");
@@ -1637,8 +1641,32 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     }
     call(vault_, prog::BuiltIn::VAULT, prog::vault::M_WITHDRAW, a.encode(), 0, {});
   } else if (&send == &vaultReturn_) {
-    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_RETURN, prog::vault::ReturnArgs{depositNumber_, amount_}.encode(),
-         0, {});
+    prog::vault::ReturnArgs a{depositNumber_, 0};
+    if (returnKeep_) {
+      a.keep = *returnKeep_;
+    } else if (!returnAmount_) {
+      return fail("name what stays (--keep) or what goes back (--amount)");
+    } else {
+      auto account = readProgramAccount(client, vault_);
+      if (!account) {
+        return fail(account.error().message);
+      }
+      auto t = termsOf<prog::vault::Terms>(account.value(), prog::BuiltIn::VAULT, "vault");
+      auto st = prog::vault::State::read(account.value().program);
+      if (!t || !st) {
+        return fail(!t ? t.error().message : st.error().message);
+      }
+      auto deposit = prog::vault::depositAt(account.value().program, t.value(), st.value(), depositNumber_);
+      if (!deposit) {
+        return fail(deposit.error().message);
+      }
+      const uint64_t open = deposit.value().left - deposit.value().returning;
+      if (*returnAmount_ == 0 || *returnAmount_ > open) {
+        return fail("deposit " + std::to_string(depositNumber_) + " has " + std::to_string(open) + " not returned");
+      }
+      a.keep = open - *returnAmount_;
+    }
+    call(vault_, prog::BuiltIn::VAULT, prog::vault::M_RETURN, a.encode(), 0, {});
   } else if (&send == &vaultPay_) {
     call(vault_, prog::BuiltIn::VAULT, prog::vault::M_PAY, prog::vault::PayArgs{payoutNumber_}.encode(), 0, {});
   } else if (&send == &vaultRedirect_) {

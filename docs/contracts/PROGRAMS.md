@@ -685,7 +685,9 @@ where a leaf's owner signed, or back to whoever paid it in. As built, it joins t
   sequence, so the debit must already be in a commitment the ring keeps. One recorded for the same debit
   (`H("pp-ledger/payout-debit/v1" ‖ key ‖ prevDebited)`) is refused. A hold is paid out from the leaf its capture or
   release credits.
-- **`return`** (the owner): up to a deposit's amount left less what is returning, to its sender. Queued as a payout
+- **`return`** (the owner): lowers a deposit's amount left less what is returning to the `keep` it names, the
+  difference going to its sender, so sending it again returns nothing more
+  ([PG050](../../projects/programs/DECISIONS.md#pg050--a-return-names-what-the-deposit-keeps)). Queued as a payout
   covered by the period the series commits next, so it waits for a commitment made after it, whose cover counts it:
   money both credited to a leaf and returned leaves that commitment short, and the series can't commit.
 - **The payout ring** drops its oldest record only once nothing can still name it: paid or cancelled, and for a

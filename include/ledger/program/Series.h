@@ -91,7 +91,7 @@ struct Terms {
 
 /** What a commitment says, for the series' next period. */
 struct Commit {
-  constexpr static uint8_t VERSION = 1;
+  constexpr static uint8_t VERSION = 2;
 
   /**
    * The period it commits: refused unless it is the one due (`State::next`), so a signed commitment counts for its

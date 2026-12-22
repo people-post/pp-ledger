@@ -100,6 +100,8 @@ private:
   uint64_t lastSequence_{0};
   /** The period a commitment is for; unset: the one the series has due, as the node says. */
   std::optional<uint64_t> commitPeriod_;
+  std::optional<uint64_t> returnKeep_;
+  std::optional<uint64_t> returnAmount_;
   bool final_{false};
   uint64_t pay_{0};
   // bond

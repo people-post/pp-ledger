@@ -817,7 +817,7 @@ with a vault ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-join
 with a bond, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
 day); `capacity` ≥ `38 + (20 + 81 × kept)`.
 
-**`commit`** (method 1, from `owner`): `u8 version (1) ‖ u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64
+**`commit`** (method 1, from `owner`): `u8 version (2) ‖ u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64
 lastSequence ‖ u8 final (0 or 1) ‖ u64 deposits`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63; `deposits` 0 with no vault, and
 never below the last commitment's. For the next period, judged by the slot of the block that
 includes it: refused unless `period` is that one ([PG049](../../projects/programs/DECISIONS.md#pg049--a-commitment-names-its-period)), before the period's end, after a final commitment, past the grace's end (missed: never again),
@@ -1116,8 +1116,11 @@ that period's kept commitment. Refused unless the owner's check passes in that p
 has its `debit`. Records an owed payout of that period. The payout ring drops its oldest only when it is paid or
 cancelled and, for a withdrawal, its period is below the series' oldest kept.
 
-**`return`** (method 3, the owner): `u8 version (1) ‖ u64 deposit ‖ u64 amount`, `0 < amount ≤ left − returning`.
-Records an owed payout to the deposit's sender, its period the series' `next`, and adds `amount` to `returning`.
+**`return`** (method 3, the owner): `u8 version (2) ‖ u64 deposit ‖ u64 keep`, `keep < left − returning`. Records an
+owed payout of `left − returning − keep` to the deposit's sender, its period the series' `next`, and adds it to
+`returning`, so `left − returning` becomes `keep`. Sent again it returns nothing more, before or after the payout is
+paid, since paying lowers `left` and `returning` alike
+([PG050](../../projects/programs/DECISIONS.md#pg050--a-return-names-what-the-deposit-keeps)).
 
 **`pay`** (method 4, anyone): `u8 version (1) ‖ u64 payout`, an owed one. While the vault is open: the series stands
 `current` or `closed`; the payout's period is below the series' `next`; the call's slot is past that commitment's slot

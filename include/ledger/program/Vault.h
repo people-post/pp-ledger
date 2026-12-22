@@ -176,12 +176,16 @@ struct WithdrawArgs {
   static ResultOrError<WithdrawArgs, RoeErrorBase> decode(std::string_view bytes);
 };
 
-/** `return`'s arguments: up to a deposit's amount left, back to its sender. */
+/**
+ * `return`'s arguments: a deposit's amount not yet returned (`left - returning`) is lowered to `keep`, the difference
+ * going back to its sender. Naming what stays rather than what goes makes it count once: sent again, before or after
+ * the payout is paid, it returns nothing more (PG050).
+ */
 struct ReturnArgs {
-  constexpr static uint8_t VERSION = 1;
+  constexpr static uint8_t VERSION = 2;
 
   uint64_t deposit{0};
-  uint64_t amount{0};
+  uint64_t keep{0};
 
   std::string encode() const;
   static ResultOrError<ReturnArgs, RoeErrorBase> decode(std::string_view bytes);

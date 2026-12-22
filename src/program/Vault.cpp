@@ -342,7 +342,7 @@ ResultOrError<WithdrawArgs, RoeErrorBase> WithdrawArgs::decode(std::string_view 
 
 std::string ReturnArgs::encode() const {
   Writer out;
-  out.u8(VERSION).u64(deposit).u64(amount);
+  out.u8(VERSION).u64(deposit).u64(keep);
   return out.take();
 }
 
@@ -353,7 +353,7 @@ ResultOrError<ReturnArgs, RoeErrorBase> ReturnArgs::decode(std::string_view byte
   }
   ReturnArgs a;
   a.deposit = in.u64();
-  a.amount = in.u64();
+  a.keep = in.u64();
   if (!in.done()) {
     return RoeErrorBase("A return does not read");
   }
@@ -908,16 +908,18 @@ Roe<void> Program::giveBack(Host& host, std::string_view args) const {
     return refused(d.error().message);
   }
   Deposit deposit = d.value();
-  if (a.amount == 0 || a.amount > deposit.left - deposit.returning) {
-    return refused("Deposit " + std::to_string(a.deposit) + " has " + std::to_string(deposit.left - deposit.returning) +
-                   " left to return");
+  const uint64_t open = deposit.left - deposit.returning;
+  if (a.keep >= open) {
+    return refused("Deposit " + std::to_string(a.deposit) + " has " + std::to_string(open) + " not returned: keeping " +
+                   std::to_string(a.keep) + " returns nothing");
   }
-  deposit.returning += a.amount;
+  const uint64_t amount = open - a.keep;
+  deposit.returning += amount;
   if (auto wrote = writeDeposit(host, t, a.deposit, deposit); !wrote) {
     return wrote;
   }
   // Covered by the next commitment, whose cover counts it: money both credited and returned leaves it short.
-  const Payout payout{PayoutStatus::Owed, a.amount, deposit.sender, owned::zeros(), series.state.next, a.deposit + 1};
+  const Payout payout{PayoutStatus::Owed, amount, deposit.sender, owned::zeros(), series.state.next, a.deposit + 1};
   return recordPayout(host, t, state, series.state, payout);
 }
 
@@ -1211,7 +1213,7 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
     }
     return {{"Method", "return"},
             {"Deposit", std::to_string(read.value().deposit)},
-            {"Amount", std::to_string(read.value().amount)}};
+            {"Keep", std::to_string(read.value().keep)}};
   }
   if (method == M_PAY) {
     auto read = PayArgs::decode(args);
