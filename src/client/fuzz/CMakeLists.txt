@@ -6,7 +6,7 @@ if(NOT COMMAND pp_fuzz_target)
   message(FATAL_ERROR "pp-ledger's fuzz targets need pp_fuzz_target() from pp-cpp-common >= v1.14.0")
 endif()
 
-foreach(_target IN ITEMS request equivocation)
+foreach(_target IN ITEMS request equivocation reply)
   pp_fuzz_target(pp_ledger_fuzz_${_target}
     SOURCES ${_target}_fuzz.cpp
     LINK pp_client

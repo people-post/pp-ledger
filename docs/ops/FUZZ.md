@@ -22,7 +22,8 @@ A longer search: `PP_FUZZ_SEARCH_SECONDS=<n> ctest --test-dir build-fuzz -L fuzz
 
 ## Decoders and targets
 
-First what any peer can send a node, then what a node reads from its own files and from the nodes it asks.
+First what any peer can send a node, then what a program reads from a caller, then what a client reads from the
+nodes it asks.
 
 | Who sends it | Decoder | Target |
 |---|---|---|
@@ -31,13 +32,14 @@ First what any peer can send a node, then what a node reads from its own files a
 | Any client (`TX_ADD`), any block | `utl::binaryUnpack<Ledger::Record>`, `Ledger::Record::decode` (each transaction type) | `record` (`src/ledger/fuzz`) |
 | A peer (`BLOCK_ADD`), an upstream node | `Ledger::ChainNode::ltsFromString` (`RawBlock`, `Block::ltsFromString`), each record's `decode` | `block` (`src/ledger/fuzz`) |
 | Any client, in a record's meta | `UserAccount`, `AccountRecoveryAction`, `RecoveryAnnouncement`, `BeaconCertificate`, `GenesisAccountMeta` (`ltsFromString`), `EndUserTxHandler::WrittenOff`; the first byte picks the decoder | `tx_meta` (`src/chain/fuzz`) |
+| Any node a client asks | `Client::parseResponse`, then each reply: `parseBeaconState` (its signed tip, certificate, evidence, recovery status, rewind report), a health `Meta`, `parseMinerList`, `parseCalibration`, `parseBlock`, `parseTipReply`, the proofs (`AuthorityProof`, `AccountProof`, `DomainProof`), `ProducerStatsResponse`, `TransfersToResponse`, `TxGetByWalletResponse`, `TX_PULL`'s records; the first byte picks the reply | `reply` (`src/client/fuzz`) |
 | Any caller, in a program call's arguments | The shared formats: `Authorization`, `owned::ListOpening`, `owned::Ids`, `owned::PurposeOpening`, `owned::Consent`, `Statement`, `Path` (`decode`); the first byte picks the decoder | `formats` (`src/program/fuzz`) |
 | Any caller, in a program's creation or call | Each built-in program's `Params`, `Terms` and call arguments (series, bond, challenge, distribution, vault: `decode`); the first byte picks the decoder | `programs` (`src/program/fuzz`) |
 
 The programs' decoders are listed once, in `src/program/fuzz/Decoders.h`: a decoder added there is fuzzed and seeded.
 
-Still to come, in this order: a node's answers as a client reads them (`Client::Response` and each reply); the node's
-own files.
+Still to come: the node's own files (its ledger, state and evidence), and the proofs' checks
+(`src/chain/ClientVerify`).
 
 ## Seeds
 

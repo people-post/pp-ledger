@@ -1,5 +1,6 @@
-// Seeds of the request and equivocation targets: a request of each type a node serves, with the payload its handler
-// reads, and equivocation evidence (testing/FuzzSeeds.h).
+// Seeds of the request, equivocation and reply targets: a request of each type a node serves, with the payload its
+// handler reads; equivocation evidence; and each reply a client reads, after the byte that picks it
+// (testing/FuzzSeeds.h).
 
 #include "ledger/client/Client.h"
 #include "testing/FuzzSeeds.h"
@@ -86,6 +87,65 @@ TEST(FuzzSeeds, Request) {
   for (const auto& [name, bytes] : seeds) {
     ASSERT_TRUE(utl::binaryUnpack<Client::Request>(bytes)) << name;
     pp::ledger::fuzz::seed(kSeeds / "request", name, bytes);
+  }
+}
+
+TEST(FuzzSeeds, Reply) {
+  Client::Response ok;
+  ok.payload = "payload";
+  Client::Response busy;
+  busy.errorCode = Client::E_BUSY;
+  busy.payload = "busy";
+  busy.retryAfterMs = 250;
+
+  Client::BeaconState state;
+  state.nextBlockId = 43;
+  state.networkId = "fuzz-net";
+  state.headHash = std::string(32, 'h');
+  state.signedTip = tip('a');
+  state.equivocation = evidence();
+
+  Client::MinerInfo miner;
+  miner.id = 7;
+  miner.peerId = "peer";
+  miner.signatures = {std::string(64, 's')};
+
+  Ledger::Record record;
+  record.type = Ledger::T_DEFAULT;
+  record.data = utl::binaryPack(Ledger::TxDefault{});
+  Ledger::ChainNode node;
+  node.block.index = 42;
+  node.block.records = {record};
+  node.hash = std::string(32, 'h');
+
+  Client::TipReply tipReply;
+  Client::TxGetByWalletResponse wallet;
+  wallet.transactions = {record};
+  wallet.nextBlockId = 40;
+
+  const auto reply = [](char pick, const std::string& bytes) { return std::string(1, pick) + bytes; };
+  const std::vector<std::pair<std::string, std::string>> seeds = {
+      {"response", reply(0, utl::binaryPack(ok))},
+      {"response_busy", reply(0, utl::binaryPack(busy))},
+      {"beacon_state", reply(1, utl::binaryPack(state.ltsToMeta()))},
+      {"health", reply(2, utl::binaryPack(Client::NodeHealth{}.ltsToMeta()))},
+      {"miner_list", reply(3, utl::binaryPack(std::vector<pp::ledger::Meta>{miner.ltsToMeta()}))},
+      {"calibration", reply(4, utl::binaryPack(Client::CalibrationResponse{1766400000000, 43}))},
+      {"block", reply(5, node.ltsToString())},
+      {"tip_reply", reply(6, utl::binaryPack(tipReply))},
+      {"authority_proof", reply(7, utl::binaryPack(Client::AuthorityProof{}))},
+      {"account_proof", reply(8, utl::binaryPack(Client::AccountProof{}))},
+      {"domain_proof", reply(9, utl::binaryPack(Client::DomainProof{}))},
+      {"producer_stats", reply(10, utl::binaryPack(Client::ProducerStatsResponse{}))},
+      {"transfers_to", reply(11, utl::binaryPack(Client::TransfersToResponse{}))},
+      {"tx_by_wallet", reply(12, utl::binaryPack(wallet))},
+      {"tx_pull", reply(13, utl::binaryPack(std::vector<Ledger::Record>{record}))},
+      {"signed_tip", reply(14, tip('a').ltsToString())},
+      {"rewind_report", reply(14, Client::RewindReport{}.ltsToString())},
+      {"recovery_status", reply(15, utl::binaryPack(Client::RecoveryStatus{}))},
+  };
+  for (const auto& [name, bytes] : seeds) {
+    pp::ledger::fuzz::seed(kSeeds / "reply", name, bytes);
   }
 }
 
