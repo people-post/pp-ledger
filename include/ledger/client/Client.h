@@ -971,13 +971,7 @@ public:
   }
 
 private:
-  static Roe<BeaconState> parseBeaconState(const std::string& payload);
-  static Roe<CalibrationResponse> parseCalibration(const std::string& payload);
-  static Roe<Ledger::ChainNode> parseBlock(const std::string& payload);
-  static Roe<TipReply> parseTipReply(const std::string& payload);
-  static Roe<std::vector<MinerInfo>> parseMinerList(const std::string& payload);
   std::string packRequest(uint32_t type, const std::string& payload, std::chrono::milliseconds timeout);
-  static Roe<std::string> parseResponse(const ILedgerTransport::Roe<std::string>& result);
   void sendRequestAsync(uint32_t type, const std::string& payload, std::chrono::milliseconds timeout,
                         Done<std::string> done);
   /** `timeout` when set, else `fallback`. */

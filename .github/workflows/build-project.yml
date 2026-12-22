@@ -202,9 +202,11 @@ jobs:
       - name: Configure it with this repository's tests on
         run: cmake -S cmake/consumers/library -B build-consumer-tests -G Ninja -DCMAKE_BUILD_TYPE=Release -DPP_LEDGER_BUILD_TESTS=ON
 
-  # pp-ledger's own tests under AddressSanitizer (leaks included) and UndefinedBehaviorSanitizer; the decoders' fuzz
-  # targets (pp-specs cpp-source-layout CS027) join this job when they exist. Every library is built instrumented, the
-  # pinned dependencies included, so a fault reached through them is seen; their own tests run in their own repositories.
+  # pp-ledger's own tests under AddressSanitizer (leaks included) and UndefinedBehaviorSanitizer, and the fuzz targets
+  # of its decoders of outside bytes (pp-specs cpp-source-layout CS027; docs/ops/FUZZ.md): one build with libFuzzer's
+  # coverage (PP_FUZZ), where each target runs its seeds and a fixed number of inputs from a fixed seed. Every library is
+  # built instrumented, the pinned dependencies included, so a fault reached through them is seen; their own tests run
+  # in their own repositories.
   sanitizers:
     needs: changes
     if: needs.changes.outputs.build_os != '[]'
@@ -233,10 +235,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: Linux-sanitizers-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake', '.github/workflows/build-project.yml') }}-${{ github.sha }}
+          key: Linux-sanitizers-ccache-v2-${{ env.PP_RUNNER_IMAGE }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake', '.github/workflows/build-project.yml') }}-${{ github.sha }}
           restore-keys: |
-            Linux-sanitizers-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake', '.github/workflows/build-project.yml') }}-
-            Linux-sanitizers-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-
+            Linux-sanitizers-ccache-v2-${{ env.PP_RUNNER_IMAGE }}-${{ hashFiles('CMakeLists.txt', 'cmake/**/*.cmake', '.github/workflows/build-project.yml') }}-
+            Linux-sanitizers-ccache-v2-${{ env.PP_RUNNER_IMAGE }}-
 
       - name: Configure
         env:
@@ -244,9 +246,9 @@ jobs:
           CXX: clang++
         run: |
           ccache --zero-stats || true
-          flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          flags="-fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
           cmake -S . -B build-san -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DPP_LEDGER_BUILD_TESTS=ON -DPP_LEDGER_BUILD_HTTP=ON \
+            -DPP_LEDGER_BUILD_TESTS=ON -DPP_LEDGER_BUILD_HTTP=ON -DPP_FUZZ=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
 
@@ -258,7 +260,12 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1
         # Two at a time, as the build job's tests (scripts/ci-build.sh): some tests time slots and syncs.
-        run: ctest --test-dir build-san --output-on-failure --no-tests=error --parallel 2 --timeout 900
+        run: ctest --test-dir build-san --output-on-failure --no-tests=error --parallel 2 --timeout 900 -LE fuzz
+
+      - name: Fuzz
+        env:
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: ctest --test-dir build-san --output-on-failure --no-tests=error --parallel 4 -L fuzz
 
       - name: ccache stats
         if: always()

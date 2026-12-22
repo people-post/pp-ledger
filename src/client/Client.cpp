@@ -1,4 +1,5 @@
 #include "client/AmpLedgerTransport.h"
+#include "client/Replies.h"
 #include "ledger/client/Client.h"
 #include <algorithm>
 #include <variant>
@@ -615,33 +616,12 @@ std::string Client::packRequest(uint32_t type, const std::string& payload, std::
   return utl::binaryPack(req);
 }
 
-Client::Roe<std::string> Client::parseResponse(const ILedgerTransport::Roe<std::string>& result) {
-  if (!result.isOk()) {
-    Error error = isOverloadCode(result.error().code) // the way to the peer is full (InFlightLimit): busy, not failed
-                      ? Error(result.error().code, result.error().message)
-                      : Error(E_REQUEST_FAILED, getErrorMessage(E_REQUEST_FAILED) + ": " + result.error().message);
-    error.delivery = result.error().delivery; // whether the peer may have it: the transport's word, not its text
-    return error;
-  }
-  auto respResult = utl::binaryUnpack<Response>(result.value());
-  if (!respResult) {
-    return Error(E_INVALID_RESPONSE, respResult.error().message);
-  }
-  const Response& resp = respResult.value();
-  if (resp.isError()) {
-    Error error(isNamedCode(resp.errorCode) ? resp.errorCode : E_SERVER_ERROR, resp.payload);
-    error.retryAfterMs = resp.retryAfterMs;
-    return error;
-  }
-  return resp.payload;
-}
-
 Client::Roe<std::string> Client::sendRequest(uint32_t type, const std::string& payload,
                                              std::chrono::milliseconds timeout) {
   if (!transport_) {
     return Error(E_NOT_CONNECTED, getErrorMessage(E_NOT_CONNECTED));
   }
-  return parseResponse(transport_->roundTrip(packRequest(type, payload, timeout), timeout));
+  return replies::parseResponse(transport_->roundTrip(packRequest(type, payload, timeout), timeout));
 }
 
 void Client::sendRequestAsync(uint32_t type, const std::string& payload, std::chrono::milliseconds timeout,
@@ -652,7 +632,7 @@ void Client::sendRequestAsync(uint32_t type, const std::string& payload, std::ch
   }
   transport_->roundTripAsync(
       packRequest(type, payload, timeout), timeout,
-      [done = std::move(done)](ILedgerTransport::Roe<std::string> result) { done(parseResponse(result)); });
+      [done = std::move(done)](ILedgerTransport::Roe<std::string> result) { done(replies::parseResponse(result)); });
 }
 
 void Client::requestAsync(uint32_t type, const std::string& payload, Done<std::string> done,
@@ -672,7 +652,7 @@ Client::Roe<Ledger::ChainNode> Client::fetchBlock(uint64_t blockId) {
   if (!result) {
     return result.error();
   }
-  return parseBlock(result.value());
+  return replies::parseBlock(result.value());
 }
 
 Client::Roe<Client::AuthorityProof> Client::fetchAuthorityProof(uint64_t upToBlockId) {
@@ -687,33 +667,17 @@ Client::Roe<Client::AuthorityProof> Client::fetchAuthorityProof(uint64_t upToBlo
   return proof.value();
 }
 
-Client::Roe<Ledger::ChainNode> Client::parseBlock(const std::string& payload) {
-  Ledger::ChainNode node;
-  if (!node.ltsFromString(payload)) {
-    return Error(E_INVALID_RESPONSE, "Failed to deserialize block");
-  }
-  return node;
-}
-
 void Client::fetchBlockAsync(uint64_t blockId, Done<Ledger::ChainNode> done) {
   sendRequestAsync(T_REQ_BLOCK_GET, utl::binaryPack(blockId), dataTimeout(),
                    [done = std::move(done)](Roe<std::string> result) {
-                     done(result ? parseBlock(result.value()) : Roe<Ledger::ChainNode>(result.error()));
+                     done(result ? replies::parseBlock(result.value()) : Roe<Ledger::ChainNode>(result.error()));
                    });
-}
-
-Client::Roe<Client::TipReply> Client::parseTipReply(const std::string& payload) {
-  auto reply = utl::binaryUnpack<TipReply>(payload);
-  if (!reply) {
-    return Error(E_INVALID_RESPONSE, "Invalid tip reply: " + reply.error().message);
-  }
-  return reply.value();
 }
 
 void Client::waitForBlockAsync(uint64_t knownNextBlockId, Done<TipReply> done) {
   sendRequestAsync(T_REQ_BLOCK_WAIT, utl::binaryPack(knownNextBlockId), fastTimeout(),
                    [done = std::move(done)](Roe<std::string> result) {
-                     done(result ? parseTipReply(result.value()) : Roe<TipReply>(result.error()));
+                     done(result ? replies::parseTipReply(result.value()) : Roe<TipReply>(result.error()));
                    });
 }
 
@@ -745,19 +709,6 @@ Client::Roe<GenesisAccountMeta> Client::fetchGenesisMeta() {
   return meta;
 }
 
-Client::Roe<Client::BeaconState> Client::parseBeaconState(const std::string& payload) {
-  auto metaResult = utl::binaryUnpack<Meta>(payload);
-  if (!metaResult) {
-    return Error(E_INVALID_RESPONSE, "Failed to unpack beacon state Meta: " + metaResult.error().message);
-  }
-  BeaconState state;
-  auto parseResult = state.ltsFromMeta(metaResult.value());
-  if (!parseResult) {
-    return Error(parseResult.error().code, parseResult.error().message);
-  }
-  return state;
-}
-
 Client::Roe<Client::NodeHealth> Client::fetchHealth() {
   auto result = sendRequest(T_REQ_HEALTH, "", fastTimeout());
   if (!result) {
@@ -782,14 +733,14 @@ Client::Roe<Client::BeaconState> Client::registerMinerServer(const MinerInfo& mi
   if (!result) {
     return result.error();
   }
-  return parseBeaconState(result.value());
+  return replies::parseBeaconState(result.value());
 }
 
 void Client::registerMinerServerAsync(const MinerInfo& minerInfo, Done<BeaconState> done,
                                       std::chrono::milliseconds timeout) {
   sendRequestAsync(T_REQ_REGISTER, utl::binaryPack(minerInfo.ltsToMeta()), orDefault(timeout, fastTimeout()),
                    [done = std::move(done)](Roe<std::string> result) {
-                     done(result ? parseBeaconState(result.value()) : Roe<BeaconState>(result.error()));
+                     done(result ? replies::parseBeaconState(result.value()) : Roe<BeaconState>(result.error()));
                    });
 }
 
@@ -800,7 +751,7 @@ Client::Roe<Client::BeaconState> Client::fetchBeaconState() {
   if (!result) {
     return result.error();
   }
-  return parseBeaconState(result.value());
+  return replies::parseBeaconState(result.value());
 }
 
 std::string Client::withRemainingDeadline(const std::string& body, uint32_t remainingMs) {
@@ -826,7 +777,7 @@ Client::Roe<std::string> Client::fetchNetworkId() {
 
 void Client::fetchBeaconStateAsync(Done<BeaconState> done) {
   sendRequestAsync(T_REQ_STATUS, "", fastTimeout(), [done = std::move(done)](Roe<std::string> result) {
-    done(result ? parseBeaconState(result.value()) : Roe<BeaconState>(result.error()));
+    done(result ? replies::parseBeaconState(result.value()) : Roe<BeaconState>(result.error()));
   });
 }
 
@@ -837,39 +788,13 @@ Client::Roe<Client::CalibrationResponse> Client::fetchCalibration() {
   if (!result) {
     return result.error();
   }
-  return parseCalibration(result.value());
-}
-
-Client::Roe<Client::CalibrationResponse> Client::parseCalibration(const std::string& payload) {
-  auto roe = utl::binaryUnpack<CalibrationResponse>(payload);
-  if (!roe) {
-    return Error(E_INVALID_RESPONSE, "Failed to unpack calibration response: " + roe.error().message);
-  }
-  return roe.value();
+  return replies::parseCalibration(result.value());
 }
 
 void Client::fetchCalibrationAsync(Done<CalibrationResponse> done) {
   sendRequestAsync(T_REQ_CALIBRATION, "", fastTimeout(), [done = std::move(done)](Roe<std::string> result) {
-    done(result ? parseCalibration(result.value()) : Roe<CalibrationResponse>(result.error()));
+    done(result ? replies::parseCalibration(result.value()) : Roe<CalibrationResponse>(result.error()));
   });
-}
-
-Client::Roe<std::vector<Client::MinerInfo>> Client::parseMinerList(const std::string& payload) {
-  auto listResult = utl::binaryUnpack<std::vector<Meta>>(payload);
-  if (!listResult) {
-    return Error(E_INVALID_RESPONSE, "Failed to unpack miner list: " + listResult.error().message);
-  }
-  std::vector<MinerInfo> miners;
-  miners.reserve(listResult.value().size());
-  for (const auto& meta : listResult.value()) {
-    MinerInfo info;
-    auto parseResult = info.ltsFromMeta(meta);
-    if (!parseResult) {
-      return Error(parseResult.error().code, parseResult.error().message);
-    }
-    miners.push_back(std::move(info));
-  }
-  return miners;
 }
 
 Client::Roe<std::vector<Client::MinerInfo>> Client::fetchMinerList() {
@@ -879,14 +804,14 @@ Client::Roe<std::vector<Client::MinerInfo>> Client::fetchMinerList() {
   if (!result) {
     return result.error();
   }
-  return parseMinerList(result.value());
+  return replies::parseMinerList(result.value());
 }
 
 void Client::fetchMinerListAsync(Done<std::vector<MinerInfo>> done, std::chrono::milliseconds timeout) {
-  sendRequestAsync(T_REQ_MINER_LIST, "", orDefault(timeout, fastTimeout()),
-                   [done = std::move(done)](Roe<std::string> result) {
-                     done(result ? parseMinerList(result.value()) : Roe<std::vector<MinerInfo>>(result.error()));
-                   });
+  sendRequestAsync(
+      T_REQ_MINER_LIST, "", orDefault(timeout, fastTimeout()), [done = std::move(done)](Roe<std::string> result) {
+        done(result ? replies::parseMinerList(result.value()) : Roe<std::vector<MinerInfo>>(result.error()));
+      });
 }
 
 Client::Roe<Client::DomainProof> Client::fetchDomainProof(const std::string& domain) {
@@ -999,14 +924,14 @@ Client::Roe<Client::TipReply> Client::addBlock(const Ledger::ChainNode& block) {
   if (!result) {
     return result.error();
   }
-  return parseTipReply(result.value());
+  return replies::parseTipReply(result.value());
 }
 
 void Client::addBlockAsync(const Ledger::ChainNode& block, Done<TipReply> done, std::chrono::milliseconds timeout) {
   log().debug << "Adding block " << block.block.index;
   sendRequestAsync(T_REQ_BLOCK_ADD, block.ltsToString(), orDefault(timeout, dataTimeout()),
                    [done = std::move(done)](Roe<std::string> result) {
-                     done(result ? parseTipReply(result.value()) : Roe<TipReply>(result.error()));
+                     done(result ? replies::parseTipReply(result.value()) : Roe<TipReply>(result.error()));
                    });
 }
 

@@ -22,4 +22,5 @@ target_link_libraries(pp_ledger PUBLIC
 # Add tests subdirectory if testing is enabled
 if(PP_LEDGER_BUILD_TESTS)
     add_subdirectory(test)
+    add_subdirectory(fuzz)
 endif()

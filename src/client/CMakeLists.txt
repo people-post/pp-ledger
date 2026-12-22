@@ -1,6 +1,7 @@
 # Client library
 add_library(pp_client STATIC
     Client.cpp
+    Replies.cpp
     AccountAttachment.cpp
     NetworkCard.cpp
     HealthMetrics.cpp
@@ -21,4 +22,5 @@ target_link_libraries(pp_client PUBLIC
 
 if(PP_LEDGER_BUILD_TESTS)
   add_subdirectory(test)
+  add_subdirectory(fuzz)
 endif()

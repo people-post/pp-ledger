@@ -73,6 +73,7 @@ Work in progress (design, decisions, phases): [`projects/`](../projects/README.m
 | [ops/RE_GENESIS.md](ops/RE_GENESIS.md) | Runbook: a new network from the old one's state (every key lost) |
 | [ops/RELEASE.md](ops/RELEASE.md) | Release branches, candidates and releases; what a release may change; the version table |
 | [ops/TEST_STRATEGY.md](ops/TEST_STRATEGY.md) | Purpose IDs (`L-*`), smoke driver, CI ladder |
+| [ops/FUZZ.md](ops/FUZZ.md) | Fuzz targets: every decoder of outside bytes, its target and seeds |
 | [ops/GITHUB_ACTIONS.md](ops/GITHUB_ACTIONS.md) | CI / Actions setup |
 
 Smoke scripts: `scripts/test/pp_ledger_local_test.sh`. Image compose: `deploy/`.
