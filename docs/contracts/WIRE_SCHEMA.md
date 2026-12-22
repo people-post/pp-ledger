@@ -698,6 +698,19 @@ What programs check and services sign and commit off the ledger ([PROGRAMS § 8]
 `LenUtf8` are a `u64` length, then the bytes; `Bytes32` is 32 bytes as they are. `H(tag ‖ x)` is SHA-256 over the tag's
 ASCII bytes followed by `x`, no separator. Every reader refuses bytes left over.
 
+**Frozen from `lib-v5.0.0`.** The bytes of the shared formats don't change in place from that release on:
+- statements and leaf statements;
+- leaves, the tree and its paths;
+- owned leaves, credit lists and credit ids, authorizations and their purposes, and the salt chain ([§ Owned
+  leaves](#owned-leaves));
+- the bytes an owner or a holder makes for a vault: `depositReference`, `payoutPurpose`, `debitOf`, `redirectBytes`
+  ([§ The vault](#the-vault)).
+
+A change comes as a new version byte or tag beside the old one, which keeps reading. Services sign and commit these
+bytes off the ledger, before any network switches a program on. The programs' own terms, arguments and storage are not
+frozen by this; they change in place until a network switches the program on
+([PHASES](../../projects/programs/PHASES.md), pg8).
+
 **Statement.** Signed bytes: `"pp-ledger:statement" ‖ 00 ‖ u8 1 ‖ LenUtf8 domain ‖ u64 sequence ‖ Bytes32 contentHash ‖
 ext area` (the ext area as pp-cpp-common's `ExtArea`: `u64` length, then entries sorted by type, bit 15 critical).
 Carried: `u8 version (1) ‖ LenUtf8 domain ‖ u64 sequence ‖ Bytes32 contentHash ‖ ext area ‖ LenBytes signature`, the

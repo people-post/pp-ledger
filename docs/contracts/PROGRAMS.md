@@ -263,7 +263,9 @@ other deadline is read lazily.
 
 Two formats the ledger owns, because programs check them
 ([PG009](../../projects/programs/DECISIONS.md#pg009--the-ledger-owns-two-formats-statements-and-leaves)). A service uses them for what it signs
-and commits off the ledger, and gets the ledger's checks for free.
+and commits off the ledger, and gets the ledger's checks for free. Their bytes are frozen from `lib-v5.0.0`: a change
+comes as a new version or tag beside the old one, never in place
+([WIRE_SCHEMA § Shared formats](WIRE_SCHEMA.md#shared-formats-statements-leaves-the-tree)).
 
 - **Signed statement:** a `domain` (text, the service's choice), a `sequence` (u64) and a `contentHash` (32 bytes),
   signed by one key in pp's shared signed shape, as pp-specs' signed formats are:
