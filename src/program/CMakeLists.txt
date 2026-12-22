@@ -27,4 +27,5 @@ target_link_libraries(pp_program PUBLIC pp_program_formats pp_ledger_common pp_l
 
 if(PP_LEDGER_BUILD_TESTS)
   add_subdirectory(test)
+  add_subdirectory(fuzz)
 endif()

@@ -14,6 +14,8 @@
 # PG004), so no header of the chain, the network or a server is for it. Its tests are held to the same. The shared
 # formats in it (Bytes, Owner, Statement, Tree, and their tests) are the pp_program_formats library, which links common
 # alone: they include one another and common only, nothing of the ledger folder or the programs.
+# The program folder's fuzz targets (src/program/fuzz) may also include the fuzz helpers ("testing/Fuzz…"): test-only
+# checks and seeds, nothing of the chain.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -61,7 +63,8 @@ for base in (root / "include", root / "src"):
                 print(f'FAIL: {rel}:{n}: "{inc}" — the shared formats include one another and common only')
                 fail = 1
                 continue
-            if in_program and "/" in inc and not inc.startswith(program_may):
+            may = program_may + ("testing/Fuzz",) if rel.startswith("src/program/fuzz/") else program_may
+            if in_program and "/" in inc and not inc.startswith(may):
                 print(f'FAIL: {rel}:{n}: "{inc}" — the program folder includes ledger/ledger, ledger/program and common only')
                 fail = 1
                 continue

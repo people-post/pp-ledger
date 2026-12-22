@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 
 namespace pp::ledger::fuzz {
 
@@ -57,6 +58,24 @@ bool ltsChecked(const std::string& bytes) {
     return false;
   }
   checkLtsRoundTrip(value);
+  return true;
+}
+
+/**
+ * T::decode(bytes) (a format with its own decode / encode, as the programs' formats), checked when it succeeds: the
+ * value's encode() decodes and encodes back to itself. True if it decoded.
+ */
+template <typename T>
+bool decodeChecked(std::string_view bytes) {
+  auto value = T::decode(bytes);
+  if (!value) {
+    return false;
+  }
+  const std::string once = value.value().encode();
+  auto again = T::decode(once);
+  if (!again || again.value().encode() != once) {
+    std::abort();
+  }
   return true;
 }
 
