@@ -1193,8 +1193,7 @@ kept for version 1, since the series is not switched on on any network and its a
 **Rationale:** A commitment took the period due when it was included. So one signed for period *p*, still pending
 when *p* is committed by another, could be included later as *p + 1*'s once *p + 1* had ended: a service catching up
 in its grace would find a tree committed for a period it was not made for, with its total, its `lastSequence` and its
-deposits counted there. Naming the period binds the signature to it, at 8 bytes a commitment. Asked for by pp-bank's
-design (its `projects/ledger`).  
+deposits counted there. Naming the period binds the signature to it, at 8 bytes a commitment.  
 **Costs accepted:** A commitment is 8 bytes longer, and its sender reads which period is due before signing
 (`pp-client program series commit` reads it from the node unless `--period` names it).  
 **Alternatives rejected:** Relying on the call's validity window alone: it bounds when a record can be included, not
@@ -1211,8 +1210,7 @@ for version 1.
 **Rationale:** A return of an amount adds up: sent twice, by a retry after a lost reply or a resend after a rewind
 past its validity window, it returns twice. `left − returning` moves only by a return (down) and by a drain's cancel
 (up, after which no return is taken), while paying a return lowers `left` and `returning` alike. So a return named by
-what stays counts once, whenever it is sent again. Naming the total `returning` would not, since paying lowers it.
-Asked for by pp-bank's design (its `projects/ledger`).  
+what stays counts once, whenever it is sent again. Naming the total `returning` would not, since paying lowers it.  
 **Costs accepted:** Its sender reads the deposit before signing (`pp-client program vault return --amount` reads it
 from the node; `--keep` names it).  
 **Alternatives rejected:** Relying on the idempotency key alone: it refuses the same key only inside the sender's
