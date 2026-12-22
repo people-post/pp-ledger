@@ -102,8 +102,8 @@ struct DepositArgs {
   static ResultOrError<DepositArgs, RoeErrorBase> decode(std::string_view bytes);
 };
 
-/** `H("pp-ledger/deposit-ref/v1" ‖ accountId ‖ refNonce)`: 32 bytes each in, 32 out. */
-std::string depositReference(std::string_view accountId, std::string_view refNonce);
+/** The deposit reference: with the shared formats (`owned::depositReference`). */
+using owned::depositReference;
 
 enum class PayoutStatus : uint8_t {
   None = 0,
@@ -136,15 +136,10 @@ struct Payout {
   static ResultOrError<Payout, RoeErrorBase> decode(std::string_view bytes);
 };
 
-/** `H("pp-ledger/payout/v1" ‖ u64 vault ‖ u64 amount ‖ u64 destination)`: a withdrawal's authorization purpose. */
-std::string payoutPurpose(uint64_t vault, uint64_t amount, uint64_t destination);
-/** `H("pp-ledger/payout-debit/v1" ‖ LenBytes key ‖ u64 prevDebited)`: the debit a withdrawal pays. */
-std::string debitOf(std::string_view key, uint64_t prevDebited);
-/**
- * What a leaf's owner signs to re-point its owed payout from `from` to `to`:
- * `"pp-ledger:payout-redirect" ‖ 00 ‖ u8 1 ‖ u64 vault ‖ LenBytes key ‖ u64 prevDebited ‖ u64 from ‖ u64 to`.
- */
-std::string redirectBytes(uint64_t vault, std::string_view key, uint64_t prevDebited, uint64_t from, uint64_t to);
+/** A withdrawal's purpose, its debit and a redirect's signed bytes: with the shared formats (`ledger/program/Owner.h`). */
+using owned::debitOf;
+using owned::payoutPurpose;
+using owned::redirectBytes;
 
 /**
  * `withdraw`'s arguments (§ 9.6): the owner's authorization with its say, the payout, and the proof its

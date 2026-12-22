@@ -220,6 +220,28 @@ std::string depositCreditId(uint64_t vault, uint64_t number) {
   return std::string(1, static_cast<char>(CREDIT_DEPOSIT)) + taggedHash(kDepositIdTag, out.bytes());
 }
 
+std::string depositReference(std::string_view accountId, std::string_view refNonce) {
+  return taggedHash("pp-ledger/deposit-ref/v1", std::string(accountId) + std::string(refNonce));
+}
+
+std::string payoutPurpose(uint64_t vault, uint64_t amount, uint64_t destination) {
+  Writer out;
+  out.u64(vault).u64(amount).u64(destination);
+  return taggedHash("pp-ledger/payout/v1", out.take());
+}
+
+std::string debitOf(std::string_view key, uint64_t prevDebited) {
+  Writer out;
+  out.lenBytes(key).u64(prevDebited);
+  return taggedHash("pp-ledger/payout-debit/v1", out.take());
+}
+
+std::string redirectBytes(uint64_t vault, std::string_view key, uint64_t prevDebited, uint64_t from, uint64_t to) {
+  Writer out;
+  out.raw("pp-ledger:payout-redirect").u8(0).u8(1).u64(vault).lenBytes(key).u64(prevDebited).u64(from).u64(to);
+  return out.take();
+}
+
 Leaf creditEntry(std::string_view creditId, uint64_t amount) {
   return Leaf{std::string(creditId), zeros(), amount};
 }

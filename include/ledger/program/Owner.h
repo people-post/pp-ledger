@@ -123,6 +123,22 @@ std::string depositCreditId(uint64_t vault, uint64_t number);
 /** A credit list's entry: the id as its key, zeros as its content, the amount credited. */
 Leaf creditEntry(std::string_view creditId, uint64_t amount);
 
+/*
+ * The vault's bytes a leaf's owner and its holder make apart from the ledger (PROGRAMS § 9.6), here with the
+ * shared formats rather than with the vault program so they build without it.
+ */
+/** `H("pp-ledger/deposit-ref/v1" ‖ accountId ‖ refNonce)`: 32 bytes each in, 32 out. */
+std::string depositReference(std::string_view accountId, std::string_view refNonce);
+/** `H("pp-ledger/payout/v1" ‖ u64 vault ‖ u64 amount ‖ u64 destination)`: a withdrawal's authorization purpose. */
+std::string payoutPurpose(uint64_t vault, uint64_t amount, uint64_t destination);
+/** `H("pp-ledger/payout-debit/v1" ‖ LenBytes key ‖ u64 prevDebited)`: the debit a withdrawal pays. */
+std::string debitOf(std::string_view key, uint64_t prevDebited);
+/**
+ * What a leaf's owner signs to re-point its owed payout from `from` to `to`:
+ * `"pp-ledger:payout-redirect" ‖ 00 ‖ u8 1 ‖ u64 vault ‖ LenBytes key ‖ u64 prevDebited ‖ u64 from ‖ u64 to`.
+ */
+std::string redirectBytes(uint64_t vault, std::string_view key, uint64_t prevDebited, uint64_t from, uint64_t to);
+
 /**
  * A credit list's root opened one level (PG039), which gives its total: the empty list, its one
  * entry, or the root's two children.

@@ -7,7 +7,7 @@ gtest_discover_tests(test_program)
 
 # The shared formats (statements, leaves, the tree) and the series, each run alone.
 add_executable(test_program_formats test_formats.cpp)
-target_link_libraries(test_program_formats PRIVATE pp_program GTest::gtest_main)
+target_link_libraries(test_program_formats PRIVATE pp_program_formats GTest::gtest_main)
 gtest_discover_tests(test_program_formats)
 
 add_executable(test_series test_series.cpp)
@@ -20,7 +20,7 @@ target_link_libraries(test_bond PRIVATE pp_program GTest::gtest_main)
 gtest_discover_tests(test_bond)
 
 add_executable(test_owner test_owner.cpp)
-target_link_libraries(test_owner PRIVATE pp_program GTest::gtest_main)
+target_link_libraries(test_owner PRIVATE pp_program_formats GTest::gtest_main)
 gtest_discover_tests(test_owner)
 
 # The vault with its series and bond, without a chain (TestWorld.h).

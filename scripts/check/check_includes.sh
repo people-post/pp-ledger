@@ -11,7 +11,9 @@
 # (pp::http, `<httplib.h>`).
 # The program folder (src/program, include/ledger/program) includes the stored formats only: its own headers, the
 # ledger folder's and common's. A program reaches the ledger through program::Host and nothing else (projects/programs
-# PG004), so no header of the chain, the network or a server is for it. Its tests are held to the same.
+# PG004), so no header of the chain, the network or a server is for it. Its tests are held to the same. The shared
+# formats in it (Bytes, Owner, Statement, Tree, and their tests) are the pp_program_formats library, which links common
+# alone: they include one another and common only, nothing of the ledger folder or the programs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -35,6 +37,10 @@ amp_internal = {
     for h in ("Connection.h", "Endpoint.h", "HmacBinder.h", "PacketProtection.h", "ReplayWindow.h", "WireCodec.h")
 }
 program_may = ("ledger/program/", "ledger/ledger/", "ledger/common/", "common/", "program/")
+formats = ("Bytes", "Owner", "Statement", "Tree")
+formats_may = tuple(f"ledger/program/{u}.h" for u in formats) + ("ledger/common/", "common/")
+formats_files = {f"include/ledger/program/{u}.h" for u in formats} | {f"src/program/{u}.cpp" for u in formats} | {
+    "src/program/test/test_formats.cpp", "src/program/test/test_owner.cpp"}
 fail = 0
 for base in (root / "include", root / "src"):
     for path in sorted(base.rglob("*")):
@@ -45,11 +51,16 @@ for base in (root / "include", root / "src"):
             continue
         public = rel.startswith("include/")
         in_program = rel.startswith(("include/ledger/program/", "src/program/"))
+        in_formats = rel in formats_files
         for n, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             m = re.match(r'\s*#\s*include\s+"([^"]+)"', line)
             if not m:
                 continue
             inc = m.group(1)
+            if in_formats and "/" in inc and not inc.startswith(formats_may):
+                print(f'FAIL: {rel}:{n}: "{inc}" — the shared formats include one another and common only')
+                fail = 1
+                continue
             if in_program and "/" in inc and not inc.startswith(program_may):
                 print(f'FAIL: {rel}:{n}: "{inc}" — the program folder includes ledger/ledger, ledger/program and common only')
                 fail = 1

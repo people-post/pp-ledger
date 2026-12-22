@@ -209,6 +209,15 @@ TEST(OwnedTest, KnownAnswers) {
             "b1e35099b5f30c2f9edcbdf79a323cd01066b1b747df2b2236a76744a35b6865");
   EXPECT_EQ(hex(owned::depositCreditId(9, 3)), "02b669961c1f2d3de716a6e6a8692ae14bcd9627fb85ed06e104f59d3de027b1f6");
   EXPECT_EQ(hex(authorization(claim).id()), "a8ad8fa2eeb61c55dc9047e04788491341ad7f1842abaa7bddab576d543b1f07");
+
+  // The vault's bytes an owner and its holder make (WIRE_SCHEMA § The vault: hashes).
+  const std::string hold = Leaf::holdKey(fill('s'), fill('p'), fill('q'), 1000);
+  EXPECT_EQ(hex(owned::depositReference(fill('a'), fill('n'))),
+            "cb118426a3685fcd3495b8aee12a4f258cbaa61c98bf2ed38735cdf61d6dce40");
+  EXPECT_EQ(hex(owned::payoutPurpose(9, 400, 7)), "b3706e985c126a097b5695591b27078f196dabec4100473771b3e10319504ed8");
+  EXPECT_EQ(hex(owned::debitOf(hold, 5)), "7d9cf3e2f45b273a124fab9d9216649a51664e3574397694439fece88e840d6c");
+  EXPECT_EQ(hex(utl::sha256Raw(owned::redirectBytes(9, hold, 5, 7, 8))),
+            "e2f24f160198e386068cb3e28a4303fe30e40da26ac90f5fd8f55b8147dc496a");
 }
 
 TEST(OwnedTest, ACreditListOpensToItsRootAndTotal) {

@@ -20,7 +20,6 @@ constexpr uint64_t kMaxIdsBytes = 1 + 32 + 32 + 8;
 constexpr uint64_t kMaxSignatureBytes = 1 + 4096;
 /** A credit list opened one level: at most its one entry, with a key past any credit id. */
 constexpr uint64_t kMaxListOpeningBytes = 2 * (32 + 8) + 1 + 4 + Leaf::MAX_KEY_BYTES;
-constexpr std::string_view kRedirectDomain = "pp-ledger:payout-redirect";
 constexpr std::string_view kStateKey = "state";
 constexpr std::string_view kDepositsKey = "deposits";
 constexpr std::string_view kPayoutsKey = "payouts";
@@ -282,24 +281,6 @@ Roe<uint64_t> cut(Host& host, const Terms& t, State& state, std::optional<uint64
 
 } // namespace
 
-std::string payoutPurpose(uint64_t vault, uint64_t amount, uint64_t destination) {
-  Writer out;
-  out.u64(vault).u64(amount).u64(destination);
-  return taggedHash("pp-ledger/payout/v1", out.take());
-}
-
-std::string debitOf(std::string_view key, uint64_t prevDebited) {
-  Writer out;
-  out.lenBytes(key).u64(prevDebited);
-  return taggedHash("pp-ledger/payout-debit/v1", out.take());
-}
-
-std::string redirectBytes(uint64_t vault, std::string_view key, uint64_t prevDebited, uint64_t from, uint64_t to) {
-  Writer out;
-  out.raw(kRedirectDomain).u8(0).u8(1).u64(vault).lenBytes(key).u64(prevDebited).u64(from).u64(to);
-  return out.take();
-}
-
 std::string WithdrawArgs::encode() const {
   Writer out;
   out.u8(VERSION).lenBytes(owner.encode()).u64(amount).u64(destination).u8(static_cast<uint8_t>(proof));
@@ -487,10 +468,6 @@ ResultOrError<DepositArgs, RoeErrorBase> DepositArgs::decode(std::string_view by
     return RoeErrorBase("A deposit does not read");
   }
   return a;
-}
-
-std::string depositReference(std::string_view accountId, std::string_view refNonce) {
-  return taggedHash("pp-ledger/deposit-ref/v1", std::string(accountId) + std::string(refNonce));
 }
 
 std::string Payout::encode() const {

@@ -1078,7 +1078,7 @@ u64 amount ‖ u64 destination ‖ Bytes32 debit (zeros for a return) ‖ u64 pe
 bond there, naming the vault and the series, the series' owner's); `deposit`, `withdraw`, `return` and `pay` are
 refused while the bond is slashed and the vault not yet drained.
 
-**Hashes**, each `SHA-256(tag ‖ bytes)`: a deposit's `reference` is `depositReference(accountId, refNonce)`, tag
+**Hashes**, each `SHA-256(tag ‖ bytes)`, with the shared formats (`program::owned`, `pp_program_formats`): a deposit's `reference` is `depositReference(accountId, refNonce)`, tag
 `"pp-ledger/deposit-ref/v1"` over `Bytes32 accountId ‖ Bytes32 refNonce`; a withdrawal's authorization `purpose` is
 `payoutPurpose(vault, amount, destination)`, tag `"pp-ledger/payout/v1"` over `u64 vault ‖ u64 amount ‖ u64
 destination`; a payout's `debit` is `debitOf(key, prevDebited)`, tag `"pp-ledger/payout-debit/v1"` over `LenBytes key ‖
