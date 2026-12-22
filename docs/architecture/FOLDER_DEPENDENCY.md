@@ -77,7 +77,7 @@ flowchart TD
 **Notes**
 
 - **`chain`** is the `pp_chain` static library: `Chain`, `AccountBuffer`, transaction helper modules (`ChainTx*`), and `Genesis` (block 0's records from a plan, for the beacon's init and an offline-signed genesis). Its data types (`Types.h`: chain config, genesis meta, beacon certificate, recovery announcement) are `pp_chain_types`, which links only `lib` and `ledger` — no network code.
-- **`program`** is `pp_program`: what a program is to the ledger (`program::Program`), the host functions it reaches the ledger through (`program::Host`) and the programs a node can run (`program::Registry`); the built-in programs join it ([projects/programs](../contracts/PROGRAMS.md)). It links `lib` and `ledger` only, and `scripts/check/check_includes.sh` holds its includes to those two and itself: a program cannot name the accounts' buffer, a block or the network. Running programs is the chain's (`ProgramEngine`, `ProgramTxHandler` in `src/chain`), which implements `Host` over its account state. A program account's stored form (`ProgramAccount`) is in `ledger`, with the other account types.
+- **`program`** is `pp_program`: what a program is to the ledger (`program::Program`), the host functions it reaches the ledger through (`program::Host`) and the programs a node can run (`program::Registry`); the built-in programs join it ([projects/programs](../contracts/PROGRAMS.md)). It links `lib` and `ledger` only, and `scripts/check/check_includes.sh` holds its includes to those two and itself: a program cannot name the accounts' buffer, a block or the network. Running programs is the chain's (`ProgramEngine`, `ProgramTxHandler` in `src/chain`), which implements `Host` over its account state. A program account's stored form (`ProgramAccount`) is in `ledger`, with the other account types. The shared formats (`Bytes`, `Statement`, `Tree`, `Owner`: statements, leaves and sum trees, owned leaves, and the vault's bytes an owner makes) are their own library, `pp_program_formats`, which links `lib` alone: a service committing to the ledger builds on them without the programs or the chain, and `check_includes.sh` holds them to one another and common.
 - **`operation`** is `pp_operation`: operation files ([OPERATION_FILE.md](../contracts/OPERATION_FILE.md)). It links `pp_chain_types`, `ledger` and `lib` only, so an offline signer needs no network code. Account state types (`UserAccount`, `Wallet`, `MinerState`) live in `ledger` (`Account.h`) for the same reason; `Client` keeps aliases.
 - **`server`** still links `lib`, `ledger`, `client`, `consensus`, and `network` directly because Beacon / Miner / Relay code includes those headers for AMP and consensus types, in addition to linking **`pp_chain`** for chain state and validation.
 
@@ -111,7 +111,7 @@ and cpp-httplib keep their own (`<CLI/CLI.hpp>`, `<httplib.h>`). `scripts/check/
 |----------|----------------|---------|
 | `src/chain/test/` | `pp_chain`, gtest | `test_chain`, `test_account_buffer` |
 | `src/operation/test/` | `pp_operation`, gtest | `test_operation` (links no network code) |
-| `src/program/test/` | `pp_program`, gtest | `test_program`: a program run behind a host made in the test (no chain) |
+| `src/program/test/` | `pp_program`, gtest | `test_program`: a program run behind a host made in the test (no chain); `test_program_formats` and `test_owner` link `pp_program_formats` only |
 
 Other component tests remain under their folders (e.g. `src/common/test`, `src/ledger/test`, `src/network/test`).
 
@@ -136,7 +136,7 @@ Other component tests remain under their folders (e.g. `src/common/test`, `src/l
 | **network** | common | AMP ledger RPC: AmpHost (LedgerAmpRuntime, HostedAmpRuntime), AmpLedgerServer, ServerAmpSupport, NetworkTuning |
 | **ledger** | common | Ledger, DirStore, FileStore, FileDirStore, VolumeStore |
 | **client** | common, ledger, network | Client; also includes `consensus/Types.hpp` (no `pp_consensus` link in CMake) |
-| **program** | common, ledger | `pp_program`: Program, Host, Registry, and the built-in programs |
+| **program** | common, ledger | `pp_program`: Program, Host, Registry, and the built-in programs; `pp_program_formats` (the shared formats) links common only |
 | **chain** | common, ledger, program, client, consensus, network | `pp_chain`: Chain, AccountBuffer, `Tx*`, handler interface, the program engine; `pp_chain_types` (Types) links common and ledger only |
 | **operation** | common, ledger, chain (`pp_chain_types` only) | `pp_operation`: operation files — build, read, sign, merge, summarize |
 | **server** | common, ledger, client, consensus, network, **chain** | Beacon, Miner, Relay, `Server*` facades (Chain comes from `pp_chain`) |
