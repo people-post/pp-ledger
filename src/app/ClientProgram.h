@@ -6,6 +6,7 @@
 #include <cli11.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -97,6 +98,8 @@ private:
   uint64_t series_{0};
   std::string treeFile_;
   uint64_t lastSequence_{0};
+  /** The period a commitment is for; unset: the one the series has due, as the node says. */
+  std::optional<uint64_t> commitPeriod_;
   bool final_{false};
   uint64_t pay_{0};
   // bond

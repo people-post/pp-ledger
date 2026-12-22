@@ -150,7 +150,7 @@ struct Scene {
   std::string commit(const Tree& t, uint64_t lastSequence, bool final = false) {
     const auto read = series::State::read(seriesTerms, w.state(kSeries));
     w.now.slot = *seriesTerms.endOf(read.value().next);
-    series::Commit c{t.root().hash, t.root().sum, t.depth(), lastSequence, final};
+    series::Commit c{read.value().next, t.root().hash, t.root().sum, t.depth(), lastSequence, final};
     return w.call(kOwner, kSeries, series::M_COMMIT, c.encode());
   }
   bond::State bondState() const { return bond::State::read(w.state(kBond)).value(); }
@@ -481,7 +481,7 @@ TEST(BondTest, ACommitmentIsNoDeeperThanASettlementCanSplit) {
   const uint8_t deepest = 1 + distribution::Params::MAX_SHARD_LEVELS;
   // An owner states the depth, and the ledger can't check it against the root: a tree too deep to
   // split in one call would be a bond no settlement could pay out, whatever its owner signed.
-  series::Commit c{bytes32('r'), 1'000, static_cast<uint8_t>(deepest + 1), 1, false};
+  series::Commit c{0, bytes32('r'), 1'000, static_cast<uint8_t>(deepest + 1), 1, false};
   s.w.now.slot = *s.seriesTerms.endOf(0);
   EXPECT_TRUE(has(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode()), "deeper"));
   c.depth = Path::MAX_DEPTH;
@@ -539,7 +539,7 @@ TEST(BondTest, TheSeriesAndTheBondNameEachOther) {
   other.series = kSeries + 7;
   s.w.accounts.at(kBond).program->terms = other.encode();
   s.w.now.slot = *s.seriesTerms.deadlineOf(0) + 1;
-  series::Commit c{s.standard().root().hash, 1'000, s.standard().depth(), 1, false};
+  series::Commit c{0, s.standard().root().hash, 1'000, s.standard().depth(), 1, false};
   EXPECT_TRUE(has(s.w.call(kOwner, kSeries, series::M_COMMIT, c.encode(), 100), "another series"));
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "is not there"))
       << "and the bond can't read its series either";
@@ -560,7 +560,7 @@ TEST(BondTest, ASeriesOfAnotherOwnerDoesNotAnswerForTheBond) {
   // commitment and refuses one of another owner.
   const Tree own = Scene::tree({Leaf{std::string{'\x80', 'x'}, bytes32('x'), 1'000}});
   s.w.now.slot = *theirs.endOf(0);
-  series::Commit c{own.root().hash, own.root().sum, own.depth(), 1, false};
+  series::Commit c{0, own.root().hash, own.root().sum, own.depth(), 1, false};
   EXPECT_TRUE(has(s.w.call(kProver, kSeries, series::M_COMMIT, c.encode()), "another owner"));
 
   // So it lets period 0 go by and slashes for the miss: the bond refuses its series too.
@@ -609,7 +609,7 @@ TEST(BondTest, ItAnswersOnlyForTheSeriesTermsItWasMadeFor) {
                                 kSeriesRent, 0}),
             "");
   s.w.now.slot = *again.endOf(0);
-  series::Commit last{s.standard().root().hash, s.standard().root().sum, s.standard().depth(), 1, true};
+  series::Commit last{0, s.standard().root().hash, s.standard().root().sum, s.standard().depth(), 1, true};
   ASSERT_EQ(s.w.call(kOwner, kSeries, series::M_COMMIT, last.encode()), "") << "the series reads no terms hash";
   s.w.now.slot += s.bondTerms.releaseDelaySlots + 1;
   EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "is not the one the bond was made for"))

@@ -136,7 +136,7 @@ uint64_t Terms::capacityNeeded() const {
 
 std::string Commit::encode() const {
   Writer out;
-  out.u8(VERSION).raw(root).u64(total).u8(depth).u64(lastSequence).u8(final ? 1 : 0).u64(deposits);
+  out.u8(VERSION).u64(period).raw(root).u64(total).u8(depth).u64(lastSequence).u8(final ? 1 : 0).u64(deposits);
   return out.take();
 }
 
@@ -146,6 +146,7 @@ ResultOrError<Commit, RoeErrorBase> Commit::decode(std::string_view bytes) {
     return RoeErrorBase("A commitment of another version: update needed");
   }
   Commit c;
+  c.period = in.u64();
   c.root = in.raw(kHashBytes);
   c.total = in.u64();
   c.depth = in.u8();
@@ -354,6 +355,10 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
   }
   if (standing == Standing::Missed) {
     return refused("Period " + std::to_string(state.next) + " was missed: the series commits no more");
+  }
+  if (c.period != state.next) {
+    return refused("A commitment for period " + std::to_string(c.period) + ": period " + std::to_string(state.next) +
+                   " is due");
   }
   const auto end = t.endOf(state.next);
   if (!end || slot < *end) {
@@ -689,6 +694,7 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
   }
   const Commit& c = read.value();
   return {{"Method", c.final ? "commit (its last)" : "commit"},
+          {"Period", std::to_string(c.period)},
           {"Root", hexOf(c.root)},
           {"Total", std::to_string(c.total)},
           {"Depth", std::to_string(c.depth)},

@@ -1181,3 +1181,21 @@ bond's `held` went with it, since a series with a vault never had one.
 **Alternatives rejected:**
 - Keeping pledges beside the vault: two covers, and the weaker one needs the most code.
 - Removing the reserved fields now: a consensus change on every running network, to save 12 bytes.
+
+## PG049 — A commitment names its period
+
+**Date:** 2026-12-22  
+**Status:** Proposed (2026-12-22)  
+**Decision:** The series' `commit` arguments carry the period they commit (`u64 period`, after the version byte), and
+the series refuses a commitment unless that is the period it has due (`next`). The format changes in place: the
+series is not switched on on any network, and its arguments are not frozen (pg8).  
+**Rationale:** A commitment took the period due when it was included. So one signed for period *p*, still pending
+when *p* is committed by another, could be included later as *p + 1*'s once *p + 1* had ended: a service catching up
+in its grace would find a tree committed for a period it was not made for, with its total, its `lastSequence` and its
+deposits counted there. Naming the period binds the signature to it, at 8 bytes a commitment. Asked for by pp-bank's
+design (its `projects/ledger`).  
+**Costs accepted:** A commitment is 8 bytes longer, and its sender reads which period is due before signing
+(`pp-client program series commit` reads it from the node unless `--period` names it).  
+**Alternatives rejected:** Relying on the call's validity window alone: it bounds when a record can be included, not
+which period it lands in, and a window is chosen by the sender.
+

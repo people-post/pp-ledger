@@ -291,7 +291,7 @@ TEST(VaultTest, ASeriesCommitsOnlyWithItsVaultAliveAndNamingItBack) {
   ASSERT_EQ(s.makeSeries(), "");
   ASSERT_EQ(s.makeVault(), "");
   ASSERT_EQ(s.makeBond(), "");
-  series::Commit c{std::string(32, 'a'), 0, 0, 1, false, 0};
+  series::Commit c{0, std::string(32, 'a'), 0, 0, 1, false, 0};
   s.w.now.slot = *s.seriesTerms.endOf(0);
   // The vault's rent through the next period's windows, as the series' own and the bond's (PG047).
   s.w.accounts.at(kVault).balance = 2;
@@ -336,12 +336,13 @@ TEST(VaultTest, ReleaseWaitsForTheVaultToClose) {
   // A final commitment holds the series, its bond and its vault through the release delay and a check
   // window: 200 + 720 + 720.
   s.w.accounts.at(kSeries).balance = 2;
-  EXPECT_TRUE(
-      has(s.w.call(kOwner, kSeries, series::M_COMMIT, series::Commit{std::string(32, 'a'), 0, 0, 1, true, 0}.encode()),
-          "The series needs 3 for its rent through slot 1640"));
+  EXPECT_TRUE(has(
+      s.w.call(kOwner, kSeries, series::M_COMMIT, series::Commit{0, std::string(32, 'a'), 0, 0, 1, true, 0}.encode()),
+      "The series needs 3 for its rent through slot 1640"));
   s.w.accounts.at(kSeries).balance = kRent;
   ASSERT_EQ(
-      s.w.call(kOwner, kSeries, series::M_COMMIT, series::Commit{std::string(32, 'a'), 0, 0, 1, true, 0}.encode()), "");
+      s.w.call(kOwner, kSeries, series::M_COMMIT, series::Commit{0, std::string(32, 'a'), 0, 0, 1, true, 0}.encode()),
+      "");
   s.w.now.slot += s.bondTerms.releaseDelaySlots;
   EXPECT_TRUE(has(s.w.call(kOwner, kBond, bond::M_RELEASE, {}), "not closed yet"));
   s.w.accounts.at(kVault).program->storage["state"] = vault::State{0, 0, vault::Phase::Closed}.encode();
@@ -365,8 +366,9 @@ struct Made : Scene {
   std::string commit(uint64_t deposits, uint64_t total = 0, uint64_t lastSequence = 1, bool final = false) {
     const auto read = series::State::read(seriesTerms, w.state(kSeries));
     w.now.slot = std::max(w.now.slot, *seriesTerms.endOf(read.value().next));
-    return w.call(kOwner, kSeries, series::M_COMMIT,
-                  series::Commit{std::string(32, 'a'), total, 0, lastSequence, final, deposits}.encode());
+    return w.call(
+        kOwner, kSeries, series::M_COMMIT,
+        series::Commit{read.value().next, std::string(32, 'a'), total, 0, lastSequence, final, deposits}.encode());
   }
   vault::State vaultState() const { return vault::State::read(w.state(kVault)).value(); }
 };
@@ -511,7 +513,8 @@ struct Paying : Scene {
     w.now.slot = std::max(w.now.slot, *seriesTerms.endOf(read.value().next));
     return w.call(
         kOwner, kSeries, series::M_COMMIT,
-        series::Commit{tree.root().hash, tree.root().sum, tree.depth(), lastSequence, final, counted}.encode());
+        series::Commit{read.value().next, tree.root().hash, tree.root().sum, tree.depth(), lastSequence, final, counted}
+            .encode());
   }
   /** Commits every period ending by `slot` on time, each a tree of `leaves`, and moves the clock to `slot`. */
   std::string commitUntil(uint64_t slot, const std::vector<Leaf>& leaves) {

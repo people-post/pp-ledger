@@ -93,6 +93,11 @@ struct Terms {
 struct Commit {
   constexpr static uint8_t VERSION = 1;
 
+  /**
+   * The period it commits: refused unless it is the one due (`State::next`), so a signed commitment counts for its
+   * period only, never for a later one it was not made for (PG049).
+   */
+  uint64_t period{0};
   /** 32 bytes: the period's tree. */
   std::string root;
   uint64_t total{0};

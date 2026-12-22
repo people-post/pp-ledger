@@ -1118,16 +1118,17 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, making)), "");
   ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, bondCreation(net, kAlice, bond, id, terms))), "");
 
-  auto commitment = [](uint64_t lastSequence) {
+  auto commitment = [](uint64_t period, uint64_t lastSequence) {
     series::Commit c;
+    c.period = period;
     c.root = std::string(32, 'r');
     c.depth = 2;
     c.lastSequence = lastSequence;
     return c.encode();
   };
-  auto commit = [&](uint64_t slot, uint64_t lastSequence, uint64_t amount) {
+  auto commit = [&](uint64_t slot, uint64_t period, uint64_t lastSequence, uint64_t amount) {
     net.nextAt = slot;
-    Ledger::TxProgramCall call = net.calling(kAlice, id, series::M_COMMIT, commitment(lastSequence));
+    Ledger::TxProgramCall call = net.calling(kAlice, id, series::M_COMMIT, commitment(period, lastSequence));
     call.amount = amount;
     return net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, call));
   };
@@ -1135,14 +1136,14 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
   // On time: the value comes back.
   int64_t alice = net.balance(kAlice);
   int64_t fees = net.balance(AccountIds::ID_FEE);
-  ASSERT_EQ(commit(*terms.endOf(0), 3, 50), "");
+  ASSERT_EQ(commit(*terms.endOf(0), 0, 3, 50), "");
   EXPECT_EQ(net.balance(kAlice), alice - 20);
   const int64_t callFee = net.balance(AccountIds::ID_FEE) - fees;
 
   // Two slots late: ⌈100 000 × 10 / 86 400⌉ = 12 to the fee account, the rest back.
   alice = net.balance(kAlice);
   fees = net.balance(AccountIds::ID_FEE);
-  ASSERT_EQ(commit(*terms.deadlineOf(1) + 2, 7, 50), "");
+  ASSERT_EQ(commit(*terms.deadlineOf(1) + 2, 1, 7, 50), "");
   EXPECT_EQ(net.balance(kAlice), alice - 20 - 12);
   EXPECT_EQ(net.balance(AccountIds::ID_FEE) - fees, callFee + 12);
   EXPECT_EQ(net.balance(id), static_cast<int64_t>(kSeriesRent)) << "the series keeps only its rent";
@@ -1156,7 +1157,7 @@ TEST(SeriesOnChainTest, CommitsEachPeriodPaysTheLateFeeAndMissesForGood) {
 
   // Past period 2's grace: missed, for good.
   net.nextAt = *terms.graceEndOf(2) + 1;
-  Ledger::TxProgramCall late = net.calling(kAlice, id, series::M_COMMIT, commitment(9));
+  Ledger::TxProgramCall late = net.calling(kAlice, id, series::M_COMMIT, commitment(2, 9));
   late.amount = 1'000;
   EXPECT_TRUE(contains(net.refusal(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, late)), "missed"));
 }
@@ -1206,7 +1207,7 @@ TEST(SeriesOnChainTest, AnEquivocationIsSlashedIntoADistributionClaimedFromAnAcc
   std::sort(leaves.begin(), leaves.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
   auto tree = program::Tree::build(leaves);
   ASSERT_TRUE(tree.isOk());
-  series::Commit c{tree.value().root().hash, 1'000, tree.value().depth(), 1, false};
+  series::Commit c{0, tree.value().root().hash, 1'000, tree.value().depth(), 1, false};
   net.nextAt = *terms.endOf(0);
   ASSERT_EQ(net.call(kAlice, seriesId, series::M_COMMIT, c.encode()), "");
 
@@ -1439,7 +1440,7 @@ struct OwnedScene {
   }
   /** Period 0's commitment of `tree`, on time. */
   std::string commit(const program::Tree& tree, uint64_t lastSequence) {
-    program::series::Commit c{tree.root().hash, tree.root().sum, tree.depth(), lastSequence, false};
+    program::series::Commit c{0, tree.root().hash, tree.root().sum, tree.depth(), lastSequence, false};
     net.nextAt = *terms.endOf(0);
     return net.call(kAlice, kSeriesId, program::series::M_COMMIT, c.encode());
   }
@@ -1694,7 +1695,7 @@ TEST(VaultOnChainTest, ADepositIsCreditedWithdrawnAndPaidAfterTheCheckWindow) {
   const auto commit = [&](uint64_t period) {
     net.nextAt = *terms.endOf(period);
     return net.call(kAlice, kSeriesId, series::M_COMMIT,
-                    series::Commit{tree.root().hash, tree.root().sum, tree.depth(), 1, false, 1}.encode());
+                    series::Commit{period, tree.root().hash, tree.root().sum, tree.depth(), 1, false, 1}.encode());
   };
   ASSERT_EQ(commit(0), "");
 

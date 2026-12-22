@@ -817,10 +817,10 @@ with a vault ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-join
 with a bond, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
 day); `capacity` ≥ `38 + (20 + 81 × kept)`.
 
-**`commit`** (method 1, from `owner`): `u8 version (1) ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64 lastSequence ‖
-u8 final (0 or 1) ‖ u64 deposits`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63; `deposits` 0 with no vault, and never below the
-last commitment's. For the next period, judged by the slot of the block that
-includes it: refused before the period's end, after a final commitment, past the grace's end (missed: never again),
+**`commit`** (method 1, from `owner`): `u8 version (1) ‖ u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64
+lastSequence ‖ u8 final (0 or 1) ‖ u64 deposits`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63; `deposits` 0 with no vault, and
+never below the last commitment's. For the next period, judged by the slot of the block that
+includes it: refused unless `period` is that one ([PG049](../../projects/programs/DECISIONS.md#pg049--a-commitment-names-its-period)), before the period's end, after a final commitment, past the grace's end (missed: never again),
 and when `lastSequence` is below the last commitment's. With a bond, `depth` ≤ `log2 shardLeaves + 10` (the
 distribution's parameter, its default where the network sets none): the deepest tree a settlement splits. With a bond,
 read on every commitment, the bond must be an account running the bond program whose terms name this series, whose

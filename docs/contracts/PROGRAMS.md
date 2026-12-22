@@ -379,9 +379,10 @@ A sequence of commitments by one account, one per period.
   With a bond it states `lateFee`, what a day of lateness costs in parts in 10 000 of the bond's `held` (at least the
   network's minimum). A vault is a series' only cover
   ([PG048](../../projects/programs/DECISIONS.md#pg048--cover-by-pledges-is-dropped)).
-- **`commit`** (from the owner): `root`, `total`, the tree's `depth` (`u8`), `lastSequence`, the last statement
-  sequence the period covers, `final`, whether it is the series' last, and `deposits` (0 without a vault); for the
-  series' next period, in order. The
+- **`commit`** (from the owner): the `period` it commits, `root`, `total`, the tree's `depth` (`u8`), `lastSequence`,
+  the last statement sequence the period covers, `final`, whether it is the series' last, and `deposits` (0 without a
+  vault); for the series' next period, in order, and refused unless `period` names it, so a signed commitment never
+  counts for a later period ([PG049](../../projects/programs/DECISIONS.md#pg049--a-commitment-names-its-period)). The
   depth is what a path already shows, and what a distribution needs to shard over the tree; `lastSequence` is how the
   ledger finds a statement's period
   ([PG018](../../projects/programs/DECISIONS.md#pg018--a-statements-period-comes-from-the-commitments)), and may not go back. Refused

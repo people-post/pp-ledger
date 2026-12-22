@@ -238,6 +238,9 @@ ProgramCommands::ProgramCommands(CLI::App& app) {
   seriesCommit_.cmd->add_option("--series", series_, "The series account")->required();
   seriesCommit_.cmd->add_option("--tree", treeFile_, "The period's tree file")->required();
   seriesCommit_.cmd->add_option("--last-sequence", lastSequence_, "The last statement the period covers")->required();
+  seriesCommit_.cmd->add_option("--period", commitPeriod_,
+                                "The period it commits (default: the one the series has due, read from the node); "
+                                "refused unless that one is due");
   seriesCommit_.cmd->add_flag("--final", final_, "The series' last commitment");
   seriesCommit_.cmd->add_option("--deposits", deposits_,
                                 "With a vault: how many of its deposits the commitments have credited so far");
@@ -945,6 +948,23 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       return fail(tree.error().message);
     }
     prog::series::Commit c;
+    if (commitPeriod_) {
+      c.period = *commitPeriod_;
+    } else {
+      auto seriesAccount = readProgramAccount(client, series_);
+      if (!seriesAccount) {
+        return fail(seriesAccount.error().message);
+      }
+      auto seriesTerms = termsOf<prog::series::Terms>(seriesAccount.value(), prog::BuiltIn::SERIES, "series");
+      if (!seriesTerms) {
+        return fail("series " + std::to_string(series_) + ": " + seriesTerms.error().message);
+      }
+      auto state = prog::series::State::read(seriesTerms.value(), seriesAccount.value().program);
+      if (!state) {
+        return fail("series " + std::to_string(series_) + ": " + state.error().message);
+      }
+      c.period = state.value().next;
+    }
     c.root = tree.value().root().hash;
     c.total = tree.value().root().sum;
     c.depth = tree.value().depth();
