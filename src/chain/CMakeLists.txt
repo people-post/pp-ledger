@@ -61,4 +61,5 @@ message(STATUS "Chain library configured")
 
 if(PP_LEDGER_BUILD_TESTS)
   add_subdirectory(test)
+  add_subdirectory(fuzz)
 endif()

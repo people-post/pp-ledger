@@ -1,0 +1,2 @@
+# Fuzz seeds and kept inputs are bytes, replayed as they are on every platform.
+src/*/fuzz/seeds/** -text

@@ -21,4 +21,5 @@ target_link_libraries(pp_client PUBLIC
 
 if(PP_LEDGER_BUILD_TESTS)
   add_subdirectory(test)
+  add_subdirectory(fuzz)
 endif()
