@@ -16,3 +16,9 @@
 **Switching on.** No program is switched on, on any network people use, before pg5 and pg6 are built (the L1
 smoke's throwaway chain is the exception): the programs built so far
 predate PG033–PG041 and are never switched on alone ([PHASES](PHASES.md), pg8).
+
+**Library release before pg8.** The programs were to wait for pg8 before any `lib-v*` tag (Hongwei, 2026-12-14). He
+lifted that for one release (2026-12-22): `lib-v5.0.0` on main at the merge of #239 (`b7c8e3e`) publishes pg5–pg7 and
+PG048, so a service can build on the vault. It is a major release, because the program API changed (no pledges, the
+series' terms, the bond's and the vault's). It switches nothing on: until a network's `T_CONFIG` turns a program on
+at pg8, types 24 and 25 are refused as before.
