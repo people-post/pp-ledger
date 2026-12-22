@@ -1,51 +1,22 @@
-// The programs' decoders of bytes a caller writes, in the order the fuzz targets' first byte picks them: the shared
-// formats (pp_program_formats) and each built-in program's parameters, terms and call arguments. The targets and their
-// seeds read these lists, so a decoder added here is fuzzed and seeded.
+// Each built-in program's decoders of a caller's bytes (its parameters, terms and call arguments), in the order the
+// programs target's first byte picks them. The target and its seeds read this list, so a decoder added here is fuzzed
+// and seeded.
 
 #pragma once
 
 #include "ledger/program/Bond.h"
 #include "ledger/program/Challenge.h"
 #include "ledger/program/Distribution.h"
-#include "ledger/program/Owner.h"
 #include "ledger/program/Series.h"
-#include "ledger/program/Statement.h"
-#include "ledger/program/Tree.h"
 #include "ledger/program/Vault.h"
+#include "testing/FuzzDecoders.h"
 
 #include <array>
-#include <cstddef>
 #include <string_view>
 
 namespace pp::ledger::fuzz {
 
-template <typename... T>
-struct Decoders {
-  static constexpr size_t size = sizeof...(T);
-
-  /** Calls f.template operator()<T>(index) for each decoder. */
-  template <typename F>
-  static void each(F&& f) {
-    size_t index = 0;
-    (f.template operator()<T>(index++), ...);
-  }
-
-  /** Calls f.template operator()<T>() for the decoder `pick` names (mod size). */
-  template <typename F>
-  static void pick(size_t pick, F&& f) {
-    const size_t want = pick % size;
-    size_t index = 0;
-    ((index++ == want ? f.template operator()<T>() : void()), ...);
-  }
-};
-
 namespace pr = pp::ledger::program;
-
-/** The shared formats: what a caller and a service sign and prove with. */
-using FormatDecoders = Decoders<pr::Authorization, pr::owned::ListOpening, pr::owned::Ids, pr::owned::PurposeOpening,
-                                pr::owned::Consent, pr::Statement, pr::Path>;
-inline constexpr std::array<std::string_view, FormatDecoders::size> kFormatNames = {
-    "authorization", "list_opening", "ids", "purpose_opening", "consent", "statement", "path"};
 
 /** Each program's parameters (a creation's), terms (an account's) and call arguments. */
 using ProgramDecoders =

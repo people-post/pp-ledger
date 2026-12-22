@@ -1,8 +1,8 @@
 // The shared formats a caller and a service sign and prove with (authorizations, owned leaves' openings and
 // consents, statements, tree paths), as a program reads them from a call's arguments. The first byte picks the decoder
-// (Decoders.h). What decodes encodes back the same.
+// (FormatDecoders.h). What decodes encodes back the same.
 
-#include "Decoders.h"
+#include "FormatDecoders.h"
 #include "testing/FuzzChecks.h"
 
 #include <string_view>

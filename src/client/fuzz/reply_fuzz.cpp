@@ -1,7 +1,8 @@
-// A node's answers, as a client reads them (Client::parseResponse, then each request's reply): a client asks nodes it
+// A node's answers, as a client reads them (replies::parseResponse, then each request's reply): a client asks nodes it
 // does not trust, so every reply is a stranger's bytes. The first byte picks the reply. What reads writes back the
 // same.
 
+#include "client/Replies.h"
 #include "ledger/client/Client.h"
 #include "ledger/common/Meta.h"
 #include "testing/FuzzChecks.h"
@@ -17,6 +18,7 @@ using pp::ledger::Ledger;
 using pp::ledger::Meta;
 namespace fuzz = pp::ledger::fuzz;
 namespace utl = pp::ledger::utl;
+namespace replies = pp::ledger::replies;
 
 /** A reply read through Meta (parse(bytes) → T with ltsToMeta()): its Meta, packed, reads back to the same Meta. */
 template <typename Parse>
@@ -47,43 +49,43 @@ Client::Roe<Client::NodeHealth> parseHealth(const std::string& bytes) {
 void readReply(uint8_t pick, const std::string& bytes) {
   switch (pick % 16) {
     case 0: { // every answer's envelope
-      auto payload = Client::parseResponse(pp::ledger::ILedgerTransport::Roe<std::string>(bytes));
+      auto payload = replies::parseResponse(pp::ledger::ILedgerTransport::Roe<std::string>(bytes));
       if (payload) {
         fuzz::unpackChecked<Client::Response>(bytes);
       }
       break;
     }
     case 1: // STATUS, REGISTER
-      checkMetaReply(bytes, &Client::parseBeaconState);
+      checkMetaReply(bytes, &replies::parseBeaconState);
       break;
     case 2: // HEALTH
       checkMetaReply(bytes, &parseHealth);
       break;
     case 3: // MINER_LIST
-      if (auto miners = Client::parseMinerList(bytes)) {
+      if (auto miners = replies::parseMinerList(bytes)) {
         std::vector<Meta> metas;
         for (const auto& miner : miners.value()) {
           metas.push_back(miner.ltsToMeta());
         }
         const std::string once = utl::binaryPack(metas);
-        auto again = Client::parseMinerList(once);
+        auto again = replies::parseMinerList(once);
         if (!again || again.value().size() != metas.size()) {
           std::abort();
         }
       }
       break;
     case 4: // CALIBRATION
-      if (auto calibration = Client::parseCalibration(bytes)) {
+      if (auto calibration = replies::parseCalibration(bytes)) {
         fuzz::checkPackRoundTrip(calibration.value());
       }
       break;
     case 5: // BLOCK_GET
-      if (auto node = Client::parseBlock(bytes)) {
+      if (auto node = replies::parseBlock(bytes)) {
         fuzz::checkLtsRoundTrip(node.value());
       }
       break;
     case 6: // BLOCK_WAIT, BLOCK_ADD
-      if (auto reply = Client::parseTipReply(bytes)) {
+      if (auto reply = replies::parseTipReply(bytes)) {
         fuzz::checkPackRoundTrip(reply.value());
       }
       break;

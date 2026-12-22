@@ -970,18 +970,6 @@ public:
     return isTransportError(error.code) && error.delivery == RequestDelivery::TimedOut;
   }
 
-  /**
-   * A node's reply as this client reads it: the envelope (parseResponse: the payload, or the node's error), then the
-   * payload of STATUS and REGISTER, CALIBRATION, BLOCK_GET, BLOCK_WAIT and BLOCK_ADD, MINER_LIST. Each reads bytes
-   * from a node it need not trust and touches nothing else (their fuzz targets: docs/ops/FUZZ.md).
-   */
-  static Roe<std::string> parseResponse(const ILedgerTransport::Roe<std::string>& result);
-  static Roe<BeaconState> parseBeaconState(const std::string& payload);
-  static Roe<CalibrationResponse> parseCalibration(const std::string& payload);
-  static Roe<Ledger::ChainNode> parseBlock(const std::string& payload);
-  static Roe<TipReply> parseTipReply(const std::string& payload);
-  static Roe<std::vector<MinerInfo>> parseMinerList(const std::string& payload);
-
 private:
   std::string packRequest(uint32_t type, const std::string& payload, std::chrono::milliseconds timeout);
   void sendRequestAsync(uint32_t type, const std::string& payload, std::chrono::milliseconds timeout,

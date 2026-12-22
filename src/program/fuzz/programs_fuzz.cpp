@@ -1,8 +1,8 @@
 // Each built-in program's parameters, terms and call arguments, as the program reads them from a
 // creation or a call (PG030: `P::decode` takes exactly these bytes). The first byte picks the decoder
-// (Decoders.h). What decodes encodes back the same.
+// (ProgramDecoders.h). What decodes encodes back the same.
 
-#include "Decoders.h"
+#include "ProgramDecoders.h"
 #include "testing/FuzzChecks.h"
 
 #include <string_view>

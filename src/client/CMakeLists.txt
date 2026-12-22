@@ -1,6 +1,7 @@
 # Client library
 add_library(pp_client STATIC
     Client.cpp
+    Replies.cpp
     AccountAttachment.cpp
     NetworkCard.cpp
     HealthMetrics.cpp

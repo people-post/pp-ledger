@@ -15,7 +15,8 @@
 # formats in it (Bytes, Owner, Statement, Tree, and their tests) are the pp_program_formats library, which links common
 # alone: they include one another and common only, nothing of the ledger folder or the programs.
 # The program folder's fuzz targets (src/program/fuzz) may also include the fuzz helpers ("testing/Fuzz…"): test-only
-# checks and seeds, nothing of the chain.
+# checks and seeds, nothing of the chain. The shared formats' target and its list are held as the formats are, so the
+# target moves with them.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -42,7 +43,8 @@ program_may = ("ledger/program/", "ledger/ledger/", "ledger/common/", "common/",
 formats = ("Bytes", "Owner", "Statement", "Tree")
 formats_may = tuple(f"ledger/program/{u}.h" for u in formats) + ("ledger/common/", "common/")
 formats_files = {f"include/ledger/program/{u}.h" for u in formats} | {f"src/program/{u}.cpp" for u in formats} | {
-    "src/program/test/test_formats.cpp", "src/program/test/test_owner.cpp"}
+    "src/program/test/test_formats.cpp", "src/program/test/test_owner.cpp", "src/program/fuzz/FormatDecoders.h",
+    "src/program/fuzz/formats_fuzz.cpp"}
 fail = 0
 for base in (root / "include", root / "src"):
     for path in sorted(base.rglob("*")):
@@ -59,7 +61,8 @@ for base in (root / "include", root / "src"):
             if not m:
                 continue
             inc = m.group(1)
-            if in_formats and "/" in inc and not inc.startswith(formats_may):
+            fuzz_helper = rel.startswith("src/program/fuzz/") and inc.startswith("testing/Fuzz")
+            if in_formats and "/" in inc and not inc.startswith(formats_may) and not fuzz_helper:
                 print(f'FAIL: {rel}:{n}: "{inc}" — the shared formats include one another and common only')
                 fail = 1
                 continue

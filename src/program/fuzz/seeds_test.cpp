@@ -1,7 +1,8 @@
 // Seeds of the formats and programs targets: each decoder's default value, encoded, after the byte that picks it
-// (Decoders.h, testing/FuzzSeeds.h).
+// (FormatDecoders.h, ProgramDecoders.h, testing/FuzzSeeds.h).
 
-#include "Decoders.h"
+#include "FormatDecoders.h"
+#include "ProgramDecoders.h"
 #include "testing/FuzzSeeds.h"
 
 #include <gtest/gtest.h>
