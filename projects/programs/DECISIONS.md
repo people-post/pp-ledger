@@ -1185,7 +1185,7 @@ bond's `held` went with it, since a series with a vault never had one.
 ## PG049 — A commitment names its period
 
 **Date:** 2026-12-22  
-**Status:** Proposed (2026-12-22)  
+**Status:** Accepted (Hongwei, 2026-12-22)  
 **Decision:** The series' `commit` arguments carry the period they commit (`u64 period`, after the version byte), and
 the series refuses a commitment unless that is the period it has due (`next`). Its version byte goes to 2, so a
 reader of the old layout refuses it as another version instead of reading the period as the root; nothing else is
@@ -1203,7 +1203,7 @@ which period it lands in, and a window is chosen by the sender.
 ## PG050 — A return names what the deposit keeps
 
 **Date:** 2026-12-22  
-**Status:** Proposed (2026-12-22)  
+**Status:** Accepted (Hongwei, 2026-12-22)  
 **Decision:** The vault's `return` arguments name `keep`, what stays of a deposit's amount not yet returned
 (`left − returning`) once the return is queued, in place of the amount that goes back. It is refused unless `keep` is
 below `left − returning`; it queues one payout of the difference. Version 2, as PG049's commitment, with nothing kept
