@@ -71,7 +71,7 @@ struct ProgramsConfig {
   std::vector<uint64_t> closed;
   /** How deep calls may chain; the call a transaction makes is the first. */
   uint32_t maxCallDepth{0};
-  /** The most accounts pledged to one program account. */
+  /** Reserved (projects/programs PG048): left from pledges, which were dropped; nothing reads it. */
   uint32_t maxPledges{0};
   /**
    * Each program's own parameters, ascending by program, each once: bytes only that program reads and

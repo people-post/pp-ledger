@@ -52,8 +52,6 @@ private:
   CLI::App* ownerConsent_{nullptr};
   Send seriesCreate_;
   Send seriesCommit_;
-  Send seriesPledge_;
-  Send seriesUnpledge_;
   Send bondCreate_;
   Send bondRelease_;
   Send bondSlash_;
@@ -95,7 +93,6 @@ private:
   uint32_t kept_{0};
   uint64_t bond_{0};
   uint32_t lateFee_{0};
-  uint32_t coverRatio_{0};
   uint64_t amount_{0};
   uint64_t series_{0};
   std::string treeFile_;

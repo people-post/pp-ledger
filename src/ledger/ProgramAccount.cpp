@@ -11,7 +11,7 @@ namespace pp::ledger {
 namespace {
 
 /** The attachment's bytes beside its terms and its state: the tag, the fixed fields, the length prefixes. */
-constexpr uint64_t kFixedBytes = 4 + 8 + 8 + 8 + 8 + 8 + 8 + 8;
+constexpr uint64_t kFixedBytes = 4 + 8 + 8 + 8 + 8 + 8 + 8;
 
 } // namespace
 
@@ -34,9 +34,6 @@ bool ProgramAccount::ltsFromString(const std::string& str) {
   if (ar.failed()) {
     return false;
   }
-  if (std::adjacent_find(pledges.begin(), pledges.end(), std::greater_equal<>()) != pledges.end()) {
-    return false;
-  }
   // The canonical bytes only: nothing after them, no second way to write the same account.
   return stateBytes() <= capacity && ltsToString() == str;
 }
@@ -53,7 +50,7 @@ bool ProgramAccount::isAttachment(std::string_view raw) {
 }
 
 uint64_t ProgramAccount::stateBytes() const {
-  uint64_t bytes = pledges.size() * kPledgeBytes;
+  uint64_t bytes = 0;
   for (const auto& [key, value] : storage) {
     bytes += kEntryOverhead + key.size() + value.size();
   }
@@ -86,32 +83,6 @@ bool ProgramAccount::write(std::string_view key, uint64_t offset, std::string_vi
     value.resize(length, '\0');
   }
   std::copy(bytes.begin(), bytes.end(), value.begin() + static_cast<std::ptrdiff_t>(offset));
-  return true;
-}
-
-bool ProgramAccount::hasPledge(uint64_t accountId) const {
-  return std::binary_search(pledges.begin(), pledges.end(), accountId);
-}
-
-bool ProgramAccount::addPledge(uint64_t accountId) {
-  const auto at = std::lower_bound(pledges.begin(), pledges.end(), accountId);
-  if (at != pledges.end() && *at == accountId) {
-    return false;
-  }
-  const uint64_t used = stateBytes();
-  if (used > capacity || kPledgeBytes > capacity - used) {
-    return false;
-  }
-  pledges.insert(at, accountId);
-  return true;
-}
-
-bool ProgramAccount::removePledge(uint64_t accountId) {
-  const auto at = std::lower_bound(pledges.begin(), pledges.end(), accountId);
-  if (at == pledges.end() || *at != accountId) {
-    return false;
-  }
-  pledges.erase(at);
   return true;
 }
 

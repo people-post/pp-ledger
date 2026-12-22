@@ -24,9 +24,7 @@ enum Method : uint16_t {
   M_HOLD,
   M_SPAWN,
   M_FORWARD,
-  M_PLEDGE,
   M_WHO,
-  M_TALLY,
   M_PUT_THEN_FAIL,
   M_CLOCK,
   M_SWALLOW,
@@ -88,16 +86,6 @@ struct Seen {
   template <typename Archive>
   void serialize(Archive& ar) {
     ar & caller & callerIsSigner & value;
-  }
-};
-/** What M_TALLY stores under "tally". */
-struct Tally {
-  uint64_t count{0};
-  int64_t sum{0};
-  bool operator==(const Tally&) const = default;
-  template <typename Archive>
-  void serialize(Archive& ar) {
-    ar & count & sum;
   }
 };
 /** What M_CLOCK stores under "now". */
@@ -166,22 +154,8 @@ public:
         auto a = utl::binaryUnpack<ForwardArgs>(raw);
         return a ? host.call(a.value().account, a.value().method, a.value().args, a.value().value) : badArgs();
       }
-      case M_PLEDGE:
-        return host.setPledge(raw == "1");
       case M_WHO:
         return host.writeStorage("who", 0, utl::binaryPack(Seen{host.caller(), host.callerIsSigner(), host.value()}));
-      case M_TALLY: {
-        auto pledged = host.pledges();
-        if (!pledged) {
-          return pledged.error();
-        }
-        Tally tally;
-        for (const auto& pledge : pledged.value()) {
-          ++tally.count;
-          tally.sum += pledge.balance;
-        }
-        return host.writeStorage("tally", 0, utl::binaryPack(tally));
-      }
       case M_PUT_THEN_FAIL:
         if (auto put = host.writeStorage("doomed", 0, "x"); !put) {
           return put;

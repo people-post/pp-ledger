@@ -18,12 +18,6 @@
 namespace pp::ledger::program::series {
 
 constexpr uint16_t M_COMMIT = 1;
-/**
- * The signer pledges itself to the series, or lifts its pledge (PG021): its own call, no arguments. A
- * series with cover counts the native balance of the accounts pledged to it when it commits.
- */
-constexpr uint16_t M_PLEDGE = 2;
-constexpr uint16_t M_UNPLEDGE = 3;
 
 /**
  * The series' network parameters (PG030), set by the network's config: bounds a series' terms keep
@@ -79,8 +73,6 @@ struct Terms {
   uint64_t bond{0};
   /** With a bond: what a day late costs, in parts in 10 000 of the bond's `held`. */
   uint32_t lateFee{0};
-  /** With a bond, 0 for no cover: a commitment's total may not pass `coverRatio ×` the bond's `held`, nor what is pledged. */
-  uint32_t coverRatio{0};
   /** With a bond, 0 for none: the vault that holds the money behind its total, its cover (PG047). */
   uint64_t vault{0};
 
@@ -93,8 +85,8 @@ struct Terms {
   std::optional<uint64_t> endOf(uint64_t period) const;
   std::optional<uint64_t> deadlineOf(uint64_t period) const;
   std::optional<uint64_t> graceEndOf(uint64_t period) const;
-  /** The capacity an account needs for this series' state, with room for `maxPledges` when it has cover. */
-  uint64_t capacityNeeded(uint32_t maxPledges) const;
+  /** The capacity an account needs for this series' state. */
+  uint64_t capacityNeeded() const;
 };
 
 /** What a commitment says, for the series' next period. */
@@ -226,7 +218,6 @@ public:
 
 private:
   Roe<void> commit(Host& host, std::string_view args) const;
-  Roe<void> pledge(Host& host, std::string_view args, bool pledged) const;
 };
 
 } // namespace pp::ledger::program::series

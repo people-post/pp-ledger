@@ -30,14 +30,15 @@ Amended, Hongwei, 2026-12-13, from a first user's formats:
 7. A statement can name a leaf, and a `holds` challenge holds its signer to it
    ([PG020](DECISIONS.md#pg020--a-statement-can-name-a-leaf-and-be-held-to-it)).
 8. Cover is pledged by the accounts that give it
-   ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it)).
+   ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it); superseded 2026-12-21 by
+   [PG048](DECISIONS.md#pg048--cover-by-pledges-is-dropped): a series' cover is its vault).
 
 Settled while building the slot (pg1), 2026-12-13; items 9–11 accepted by Hongwei the same day:
 
 9. The leader fills a call's `outcome` and `effects`; the signer signs the call without them
    ([PG022](DECISIONS.md#pg022--the-leader-fills-a-calls-outcome-and-effects)).
 10. A pledge is recorded on both sides, so an id taken anew inherits none
-    ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it), amended).
+    ([PG021](DECISIONS.md#pg021--cover-is-pledged-by-the-accounts-that-give-it), amended; dropped with it by PG048).
 11. A call can pay native tokens into the account it calls
     ([PG023](DECISIONS.md#pg023--a-call-can-pay-into-the-account-it-calls)).
 

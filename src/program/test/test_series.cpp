@@ -25,7 +25,6 @@ constexpr uint64_t kSlotDuration = 5;
 Network testNetwork() {
   Network n;
   n.slotDuration = kSlotDuration;
-  n.maxPledges = 4;
   n.params[BuiltIn::SERIES] = series::Params{}.encode(); // K 30, grace a day to a week, late fee 1 %
   return n;
 }
@@ -55,7 +54,6 @@ struct FakeHost : Host {
   Now now_;
   uint64_t caller_ = kOwner;
   uint64_t value_ = 0;
-  std::vector<Pledge> pledges_;
   std::map<uint64_t, uint64_t> paid; // to → amount
   /** The series' own balance: rent of 1 a slot, ahead of every window by default (PG046). */
   int64_t balance_ = 10'000'000;
@@ -63,7 +61,7 @@ struct FakeHost : Host {
   explicit FakeHost(const Terms& t) {
     account.program = BuiltIn::SERIES;
     account.terms = t.encode();
-    account.capacity = t.capacityNeeded(network_.maxPledges);
+    account.capacity = t.capacityNeeded();
     bondAccount.program = BuiltIn::BOND;
     bondAccount.held = 1'000'000;
     bond::Terms named; // the bond names this series back
@@ -99,7 +97,6 @@ struct FakeHost : Host {
     view.program = std::make_shared<const ProgramAccount>(bondAccount);
     return view;
   }
-  Roe<std::vector<Pledge>> pledges() override { return pledges_; }
   Roe<void> transfer(uint64_t to, uint64_t, uint64_t amount) override {
     paid[to] += amount;
     return {};
@@ -110,12 +107,6 @@ struct FakeHost : Host {
   }
   Roe<uint64_t> create(const NewAccount&) override { return Error("unused"); }
   Roe<void> call(uint64_t, uint16_t, std::string_view, uint64_t) override { return Error("unused"); }
-  /** What the series asked of the host's pledge check, which the engine runs (PG021). */
-  std::vector<bool> pledgesSet;
-  Roe<void> setPledge(bool pledged) override {
-    pledgesSet.push_back(pledged);
-    return {};
-  }
 
   State read() {
     auto s = State::read(*Terms::decode(account.terms), account);
@@ -160,10 +151,7 @@ TEST(SeriesTest, TermsReadBackExactly) {
   EXPECT_EQ(*t.endOf(0), 1'000 + kDay);
   EXPECT_EQ(*t.deadlineOf(1), 1'000 + 2 * kDay + 720);
   EXPECT_EQ(*t.graceEndOf(1), 1'000 + 5 * kDay + 720);
-  EXPECT_EQ(t.capacityNeeded(4), (16u + 5 + 17) + (16 + 4 + 2 * 81));
-  Terms covered = t;
-  covered.coverRatio = 3;
-  EXPECT_EQ(covered.capacityNeeded(4), t.capacityNeeded(4) + 4 * 8) << "room for the pledges it counts";
+  EXPECT_EQ(t.capacityNeeded(), (16u + 5 + 17) + (16 + 4 + 2 * 81));
 
   auto c = Commit::decode(commitment(9, 40, true).encode());
   ASSERT_TRUE(c.isOk());
@@ -180,7 +168,7 @@ TEST(SeriesTest, CreationKeepsToTheNetworksBounds) {
     NewAccount account;
     account.program = BuiltIn::SERIES;
     account.terms = t.encode();
-    account.capacity = t.capacityNeeded(testNetwork().maxPledges);
+    account.capacity = t.capacityNeeded();
     Now now;
     now.slot = slot;
     auto done = Program().checkCreate(Creation{account, kSeries, creator, true, now, testNetwork(), {}, {}});
@@ -216,15 +204,15 @@ TEST(SeriesTest, CreationKeepsToTheNetworksBounds) {
   EXPECT_NE(changed([](Terms& t) {
               t.bond = 0;
               t.lateFee = 0;
-              t.coverRatio = 2;
+              t.vault = kBond + 1;
             }),
             "")
-      << "cover without a bond";
+      << "a vault without a bond";
 
   NewAccount small;
   small.program = BuiltIn::SERIES;
   small.terms = terms().encode();
-  small.capacity = terms().capacityNeeded(testNetwork().maxPledges) - 1;
+  small.capacity = terms().capacityNeeded() - 1;
   EXPECT_FALSE(Program().checkCreate(Creation{small, kSeries, kOwner, true, {}, testNetwork(), {}, {}}).isOk());
 }
 
@@ -336,45 +324,11 @@ TEST(SeriesTest, AFinalCommitmentEndsTheSeries) {
   EXPECT_TRUE(has(host.commit(*t.endOf(1), commitment(5)), "ended"));
 }
 
-TEST(SeriesTest, CoverBoundsATotalByTheBondAndThePledges) {
-  Terms t = terms(kBond);
-  t.coverRatio = 3;
-  FakeHost host(t);
-  host.bondAccount.held = 100;
-  host.pledges_ = {{kOwner, 250}, {kOther, 60}, {kOther + 1, -40}};
-  const uint64_t end0 = *t.endOf(0);
-  EXPECT_TRUE(has(host.commit(end0, commitment(1, 301)), "3 times the bond's 100"));
-  EXPECT_EQ(host.commit(end0, commitment(1, 300)), "");
-  host.pledges_ = {{kOwner, 250}, {kOther, 40}};
-  EXPECT_TRUE(has(host.commit(*t.endOf(1), commitment(2, 291)), "290 pledged"));
-  EXPECT_EQ(host.commit(*t.endOf(1), commitment(2, 290)), "");
-}
-
-TEST(SeriesTest, AnAccountPledgesToASeriesWithCoverByItsOwnCall) {
-  // The engine checks the pledger (its own call, an ordinary account, one pledge, room): the series
-  // asks it only when it counts pledges (PG021).
-  const auto why = [](const Roe<void>& r) { return r ? std::string() : r.error().message; };
-  Terms t = terms(kBond);
-  t.coverRatio = 3;
-  FakeHost host(t);
-  ASSERT_TRUE(Program{}.call(host, M_PLEDGE, "").isOk());
-  ASSERT_TRUE(Program{}.call(host, M_UNPLEDGE, "").isOk());
-  EXPECT_EQ(host.pledgesSet, (std::vector<bool>{true, false}));
-  EXPECT_TRUE(has(why(Program{}.call(host, M_PLEDGE, "x")), "no arguments"));
-
-  FakeHost uncovered(terms(kBond));
-  EXPECT_TRUE(has(why(Program{}.call(uncovered, M_PLEDGE, "")), "no cover"));
-  EXPECT_TRUE(Program{}.call(uncovered, M_UNPLEDGE, "").isOk()) << "lifting a pledge is always the pledger's";
-  EXPECT_EQ(uncovered.pledgesSet, std::vector<bool>{false});
-}
-
 TEST(SeriesTest, ABondOfAnotherOwnerDoesNotBackTheSeries) {
   // The id a series names can hold a bond somebody else made, naming the series back: its stake is
   // not this owner's to lose, so the series commits with no such bond (PG045).
   Terms t = terms(kBond);
-  t.coverRatio = 3;
   FakeHost host(t);
-  host.pledges_ = {{kOwner, 250}};
   bond::Terms theirs = bond::Terms::decode(host.bondAccount.terms).value();
   theirs.owner = kOther;
   host.bondAccount.terms = theirs.encode();

@@ -165,17 +165,6 @@ AccountBuffer::Roe<void> AccountBuffer::setRecovery(uint64_t accountId, const Cl
   return {};
 }
 
-AccountBuffer::Roe<void> AccountBuffer::setPledgedTo(uint64_t accountId, uint64_t programAccountId) {
-  auto accountRoe = mutableAccount(accountId);
-  if (!accountRoe) {
-    return accountRoe.error();
-  }
-  Account& account = *accountRoe.value();
-  account.wallet.pledgedTo = programAccountId;
-  touchTree(account);
-  return {};
-}
-
 AccountBuffer::Roe<void> AccountBuffer::setProgramState(uint64_t accountId, ProgramAccount state) {
   auto accountRoe = mutableAccount(accountId);
   if (!accountRoe) {

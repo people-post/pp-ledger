@@ -139,7 +139,7 @@ chain_tx::Roe<void> UserAccountUpsertBase::applyUserAccountUpsert(const Ledger::
       return chain_tx::TxError(chain_err::E_TX_VALIDATION,
                                "Account update cannot change miner state: " + std::to_string(tx.walletId));
     }
-    // A pledge changes only by a program call (projects/programs): carried as held.
+    // `pledgedTo` is reserved (projects/programs PG048): carried as held, so it stays 0.
     if (userAccount.wallet.pledgedTo != bufferAccountResult.value().wallet.pledgedTo) {
       return chain_tx::TxError(chain_err::E_TX_VALIDATION,
                                "Account update cannot change a pledge: " + std::to_string(tx.walletId));

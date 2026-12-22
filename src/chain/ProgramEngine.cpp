@@ -47,7 +47,6 @@ TxRoe<void> fromBuffer(const AccountBuffer::Roe<void>& result, const std::string
 Network networkOf(const BlockChainConfig& config) {
   Network network;
   network.slotDuration = config.slotDuration;
-  network.maxPledges = config.programs.maxPledges;
   for (const auto& entry : config.programs.params) {
     network.params.emplace(entry.program, entry.bytes);
   }
@@ -101,8 +100,6 @@ public:
   TxRoe<void> move(uint64_t from, uint64_t to, uint64_t tokenId, uint64_t amount);
   TxRoe<void> invoke(const Frame& frame, uint16_t method, std::string_view args);
   TxRoe<uint64_t> create(uint64_t creator, const NewAccount& account);
-  /** `accountId` is pledged to `programAccountId`, and that account lists it. */
-  bool pledgeCounts(uint64_t accountId, uint64_t programAccountId);
   /**
    * The result of a host function that changes something. A change that failed ends the
    * transaction, whatever the program does with the error: it may have been part done.
@@ -189,16 +186,6 @@ public:
     return readAccountIn(engine_.scope(), accountId, engine_.state(accountId));
   }
 
-  Roe<std::vector<Pledge>> pledges() override {
-    std::vector<Pledge> out;
-    for (uint64_t id : state().pledges) {
-      if (engine_.pledgeCounts(id, frame_.self)) {
-        out.push_back({id, engine_.scope().bank.getBalance(id, kNative)});
-      }
-    }
-    return out;
-  }
-
   Roe<void> transfer(uint64_t toAccountId, uint64_t tokenId, uint64_t amount) override {
     return engine_.changed(engine_.move(frame_.self, toAccountId, tokenId, amount));
   }
@@ -217,8 +204,6 @@ public:
     return engine_.changed(engine_.invoke(Frame{accountId, frame_.self, false, value}, method, args));
   }
 
-  Roe<void> setPledge(bool pledged) override { return engine_.changed(doSetPledge(pledged)); }
-
 private:
   TxRoe<void> doSetHeld(uint64_t held) {
     const int64_t balance = engine_.scope().bank.getBalance(frame_.self, kNative);
@@ -236,50 +221,6 @@ private:
     }
     engine_.touch(frame_.self).writes.push_back({std::string(key), offset, std::string(bytes)});
     return {};
-  }
-
-  TxRoe<void> doSetPledge(bool pledged) {
-    if (!frame_.callerIsSigner) {
-      return failed("An account's pledge changes only by its own call");
-    }
-    const uint64_t signer = engine_.signer();
-    AccountBuffer& bank = engine_.scope().bank;
-    const auto found = bank.getAccount(signer); // as it is before this call changes it
-    const uint64_t current = found.value().wallet.pledgedTo;
-    if (!pledged) {
-      if (current != frame_.self) {
-        return failed("Account " + std::to_string(signer) + " is not pledged to account " +
-                      std::to_string(frame_.self));
-      }
-      ProgramAccount& own = engine_.ownState(frame_.self);
-      own.removePledge(signer);
-      engine_.touch(frame_.self).pledges = own.pledges;
-      engine_.touch(signer).pledgedTo = 0;
-      return fromBuffer(bank.setPledgedTo(signer, 0), "Pledge");
-    }
-    if (found.value().program) {
-      return failed("A program account pledges to none");
-    }
-    if (current != 0 && engine_.pledgeCounts(signer, current)) {
-      return failed("Account " + std::to_string(signer) + " is pledged to account " + std::to_string(current));
-    }
-    // Entries left by accounts that ended or pledged elsewhere take no place.
-    ProgramAccount& own = engine_.ownState(frame_.self);
-    const std::vector<uint64_t> listed = own.pledges;
-    for (uint64_t id : listed) {
-      if (!engine_.pledgeCounts(id, frame_.self)) {
-        own.removePledge(id);
-      }
-    }
-    if (own.pledges.size() >= engine_.scope().config.programs.maxPledges) {
-      return failed("Account " + std::to_string(frame_.self) + " takes no more pledges");
-    }
-    if (!own.addPledge(signer)) {
-      return failed("A pledge past the capacity of account " + std::to_string(frame_.self));
-    }
-    engine_.touch(frame_.self).pledges = own.pledges;
-    engine_.touch(signer).pledgedTo = frame_.self;
-    return fromBuffer(bank.setPledgedTo(signer, frame_.self), "Pledge");
   }
 
   Engine& engine_;
@@ -303,16 +244,6 @@ Ledger::ProgramEffects::Account& Engine::touch(uint64_t id) {
   Ledger::ProgramEffects::Account& account = touched_[id];
   account.id = id;
   return account;
-}
-
-bool Engine::pledgeCounts(uint64_t accountId, uint64_t programAccountId) {
-  if (!holdAccount(scope_, accountId) || !holdAccount(scope_, programAccountId)) {
-    return false;
-  }
-  const auto found = scope_.bank.getAccount(accountId);
-  const ProgramAccount* program = state(programAccountId);
-  return !found.value().program && found.value().wallet.pledgedTo == programAccountId && program != nullptr &&
-         program->hasPledge(accountId);
 }
 
 TxRoe<void> Engine::charge(uint64_t amount) {
@@ -598,7 +529,7 @@ chain_tx::Roe<void> applyEffects(AccountBuffer& bank, const Ledger::ProgramEffec
         return diverged(effect.id, moved.error().message);
       }
     }
-    if (effect.held || !effect.writes.empty() || effect.pledges) {
+    if (effect.held || !effect.writes.empty()) {
       const std::shared_ptr<const ProgramAccount> held = bank.getAccount(effect.id).value().program;
       if (!held) {
         return diverged(effect.id, "it runs no program");
@@ -606,9 +537,6 @@ chain_tx::Roe<void> applyEffects(AccountBuffer& bank, const Ledger::ProgramEffec
       ProgramAccount state = *held;
       if (effect.held) {
         state.held = *effect.held;
-      }
-      if (effect.pledges) {
-        state.pledges = *effect.pledges;
       }
       for (const auto& write : effect.writes) {
         if (!state.write(write.key, write.offset, write.bytes)) {
@@ -619,11 +547,6 @@ chain_tx::Roe<void> applyEffects(AccountBuffer& bank, const Ledger::ProgramEffec
         return diverged(effect.id, "its state past its capacity");
       }
       if (auto set = bank.setProgramState(effect.id, std::move(state)); !set) {
-        return diverged(effect.id, set.error().message);
-      }
-    }
-    if (effect.pledgedTo) {
-      if (auto set = bank.setPledgedTo(effect.id, *effect.pledgedTo); !set) {
         return diverged(effect.id, set.error().message);
       }
     }

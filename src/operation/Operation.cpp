@@ -206,7 +206,7 @@ void describeConfig(const BlockChainConfig& c, Summary& s) {
     s.lines.emplace_back("Programs closed to new accounts", ids(c.programs.closed));
   }
   line("Program call depth, most", c.programs.maxCallDepth);
-  line("Pledges per program account, most", c.programs.maxPledges);
+  line("Reserved (maxPledges, unused)", c.programs.maxPledges);
   for (const auto& entry : c.programs.params) {
     // Each program describes its own (PG030); bytes no program here reads show as their size.
     const program::Program* program = program::Registry::builtIn().find(entry.program);

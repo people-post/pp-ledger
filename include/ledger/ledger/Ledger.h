@@ -319,8 +319,6 @@ public:
       constexpr static uint8_t F_DELTAS = 2;
       constexpr static uint8_t F_HELD = 4;
       constexpr static uint8_t F_WRITES = 8;
-      constexpr static uint8_t F_PLEDGED_TO = 16;
-      constexpr static uint8_t F_PLEDGES = 32;
 
       uint64_t id{0};
       /** The account's whole first record (a UserAccount, no balances), when the call created it. */
@@ -331,17 +329,12 @@ public:
       std::optional<uint64_t> held;
       /** A program account's storage writes, in the order the call made them. */
       std::vector<Write> writes;
-      /** An ordinary account's `pledgedTo` after the call. */
-      std::optional<uint64_t> pledgedTo;
-      /** A program account's `pledges` after the call. */
-      std::optional<std::vector<uint64_t>> pledges;
 
       bool operator==(const Account& other) const = default;
       /** The parts present; an unknown bit, or a part named and empty, does not read back as written. */
       uint8_t flags() const {
         return static_cast<uint8_t>((created.empty() ? 0 : F_CREATED) | (deltas.empty() ? 0 : F_DELTAS) |
-                                    (held ? F_HELD : 0) | (writes.empty() ? 0 : F_WRITES) |
-                                    (pledgedTo ? F_PLEDGED_TO : 0) | (pledges ? F_PLEDGES : 0));
+                                    (held ? F_HELD : 0) | (writes.empty() ? 0 : F_WRITES));
       }
 
       template <typename Archive>
@@ -361,16 +354,6 @@ public:
         }
         if (parts & F_WRITES) {
           ar & writes;
-        }
-        if (parts & F_PLEDGED_TO) {
-          uint64_t value = pledgedTo.value_or(0);
-          ar & value;
-          pledgedTo = value;
-        }
-        if (parts & F_PLEDGES) {
-          std::vector<uint64_t> value = pledges.value_or(std::vector<uint64_t>{});
-          ar & value;
-          pledges = std::move(value);
         }
       }
     };

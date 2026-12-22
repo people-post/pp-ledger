@@ -44,7 +44,6 @@ struct Scene {
 
   Scene() {
     w.network.slotDuration = 5;
-    w.network.maxPledges = 4;
     w.network.params[BuiltIn::SERIES] = series::Params{30, 3600, 86'400, 100}.encode();
     w.network.params[BuiltIn::BOND] = bond::Params{3600, 1, 3600, 1'000}.encode();
     w.network.params[BuiltIn::VAULT] = vault::Params{50}.encode();
@@ -92,7 +91,7 @@ struct Scene {
   std::string makeSeries(uint64_t by = kOwner) {
     return w.make(by, kSeries,
                   NewAccount{BuiltIn::SERIES, seriesTerms.encode(), AccountIds::ID_RECYCLE,
-                             seriesTerms.capacityNeeded(w.network.maxPledges), kRent, 0});
+                             seriesTerms.capacityNeeded(), kRent, 0});
   }
   std::string makeVault(uint64_t by = kOwner, uint64_t amount = kRent) {
     return w.make(by, kVault,
@@ -156,12 +155,9 @@ TEST(VaultTest, KnownAnswers) {
             "7d9cf3e2f45b273a124fab9d9216649a51664e3574397694439fece88e840d6c");
 }
 
-TEST(VaultTest, ASeriesWithAVaultHasABondAndNoCoverRatio) {
+TEST(VaultTest, ASeriesWithAVaultHasABondAndAVaultOfItsOwn) {
   Scene s;
   series::Terms& t = s.seriesTerms;
-  t.coverRatio = 2;
-  EXPECT_TRUE(has(s.makeSeries(), "no cover ratio"));
-  t.coverRatio = 0;
   t.vault = kBond;
   EXPECT_TRUE(has(s.makeSeries(), "of its own"));
   t.vault = kVault;

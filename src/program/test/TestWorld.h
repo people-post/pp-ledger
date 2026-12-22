@@ -23,7 +23,6 @@ struct World {
   struct Account {
     int64_t balance{0};
     std::vector<std::string> keys;
-    uint64_t pledgedTo{0};
     std::optional<ProgramAccount> program;
   };
 
@@ -40,10 +39,10 @@ struct World {
   const Registry* registry{&Registry::builtIn()};
 
   void user(uint64_t id, int64_t balance, std::vector<std::string> keys = {}) {
-    accounts[id] = Account{balance, std::move(keys), 0, std::nullopt};
+    accounts[id] = Account{balance, std::move(keys), std::nullopt};
   }
   void programAccount(uint64_t id, ProgramAccount account, int64_t balance) {
-    accounts[id] = Account{balance, {}, 0, std::move(account)};
+    accounts[id] = Account{balance, {}, std::move(account)};
   }
   int64_t balance(uint64_t id) const { return accounts.count(id) ? accounts.at(id).balance : 0; }
   const ProgramAccount& state(uint64_t id) const { return *accounts.at(id).program; }
@@ -91,22 +90,11 @@ public:
     AccountView view;
     view.wallet.mBalances[AccountIds::ID_GENESIS] = it->second.balance;
     view.wallet.publicKeys = it->second.keys;
-    view.wallet.pledgedTo = it->second.pledgedTo;
     if (it->second.program) {
       view.program = std::make_shared<const ProgramAccount>(*it->second.program);
     }
     return view;
   }
-  Roe<std::vector<Pledge>> pledges() override {
-    std::vector<Pledge> out;
-    for (uint64_t id : state().pledges) {
-      if (w_.accounts.count(id) && w_.accounts.at(id).pledgedTo == self_) {
-        out.push_back({id, w_.accounts.at(id).balance});
-      }
-    }
-    return out;
-  }
-
   Roe<void> transfer(uint64_t to, uint64_t, uint64_t amount) override {
     World::Account& from = w_.accounts.at(self_);
     const uint64_t held = from.program ? from.program->held : 0;
@@ -156,7 +144,6 @@ public:
   Roe<void> call(uint64_t id, uint16_t method, std::string_view args, uint64_t value) override {
     return w_.accounts.count(id) ? run(w_, id, self_, false, method, args, value) : fail("no account");
   }
-  Roe<void> setPledge(bool) override { return fail("unused"); }
 
   static Roe<void> run(World& w, uint64_t self, uint64_t caller, bool isSigner, uint16_t method, std::string_view args,
                        uint64_t value) {
@@ -196,7 +183,7 @@ private:
     made.onEnd = account.onEnd;
     made.capacity = account.capacity;
     made.held = account.held;
-    w_.accounts[id] = World::Account{static_cast<int64_t>(account.amount), {}, 0, made};
+    w_.accounts[id] = World::Account{static_cast<int64_t>(account.amount), {}, made};
     return {};
   }
 
@@ -254,7 +241,7 @@ inline std::string World::make(uint64_t signer, uint64_t id, const NewAccount& a
   made.onEnd = account.onEnd;
   made.capacity = account.capacity;
   made.held = account.held;
-  accounts[id] = Account{static_cast<int64_t>(account.amount), {}, 0, made};
+  accounts[id] = Account{static_cast<int64_t>(account.amount), {}, made};
   return {};
 }
 
