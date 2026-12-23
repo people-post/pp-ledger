@@ -60,6 +60,8 @@ private:
   Create mint_;
   Create programsOn_;
   std::vector<std::string> programsOn_names_;
+  Create configSet_;
+  std::optional<uint64_t> configSet_heartbeatSlots_;
   Create newAccount_;
   uint64_t accountId_{0};
   std::vector<std::string> accountKeys_;

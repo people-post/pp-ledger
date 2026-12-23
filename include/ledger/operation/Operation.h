@@ -92,6 +92,11 @@ struct Operation {
    * the call's arguments as that program's, and `submit` checks it against the node first.
    */
   uint64_t program{0};
+  /**
+   * A config update's: the config it replaces (a packed `BlockChainConfig`), as its creator read it under a
+   * checked tip; empty when not given. Unsigned: tools show the update against it, each changed setting old → new.
+   */
+  std::string configBefore;
 };
 
 /** The operation's kind: its record's, but a transfer with more transfers after it is a batch. */
@@ -248,7 +253,12 @@ pp::Roe<Operation> changeRecovery(const Common& common, uint64_t account, const 
  * The chain's next config and genesis account (T_CONFIG, applied from the next epoch), signed by the
  * admin keys (`common.signers`, the genesis account). No fee.
  */
-pp::Roe<Operation> configUpdate(const Common& common, const GenesisAccountMeta& next);
+/**
+ * A config update to `next`, signed by the admin keys. `before`, the config it replaces as the caller read it under
+ * a checked tip, rides unsigned (Operation::configBefore) so the signers see what changes.
+ */
+pp::Roe<Operation> configUpdate(const Common& common, const GenesisAccountMeta& next,
+                                const std::optional<BlockChainConfig>& before = std::nullopt);
 /** A program account to make (T_PROGRAM_CREATE, projects/programs § 4). */
 struct ProgramAccountSpec {
   /** Its id: a user-range id not yet taken. */

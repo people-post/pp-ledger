@@ -20,8 +20,11 @@ Order of work only; status in [CURRENT_STATE.md](CURRENT_STATE.md).
       operators and the mixed-version tests see who runs what
 - [ ] Frozen chains: a chain made by each release (blocks, a checkpoint, the node files) kept in the repo; every later
       release loads, replays and verifies it in ctest. The first is made by the testnet launch release's candidate
-- [ ] Mixed versions: a smoke with the last release's image and the candidate's binaries in one network (relay and
-      miners new, beacon old, and the reverse); in the release issue's list from 2.1 on
+- [x] Mixed versions: L-SMOKE-MIXED ([TEST_STRATEGY](../../docs/ops/TEST_STRATEGY.md)) runs a build of an older
+      library tag beside the candidate's binaries in one network the old library made: (A) the old beacon and a
+      miner, (B) the old relay and a miner after the beacon is upgraded first, through a config update, genesis
+      renewals and checkpoints each version seals, and the upgrade in place; the `mixed` workflow runs it
+      nightly and on dispatch, against the last 4.x library (`lib-v4.5.0`) for now; in the release issue's list
 
 ## R3 — Rule activation
 

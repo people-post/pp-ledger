@@ -403,6 +403,9 @@ std::string toJson(const Operation& op) {
   if (op.program != 0) {
     root.setJsonUInt("program", op.program);
   }
+  if (!op.configBefore.empty()) {
+    root.set("configBefore", toBase64(op.configBefore));
+  }
   return pp::common::io::objectToJsonString(root, 2) + "\n";
 }
 
@@ -552,6 +555,19 @@ pp::Roe<Operation> fromJson(const std::string& json) {
   op.program = root.getNonNegInt("program").value_or(0);
   if (op.program != 0 && op.kind != Kind::ProgramCall) {
     return pp::Error("Operation file: only a program call names a program");
+  }
+  if (auto before = root.getString("configBefore")) {
+    auto bytes = fromBase64(*before);
+    if (!bytes) {
+      return pp::Error("Operation file: configBefore is not base64");
+    }
+    if (op.kind != Kind::ConfigUpdate) {
+      return pp::Error("Operation file: only a config update names the config it replaces");
+    }
+    if (!utl::binaryUnpack<BlockChainConfig>(bytes.value())) {
+      return pp::Error("Operation file: configBefore is not a config");
+    }
+    op.configBefore = std::move(bytes.value());
   }
   return op;
 }
@@ -925,7 +941,33 @@ pp::Roe<Summary> summarize(const Operation& op) {
       if (!meta.ltsFromString(tx.meta)) {
         return pp::Error("The config update does not decode");
       }
-      describeConfig(meta.config, s);
+      if (op.configBefore.empty()) {
+        describeConfig(meta.config, s);
+      } else {
+        // Only what changes, old → new, against the config its creator read under a checked tip.
+        auto before = utl::binaryUnpack<BlockChainConfig>(op.configBefore);
+        if (!before) {
+          return pp::Error("The config it replaces does not decode");
+        }
+        Summary was, will;
+        describeConfig(before.value(), was);
+        describeConfig(meta.config, will);
+        size_t unchanged = 0, changed = 0;
+        for (const auto& [label, value] : will.lines) {
+          auto old = std::find_if(was.lines.begin(), was.lines.end(), [&](const auto& l) { return l.first == label; });
+          if (old != was.lines.end() && old->second == value) {
+            ++unchanged;
+          } else {
+            s.lines.emplace_back(label, (old == was.lines.end() ? std::string("(none)") : old->second) + " → " + value);
+            ++changed;
+          }
+        }
+        if (changed == 0) {
+          s.lines.emplace_back("Changes", "none");
+        }
+        s.lines.emplace_back("Every other setting", "as in force (" + std::to_string(unchanged) +
+                                                        ", read by its creator under a checked tip)");
+      }
       s.lines.emplace_back("Admin keys", keysLine(meta.genesis.wallet.publicKeys, meta.genesis.wallet.minSignatures));
       break;
     }
@@ -1187,7 +1229,8 @@ pp::Roe<Operation> minerProducerKey(const Common& common, const std::string& pro
   return op;
 }
 
-pp::Roe<Operation> configUpdate(const Common& common, const GenesisAccountMeta& next) {
+pp::Roe<Operation> configUpdate(const Common& common, const GenesisAccountMeta& next,
+                                const std::optional<BlockChainConfig>& before) {
   if (auto ok = checkCommon(common, true); !ok) {
     return ok.error();
   }
@@ -1202,6 +1245,9 @@ pp::Roe<Operation> configUpdate(const Common& common, const GenesisAccountMeta& 
   op.record.type = Ledger::T_CONFIG;
   op.record.data = utl::binaryPack(tx);
   op.kind = Kind::ConfigUpdate;
+  if (before) {
+    op.configBefore = utl::binaryPack(*before);
+  }
   return op;
 }
 

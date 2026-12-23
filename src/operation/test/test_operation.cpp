@@ -12,6 +12,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <set>
 
 using namespace pp;
@@ -626,6 +628,54 @@ TEST(OperationTest, AConfigUpdateIsTheGenesisAccounts) {
   ASSERT_TRUE(update) << update.error().message;
   EXPECT_EQ(update.value().kind, Kind::ConfigUpdate);
   EXPECT_FALSE(configUpdate(common(keys, 2, AccountIds::ID_RESERVE), next)) << "signed by the admin keys";
+}
+
+// The config an update replaces rides unsigned beside it: a signer sees each changed setting, old → new.
+TEST(OperationTest, AConfigUpdateShowsWhatChangesAgainstTheConfigItReplaces) {
+  Keys keys(3);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.heartbeatSlots = 43;
+  BlockChainConfig before = next.config;
+  before.heartbeatSlots = 60;
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, before);
+  ASSERT_TRUE(update) << update.error().message;
+  const std::string signedBytes = signingMessage(update.value());
+
+  auto back = fromJson(toJson(update.value()));
+  ASSERT_TRUE(back) << back.error().message;
+  EXPECT_EQ(back.value().configBefore, update.value().configBefore);
+  EXPECT_EQ(signingMessage(back.value()), signedBytes) << "not signed: the record is the same";
+
+  auto shown = summarize(back.value());
+  ASSERT_TRUE(shown) << shown.error().message;
+  std::vector<std::string> labels;
+  for (const auto& [label, value] : shown.value().lines) {
+    labels.push_back(label);
+    if (label == "Heartbeat slots") {
+      EXPECT_EQ(value, "60 → 43");
+    }
+  }
+  auto at = std::find(labels.begin(), labels.end(), "Heartbeat slots");
+  ASSERT_NE(at, labels.end());
+  ASSERT_GE(labels.end() - at, 3);
+  EXPECT_EQ(*(at + 1), "Every other setting") << "only what changes, then the rest counted";
+  EXPECT_EQ(*(at + 2), "Admin keys");
+  EXPECT_EQ(std::count(labels.begin(), labels.end(), "Block bytes"), 0) << "unchanged: not listed";
+
+  // Without it, the whole config as before; on another kind, or not a config, the file is refused.
+  auto whole = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(whole);
+  EXPECT_TRUE(whole.value().configBefore.empty());
+  auto all = summarize(whole.value());
+  ASSERT_TRUE(all);
+  EXPECT_GT(all.value().lines.size(), 10u);
+  Operation transferWithIt = transfer(common(keys, 2, 1u << 30), (1u << 30) + 1, 1, 1).value();
+  transferWithIt.configBefore = update.value().configBefore;
+  EXPECT_FALSE(fromJson(toJson(transferWithIt))) << "only a config update names the config it replaces";
+  Operation notAConfig = update.value();
+  notAConfig.configBefore = "not a config";
+  EXPECT_FALSE(fromJson(toJson(notAConfig)));
 }
 
 } // namespace

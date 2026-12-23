@@ -9,6 +9,9 @@
 #include "ledger/chain/Domains.h"
 #include "ledger/operation/Operation.h"
 #include "ledger/program/Program.h"
+#include "ledger/chain/AccountBuffer.h"
+#include "ledger/chain/AuthorityTrail.h"
+#include "ledger/chain/ClientVerify.h"
 #include "ledger/chain/ConfigPolicy.h"
 #include "ledger/common/Crypto.h"
 #include "ledger/common/Utilities.h"
@@ -31,6 +34,88 @@ int64_t nowSeconds() {
 int fail(const std::string& message) {
   std::cerr << "Error: " << message << "\n";
   return 1;
+}
+
+/**
+ * The genesis meta a config update starts from, read under a tip checked from block 0 (`genesisHash`), never on
+ * the node's word: the config in force, the admin keys and the authority from the authority trail; the genesis
+ * account's balances from its proof under the tip; its attachment as the node has it, held to the proof's hash. A
+ * node that served anything else would have the admin keys sign a change they did not ask for.
+ */
+pp::Roe<pp::ledger::GenesisAccountMeta> checkedConfigBase(pp::ledger::Client& client, const std::string& genesisHash) {
+  namespace verify = pp::ledger::verify;
+  using pp::ledger::AccountIds;
+  auto genesis = client.fetchBlock(0);
+  if (!genesis) {
+    return pp::Error("block 0: " + genesis.error().message);
+  }
+  auto state = client.fetchBeaconState();
+  if (!state) {
+    return pp::Error("the node's status: " + state.error().message);
+  }
+  if (!state.value().signedTip) {
+    return pp::Error("the node shows no signed tip");
+  }
+  const auto tip = *state.value().signedTip;
+  auto proof = client.fetchAccountProof(AccountIds::ID_GENESIS);
+  if (!proof) {
+    return pp::Error("the genesis account's proof: " + proof.error().message);
+  }
+  if (proof.value().blockId > tip.height) {
+    return pp::Error("the genesis account's proof is above the signed tip: ask again");
+  }
+  std::vector<pp::ledger::Ledger::ChainNode> blocks; // the tip's block down to the proof's
+  for (uint64_t id = tip.height + 1; id-- > proof.value().blockId;) {
+    auto block = client.fetchBlock(id);
+    if (!block) {
+      return pp::Error("block " + std::to_string(id) + ": " + block.error().message);
+    }
+    blocks.push_back(std::move(block.value()));
+  }
+  auto authority = client.fetchAuthorityProof(tip.height);
+  if (!authority) {
+    return pp::Error("the authority proof: " + authority.error().message);
+  }
+  auto trail =
+      verify::authorityAt(genesis.value(), genesisHash, authority.value(), tip.height, blocks.front().block.epoch);
+  if (!trail) {
+    return pp::Error(trail.error().message);
+  }
+  if (auto ok = trail.value().verifyTip(tip); !ok) {
+    return pp::Error("the signed tip: " + ok.error().message);
+  }
+  if (auto ok = verify::checkBlocksUnderTip(tip, blocks); !ok) {
+    return pp::Error(ok.error().message);
+  }
+  if (trail.value().pending()) {
+    return pp::Error("a config update is pending (in force from epoch " +
+                     std::to_string(trail.value().pending()->activationEpoch) + "): one at a time");
+  }
+  auto proven = verify::checkAccountProof(blocks.back().block, proof.value(), AccountIds::ID_GENESIS);
+  if (!proven) {
+    return pp::Error("the genesis account's proof: " + proven.error().message);
+  }
+  if (!proven.value().wallet) {
+    return pp::Error("the genesis account's proof shows no account");
+  }
+  const auto& admin = trail.value().admin();
+  if (proven.value().wallet->publicKeys != admin.publicKeys ||
+      proven.value().wallet->minSignatures != admin.minSignatures) {
+    return pp::Error("the genesis account's keys are not the admin keys the authority trail shows");
+  }
+  auto served = client.fetchGenesisMeta();
+  if (!served) {
+    return pp::Error("the genesis meta: " + served.error().message);
+  }
+  if (pp::ledger::AccountBuffer::attachmentHashOf(served.value().genesis.meta) != proven.value().attachmentHash) {
+    return pp::Error("the genesis account's attachment is not the one its proof shows");
+  }
+  pp::ledger::GenesisAccountMeta base;
+  base.config = trail.value().config();
+  base.authority = trail.value().authority();
+  base.genesis.wallet = *proven.value().wallet;
+  base.genesis.meta = served.value().genesis.meta;
+  return base;
 }
 
 /** An ML-DSA-65 public key given as hex or as a .pub file; empty when it is neither. */
@@ -208,6 +293,12 @@ OpCommands::OpCommands(CLI::App& app) {
       ->required();
   addCreateOptions(programsOn_, false);
 
+  configSet_.cmd = op_->add_subcommand(
+      "config-set", "Create a config update changing the named settings, from the next epoch (the admin keys sign)");
+  configSet_.cmd->add_option("--heartbeat-slots", configSet_heartbeatSlots_,
+                             "Slots of lag before an empty block is due (0: none; at most an epoch)");
+  addCreateOptions(configSet_, false);
+
   newAccount_.cmd = op_->add_subcommand("new-account", "Create a new account, funded by a (multi-signature) account");
   newAccount_.cmd->add_option("--from", from_, "Funding account (its keys sign; the registrar for issued ids)")
       ->required();
@@ -310,8 +401,9 @@ bool OpCommands::signedByRecoverySet(const Create& create, bool hasRecoverySet) 
 }
 
 const OpCommands::Create* OpCommands::parsedCreate() const {
-  for (const Create* create : {&transfer_, &batch_, &mint_, &programsOn_, &newAccount_, &updateKeys_, &setRecovery_,
-                               &withdrawRecovery_, &recover_, &assignDomain_, &minerProducerKey_, &wrap_}) {
+  for (const Create* create :
+       {&transfer_, &batch_, &mint_, &programsOn_, &configSet_, &newAccount_, &updateKeys_, &setRecovery_,
+        &withdrawRecovery_, &recover_, &assignDomain_, &minerProducerKey_, &wrap_}) {
     if (create->cmd->parsed()) {
       return create;
     }
@@ -329,7 +421,8 @@ bool OpCommands::needsNode() const {
   }
   const Create* create = parsedCreate();
   // An account's update carries its balances as they are: always read from the node.
-  const bool update = create == &updateKeys_ || create == &setRecovery_ || create == &programsOn_;
+  const bool update =
+      create == &updateKeys_ || create == &setRecovery_ || create == &programsOn_ || create == &configSet_;
   return create && (update || create->networkId.empty() || create->signerKeys.empty());
 }
 
@@ -475,7 +568,7 @@ int OpCommands::runCreate(const Create& create, pp::ledger::Client* client) {
     }
     wrapped = record.value();
     account = op::signerAccountOf(wrapped);
-  } else if (&create == &mint_ || &create == &programsOn_) {
+  } else if (&create == &mint_ || &create == &programsOn_ || &create == &configSet_) {
     account = pp::ledger::AccountIds::ID_GENESIS;
   } else if (&create == &assignDomain_) {
     account = pp::ledger::AccountIds::ID_REGISTRAR;
@@ -562,9 +655,16 @@ int OpCommands::runCreate(const Create& create, pp::ledger::Client* client) {
     built = op::mint(common, amount_, create.fee);
   } else if (&create == &programsOn_) {
     // The config in force, with these programs on: the rest as it is.
-    auto meta = client->fetchGenesisMeta();
+    if (create.genesisHash.empty()) {
+      return fail("give --genesis-hash: the config in force is read under a tip checked from block 0");
+    }
+    auto meta = checkedConfigBase(*client, common.genesisHash);
     if (!meta) {
       return fail("reading the config in force: " + meta.error().message);
+    }
+    if (create.signerKeys.empty()) { // the admin keys as checked, not as the node lists them
+      common.signers.publicKeys = meta.value().genesis.wallet.publicKeys;
+      common.signers.minSignatures = meta.value().genesis.wallet.minSignatures;
     }
     pp::ledger::GenesisAccountMeta next = meta.value();
     auto& enabled = next.config.programs.enabled;
@@ -590,7 +690,31 @@ int OpCommands::runCreate(const Create& create, pp::ledger::Client* client) {
     if (auto ok = pp::ledger::chain_tx::validatePrograms(next.config.programs); !ok) {
       return fail(ok.error().message);
     }
-    built = op::configUpdate(common, next);
+    built = op::configUpdate(common, next, meta.value().config);
+  } else if (&create == &configSet_) {
+    // The config in force, with the named settings changed: the rest as it is.
+    if (create.genesisHash.empty()) {
+      return fail("give --genesis-hash: the config in force is read under a tip checked from block 0");
+    }
+    auto meta = checkedConfigBase(*client, common.genesisHash);
+    if (!meta) {
+      return fail("reading the config in force: " + meta.error().message);
+    }
+    if (create.signerKeys.empty()) { // the admin keys as checked, not as the node lists them
+      common.signers.publicKeys = meta.value().genesis.wallet.publicKeys;
+      common.signers.minSignatures = meta.value().genesis.wallet.minSignatures;
+    }
+    pp::ledger::GenesisAccountMeta next = meta.value();
+    if (configSet_heartbeatSlots_) {
+      next.config.heartbeatSlots = *configSet_heartbeatSlots_;
+    }
+    if (next.config.heartbeatSlots == meta.value().config.heartbeatSlots) {
+      return fail("nothing to change: give a setting that differs from the config in force");
+    }
+    if (auto ok = pp::ledger::chain_tx::validateLivenessSettings(next.config); !ok) {
+      return fail(ok.error().message);
+    }
+    built = op::configUpdate(common, next, meta.value().config);
   } else if (&create == &updateKeys_) {
     auto keys = readPublicKeys(newKeys_, "--new-key");
     if (!keys) {

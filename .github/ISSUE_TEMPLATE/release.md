@@ -25,7 +25,7 @@ link their record, do not copy it here (this repository is public). -->
 - [ ] Build CI green on `<branch>` (Linux, macOS, Windows; every test)
 - [ ] Frozen-chain tests green: chains from every release in the version table load and verify
 - [ ] Smokes on the candidate's binaries: `smoke`, `rotation`, `takeover`, `move`, `regenesis`, `upstream`, `topology`
-- [ ] Mixed versions: this candidate's relay and miners against the last release's beacon, and the reverse
+- [ ] Mixed versions: the `mixed` workflow (L-SMOKE-MIXED, topologies A and B) green on the candidate, its old tag the last release's library
 - [ ] The library's consumers built against the candidate tag, their tests green
 
 ### Go / no-go
