@@ -82,6 +82,8 @@ public:
    * (bp2: a node with no blocks has no chain to check it against): admin-signed, a higher
    * generation, valid as out of band. Kept as the seen certificate, bounding verifyTip, when it is
    * above the one held, or at its generation with a cutover where the held one has none (B039).
+   * Refuses one of the generation in force or below: a STATUS `certificate` is often the latest on
+   * chain, so a reader skips one whose generation is not above beacon().generation.
    */
   chain_tx::Roe<BeaconCertificate> acceptOutOfBand(const Ledger::Record& record);
   /** Whether `offered` replaces `held` at one generation: a cutover over none (beacon-authority B039). */

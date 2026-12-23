@@ -569,7 +569,9 @@ public:
     /**
      * The current beacon certificate (beacon-authority ba5c): the T_BEACON_CERT record of the
      * highest generation this node has seen out of band, else the latest one on chain it holds;
-     * absent at generation 1. Self-verifying: the receiver checks the admin signatures.
+     * absent at generation 1. Self-verifying: the receiver checks the admin signatures. A reader
+     * holding the chain's authority skips one of the generation in force or below (on chain already:
+     * AuthorityTrail::acceptOutOfBand refuses it) and offers only a higher one.
      */
     std::optional<Ledger::Record> certificate;
     /**
