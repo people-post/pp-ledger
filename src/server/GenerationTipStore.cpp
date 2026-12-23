@@ -49,8 +49,7 @@ void GenerationTipStore::offerStored(const Client::SignedTip& tip) {
                << ") is not of the highest generation known now: removing it";
     remove();
   } else {
-    log().info << "Holding beacon generation " << tip.generation << "'s tip at block " << tip.height
-               << " (stored)";
+    log().info << "Holding beacon generation " << tip.generation << "'s tip at block " << tip.height << " (stored)";
   }
 }
 
