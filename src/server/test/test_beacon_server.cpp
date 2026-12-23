@@ -1,6 +1,8 @@
 #include "server/BeaconServer.h"
 #include "server/CertificateStore.h"
 #include "server/EquivocationStore.h"
+#include "server/GenerationTipStore.h"
+#include "server/Relay.h"
 #include "server/Miner.h"
 #include "ledger/consensus/EpochSeed.h"
 #include "ledger/chain/AccountBuffer.h"
@@ -834,6 +836,168 @@ TEST(BeaconServerInitTest, CertificateStoreKeepsWhatTheChainKeeps) {
     EXPECT_FALSE(chain.seenCertificate().has_value());
     EXPECT_FALSE(std::filesystem::exists(file)) << "not above the generation in force: removed";
   }
+}
+
+// beacon-authority B038: the generation tip store writes the tip the chain keeps, offers it again after a restart
+// (verified again: the bound holds), keeps only a lower one, removes a file that does not verify, and removes the tip
+// with its certificate.
+TEST(BeaconServerInitTest, GenerationTipStoreKeepsTheBoundAcrossARestart) {
+  GenesisSetup setup("pp-ledger-generation-tip-store-test");
+  setup.writeInitConfig();
+  const auto beaconKey = utl::mlDsaGenerate().value();
+  const auto key2 = utl::mlDsaGenerate().value();
+  setup.writeKeyPair(beaconKey, "keys/beacon-signing");
+  ASSERT_TRUE(setup.init({setup.keyFile(setup.genesis[0], "g0"), setup.keyFile(setup.genesis[1], "g1")}).isOk());
+  auto certFor = [&](uint64_t generation, const std::string& publicKey) {
+    BeaconCertificate cert;
+    cert.networkId = "test-net";
+    cert.generation = generation;
+    cert.cutoverHeight = BeaconCertificate::kNoCutover;
+    cert.publicKey = publicKey;
+    Ledger::TxBeaconCert tx;
+    tx.meta = cert.ltsToString();
+    Ledger::Record record;
+    record.type = Ledger::T_BEACON_CERT;
+    record.data = utl::binaryPack(tx);
+    for (int i = 0; i < 2; ++i) {
+      record.signatures.push_back(
+          utl::mlDsaSign(setup.genesis[i].privateKey, record.signingMessage("test-net")).value());
+    }
+    return record;
+  };
+  auto tipAt = [](uint64_t generation, uint64_t height, const utl::MlDsaKeyPair& key) {
+    Client::SignedTip tip;
+    tip.networkId = "test-net";
+    tip.generation = generation;
+    tip.height = height;
+    tip.blockHash = "block-" + std::to_string(height);
+    tip.signature = utl::mlDsaSign(key.privateKey, tip.signingMessage()).value();
+    return tip;
+  };
+  const std::string certFile = (setup.dir / "beacon-cert.dat").string();
+  const std::string tipFile = (setup.dir / "generation-tip.dat").string();
+  auto loadedChain = [&](Chain& chain) {
+    ASSERT_TRUE(chain.mountLedger((setup.dir / "data" / "ledger").string()).isOk());
+    ASSERT_TRUE(chain.loadFromLedger(0).isOk());
+  };
+  auto storedHeight = [&]() {
+    std::ifstream in(tipFile, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    Client::SignedTip tip;
+    return tip.ltsFromString(bytes) ? std::optional<uint64_t>(tip.height) : std::nullopt;
+  };
+  {
+    Chain chain;
+    loadedChain(chain);
+    CertificateStore certificates(chain, certFile);
+    GenerationTipStore tips(chain, tipFile);
+    ASSERT_TRUE(certificates.load().isOk());
+    ASSERT_TRUE(tips.load().isOk());
+    ASSERT_EQ(certificates.offer(certFor(2, key2.publicKey)).value(), Chain::CertificateOffer::Newer);
+    EXPECT_FALSE(tips.note(tipAt(1, 4, beaconKey), "a test")) << "not the held generation's";
+    EXPECT_FALSE(tips.note(tipAt(2, 6, beaconKey), "a test")) << "not the held key's";
+    EXPECT_FALSE(std::filesystem::exists(tipFile));
+    ASSERT_TRUE(tips.note(tipAt(2, 6, key2), "a test"));
+    EXPECT_EQ(storedHeight(), std::optional<uint64_t>(6));
+    EXPECT_FALSE(tips.note(tipAt(2, 8, key2), "a test")) << "higher";
+    ASSERT_TRUE(tips.note(tipAt(2, 5, key2), "a test"));
+    EXPECT_EQ(storedHeight(), std::optional<uint64_t>(5));
+  }
+  {
+    Chain empty; // a node with no blocks cannot verify it yet: it waits, the file stays
+    GenerationTipStore tips(empty, tipFile);
+    ASSERT_TRUE(tips.load().isOk());
+    tips.retryPending();
+    EXPECT_FALSE(empty.generationTip().has_value());
+    EXPECT_TRUE(std::filesystem::exists(tipFile));
+  }
+  {
+    Chain chain; // restart: the certificate, then the tip, both verified again
+    loadedChain(chain);
+    CertificateStore certificates(chain, certFile);
+    GenerationTipStore tips(chain, tipFile);
+    ASSERT_TRUE(certificates.load().isOk());
+    ASSERT_TRUE(tips.load().isOk());
+    ASSERT_TRUE(chain.generationTip().has_value()) << "restored after a restart";
+    EXPECT_EQ(chain.generationTip()->height, 5u);
+    EXPECT_FALSE(chain.verifySignedTip(tipAt(1, 5, beaconKey)).isOk()) << "the bound holds";
+    EXPECT_TRUE(chain.verifySignedTip(tipAt(1, 4, beaconKey)).isOk());
+
+    // A higher certificate: the tip goes with the one it was of.
+    ASSERT_EQ(certificates.offer(certFor(3, utl::mlDsaGenerate().value().publicKey)).value(),
+              Chain::CertificateOffer::Newer);
+    EXPECT_FALSE(chain.generationTip().has_value());
+    tips.refresh();
+    EXPECT_FALSE(std::filesystem::exists(tipFile));
+  }
+  std::ofstream(tipFile, std::ios::binary | std::ios::trunc) << tipAt(3, 2, key2).ltsToString(); // another key
+  {
+    Chain chain;
+    loadedChain(chain);
+    CertificateStore certificates(chain, certFile);
+    GenerationTipStore tips(chain, tipFile);
+    ASSERT_TRUE(certificates.load().isOk());
+    ASSERT_TRUE(tips.load().isOk());
+    EXPECT_FALSE(chain.generationTip().has_value());
+    EXPECT_FALSE(std::filesystem::exists(tipFile)) << "a tip that does not verify is removed";
+  }
+}
+
+// beacon-authority B038: a relay serves on STATUS the lowest tip it verified of the highest generation it knows: the
+// generation in force's until it holds a later certificate, then that generation's; a higher tip changes nothing, a
+// lower one replaces it, and a restart keeps it.
+TEST(BeaconServerInitTest, ARelayServesTheLowestGenerationTipItVerified) {
+  GenesisSetup setup("pp-ledger-relay-generation-tip-test");
+  setup.writeInitConfig();
+  const auto beaconKey = utl::mlDsaGenerate().value();
+  const auto key2 = utl::mlDsaGenerate().value();
+  setup.writeKeyPair(beaconKey, "keys/beacon-signing");
+  ASSERT_TRUE(setup.init({setup.keyFile(setup.genesis[0], "g0"), setup.keyFile(setup.genesis[1], "g1")}).isOk());
+  auto tipAt = [](uint64_t generation, uint64_t height, const utl::MlDsaKeyPair& key) {
+    Client::SignedTip tip;
+    tip.networkId = "test-net";
+    tip.generation = generation;
+    tip.height = height;
+    tip.blockHash = "block-" + std::to_string(height);
+    tip.signature = utl::mlDsaSign(key.privateKey, tip.signingMessage()).value();
+    return tip;
+  };
+  BeaconCertificate cert;
+  cert.networkId = "test-net";
+  cert.generation = 2;
+  cert.cutoverHeight = BeaconCertificate::kNoCutover;
+  cert.publicKey = key2.publicKey;
+  Ledger::TxBeaconCert tx;
+  tx.meta = cert.ltsToString();
+  Ledger::Record rotation;
+  rotation.type = Ledger::T_BEACON_CERT;
+  rotation.data = utl::binaryPack(tx);
+  for (int i = 0; i < 2; ++i) {
+    rotation.signatures.push_back(
+        utl::mlDsaSign(setup.genesis[i].privateKey, rotation.signingMessage("test-net")).value());
+  }
+  const Relay::InitConfig config{(setup.dir / "data").string(), 0, 0};
+  {
+    Relay relay;
+    ASSERT_TRUE(relay.init(config).isOk());
+    EXPECT_FALSE(relay.getGenerationTip().has_value());
+    EXPECT_TRUE(relay.noteGenerationTip(tipAt(1, 3, beaconKey), "a test"));
+    EXPECT_FALSE(relay.noteGenerationTip(tipAt(1, 5, beaconKey), "a test"));
+    ASSERT_TRUE(relay.getGenerationTip().has_value());
+    EXPECT_EQ(relay.getGenerationTip()->height, 3u) << "the generation in force's";
+
+    ASSERT_EQ(relay.noteCertificate(rotation, "a test"), std::optional(Chain::CertificateOffer::Newer));
+    EXPECT_FALSE(relay.getGenerationTip().has_value()) << "generation 2 is the highest known: none of it yet";
+    EXPECT_TRUE(relay.noteGenerationTip(tipAt(2, 7, key2), "a test"));
+    EXPECT_FALSE(relay.noteGenerationTip(tipAt(2, 9, key2), "a test")) << "a higher one is ignored";
+    EXPECT_TRUE(relay.noteGenerationTip(tipAt(2, 4, key2), "a test")) << "a lower one is passed on";
+    EXPECT_EQ(relay.getGenerationTip()->height, 4u);
+  }
+  Relay restarted;
+  ASSERT_TRUE(restarted.init(config).isOk());
+  ASSERT_TRUE(restarted.getGenerationTip().has_value()) << "kept across the restart";
+  EXPECT_EQ(restarted.getGenerationTip()->generation, 2u);
+  EXPECT_EQ(restarted.getGenerationTip()->height, 4u);
 }
 
 // beacon-authority bp3: `pp-beacon --promote` turns a relay's work directory into the beacon taking

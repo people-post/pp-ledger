@@ -75,6 +75,12 @@ public:
      */
     std::function<void(const Ledger::Record&)> offerCertificate;
     /**
+     * Optional: the tips the upstream serves on STATUS (`generationTip`, `signedTip`), offered after
+     * its certificate and before its tip is checked (beacon-authority B038): a tip of the generation
+     * held may bound the older ones.
+     */
+    std::function<void(const Client::SignedTip&)> offerGenerationTip;
+    /**
      * Optional: equivocation evidence the upstream serves on STATUS (beacon-authority ba6), offered
      * after its certificate and before its tip — the node halts on it and refuses tips above it.
      */

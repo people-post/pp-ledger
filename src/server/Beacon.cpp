@@ -296,6 +296,9 @@ Beacon::Roe<Chain::CertificateOffer> Beacon::offerCertificate(const Ledger::Reco
     if (equivocations_) {
       equivocations_->refresh(); // a later generation resumes a halted one
     }
+    if (generationTips_) {
+      generationTips_->refresh(); // the tip went with the certificate it was of
+    }
     if (const auto by = supersededBy()) {
       log().error << "Beacon generation " << *by << " (seen out of band) certifies none of this beacon's keys: "
                   << "it stands down and serves reads only";
@@ -367,6 +370,9 @@ TipSigner::Roe<void> Beacon::signCommittedTip() {
   }
   if (signed_) {
     signFinalOfTip(authority->beacon);
+    if (const auto& tip = tipSigner_->latest()) {
+      noteGenerationTip(*tip, "this beacon"); // its first after a rotation is on the block committing it (B038)
+    }
   }
   return signed_;
 }

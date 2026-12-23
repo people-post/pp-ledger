@@ -27,7 +27,7 @@ The whole work directory, dotfiles included, after a clean stop:
 | `keys/amp-identity.txt` | The network identity: the **peer id** relays dial (or the same `PP_LEDGER_IDENTITY_KEY[_FILE]`). Without it a new identity is created and every multiaddr naming the beacon breaks |
 | `data/ledger/` | The chain |
 | `data/signed-tip.dat` | The last tip it signed: the beacon never signs another block at or below it. A copy without it is refused (below) |
-| `data/beacon-cert.dat`, `data/equivocation.dat`, `data/rewind.dat`, `data/rewound.dat` | State it holds, when present |
+| `data/beacon-cert.dat`, `data/equivocation.dat`, `data/generation-tip.dat`, `data/rewind.dat`, `data/rewound.dat` | State it holds, when present |
 
 Logs, `listen.multiaddr` and `init-config.json` need not move. Nothing in the directory names the
 host: paths are relative to `-d`, and the node binds every address on its port. A container moves

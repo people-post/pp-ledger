@@ -76,7 +76,7 @@ public:
    * it, but no block followed here commits it yet. verifyTip() then refuses a tip of an older
    * generation above its cutover, whatever key signed it.
    */
-  void setSeenCertificate(std::optional<BeaconCertificate> seen) { seen_ = std::move(seen); }
+  void setSeenCertificate(std::optional<BeaconCertificate> seen);
   /**
    * A certificate from outside the blocks, checked against this trail's admin set and authority
    * (bp2: a node with no blocks has no chain to check it against): admin-signed, a higher
@@ -87,6 +87,19 @@ public:
   /** Whether `offered` replaces `held` at one generation: a cutover over none (beacon-authority B039). */
   static bool replaces(const BeaconCertificate& held, const BeaconCertificate& offered);
   /**
+   * A tip of the generation held out of band (beacon-authority B038): for this network, of the held
+   * certificate's generation, signed by its key; the block it names is not checked. Kept when lower
+   * than the one kept (true: the bound went down). Until a block commits the held generation,
+   * verifyTip() then refuses a tip of an older generation at its height and above. Dropped with the
+   * certificate (a higher one, a replacement at its generation, none). Like the certificate, the
+   * caller keeps it and hands it to every new trail.
+   */
+  chain_tx::Roe<bool> acceptGenerationTip(const Client::SignedTip& tip);
+  /** The tip acceptGenerationTip() kept, while a certificate is held. */
+  const std::optional<Client::SignedTip>& generationTip() const { return generationTip_; }
+  /** The certificate held out of band: above the generation in force when kept. */
+  const std::optional<BeaconCertificate>& seenCertificate() const { return seen_; }
+  /**
    * Equivocation evidence the node holds (beacon-authority ba6): verifyTip() then refuses a tip of
    * its generation above its height.
    */
@@ -94,7 +107,8 @@ public:
 
   /**
    * A tip signed by the generation in force at the trail's end, for this network, and not above
-   * the cutover of a later certificate seen out of band.
+   * the cutover of a later certificate seen out of band, nor at or above the height of a tip of
+   * that later generation (acceptGenerationTip).
    */
   chain_tx::Roe<void> verifyTip(const Client::SignedTip& tip) const;
 
@@ -122,6 +136,8 @@ private:
   BlockChainConfig config_;
   std::optional<PendingChainConfig> pending_;
   std::optional<BeaconCertificate> seen_;
+  /** The lowest tip of seen_'s generation taken (B038). */
+  std::optional<Client::SignedTip> generationTip_;
   /** Block of the last certificate followed: a block holds at most one. */
   std::optional<uint64_t> lastCertificateBlock_;
   std::optional<Client::Equivocation> equivocation_;

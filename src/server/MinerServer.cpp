@@ -495,6 +495,9 @@ void MinerServer::onBroadcastResult(uint64_t broadcastId, size_t upstream, Clien
   }
   // Committed only on the beacon's word: a signed tip, valid here, for exactly this block.
   const bool confirmed = result && signedTipCovers(result.value(), broadcast_->block);
+  if (const auto tip = result ? result.value().tip() : std::nullopt) {
+    miner_.noteGenerationTip(*tip, "a BLOCK_ADD reply"); // B038: every tip read counts
+  }
   if (result && !confirmed) {
     log().warning << "Upstream " << upstreamName << " took block " << broadcast_->block.block.index
                   << " but sent no beacon signed tip for it";

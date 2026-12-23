@@ -134,10 +134,12 @@ Ledger::Record certRecord(uint64_t generation, const utl::MlDsaKeyPair& key, uin
 /** STATUS as an upstream serves it: its next block id, signed tip and current certificate. */
 std::string statusPayload(const std::vector<Ledger::ChainNode>& chain, const std::optional<Client::SignedTip>& tip,
                           const std::optional<Ledger::Record>& certificate = std::nullopt,
-                          const std::optional<Client::Equivocation>& equivocation = std::nullopt) {
+                          const std::optional<Client::Equivocation>& equivocation = std::nullopt,
+                          const std::optional<Client::SignedTip>& generationTip = std::nullopt) {
   Client::BeaconState state;
   state.nextBlockId = chain.size();
   state.signedTip = tip;
+  state.generationTip = generationTip;
   state.certificate = certificate;
   state.equivocation = equivocation;
   return utl::binaryPack(state.ltsToMeta());
@@ -158,6 +160,8 @@ public:
   std::optional<Ledger::Record> certificate;
   /** The equivocation evidence STATUS serves (beacon-authority ba6). */
   std::optional<Client::Equivocation> equivocation;
+  /** The generation tip STATUS serves (beacon-authority B038); none, as an older build. */
+  std::optional<Client::SignedTip> generationTip;
   size_t blockGets = 0;
 
   std::optional<Client::SignedTip> statusTip() const {
@@ -192,7 +196,7 @@ public:
       reply.setTip(signedTip);
       response.payload = utl::binaryPack(reply);
     } else if (request.type == Client::T_REQ_STATUS) {
-      response.payload = statusPayload(chain, statusTip(), certificate, equivocation);
+      response.payload = statusPayload(chain, statusTip(), certificate, equivocation, generationTip);
     } else {
       ++blockGets;
       const uint64_t id = utl::binaryUnpack<uint64_t>(request.payload).value();
@@ -712,6 +716,63 @@ TEST_F(BlockSyncTest, ATipPastTheCutoverOfACertificateOnStatusIsRefused) {
   ASSERT_EQ(results_.size(), 2u);
   EXPECT_TRUE(results_[1].ok) << results_[1].error;
   EXPECT_EQ(local_.size(), 7u);
+}
+
+// beacon-authority B038: a rotation certificate (no cutover) and its generation's tip on STATUS are offered before the
+// upstream's tip is checked; a node holding both syncs nothing generation 1 signs at that tip's height or above. An
+// upstream that serves no generation tip (an older build) bounds nothing.
+TEST_F(BlockSyncTest, ATipAtTheHeldGenerationsTipOnStatusIsRefused) {
+  const auto key2 = utl::mlDsaGenerate().value();
+  upstream_->certificate = certRecord(2, key2, BeaconCertificate::kNoCutover);
+  std::optional<Ledger::Record> seen;
+  std::vector<Client::SignedTip> offered;
+  auto h = hooks();
+  h.offerCertificate = [&](const Ledger::Record& record) { seen = record; };
+  h.offerGenerationTip = [&](const Client::SignedTip& tip) { offered.push_back(tip); };
+  h.authorityTrail = [&]() -> pp::Roe<AuthorityTrail> {
+    auto trail = testTrail();
+    if (seen) {
+      BeaconCertificate cert;
+      EXPECT_TRUE(cert.ltsFromString(utl::binaryUnpack<Ledger::TxBeaconCert>(seen->data).value().meta));
+      trail.value().setSeenCertificate(cert);
+      for (const auto& tip : offered) {
+        (void)trail.value().acceptGenerationTip(tip); // a node takes the held generation's, as Chain does
+      }
+    }
+    return trail;
+  };
+
+  // An older upstream: its tip (block 9, generation 1) is all it serves.
+  BlockSync older(client_, h);
+  older.start();
+  runToEnd();
+  ASSERT_EQ(results_.size(), 1u);
+  EXPECT_TRUE(results_[0].ok) << results_[0].error;
+  ASSERT_EQ(offered.size(), 1u) << "the signed tip only";
+  EXPECT_EQ(offered[0].generation, 1u);
+  EXPECT_EQ(local_.size(), 10u);
+
+  // The upstream serves generation 2's tip at block 6: generation 1 signs below it only.
+  local_.resize(3);
+  offered.clear();
+  upstream_->generationTip = tipFor(upstream_->chain[6], key2, 2);
+  BlockSync bounded(client_, h);
+  bounded.start();
+  runToEnd();
+  ASSERT_EQ(results_.size(), 2u);
+  EXPECT_FALSE(results_[1].ok);
+  EXPECT_NE(results_[1].error.find("at or above block 6"), std::string::npos) << results_[1].error;
+  ASSERT_EQ(offered.size(), 2u) << "the generation tip, then the signed tip";
+  EXPECT_EQ(offered[0].generation, 2u);
+  EXPECT_EQ(local_.size(), 3u);
+
+  upstream_->signedTip = tipFor(upstream_->chain[5]);
+  BlockSync below(client_, h);
+  below.start();
+  runToEnd();
+  ASSERT_EQ(results_.size(), 3u);
+  EXPECT_TRUE(results_[2].ok) << results_[2].error;
+  EXPECT_EQ(local_.size(), 6u);
 }
 
 // beacon-authority ba6: evidence on STATUS is offered before the tip is checked; a node holding it

@@ -238,6 +238,9 @@ Meta Client::BeaconState::ltsToMeta() const {
   if (signedTip) {
     m.set("signedTip", signedTip->ltsToString());
   }
+  if (generationTip) {
+    m.set("generationTip", generationTip->ltsToString());
+  }
   if (signedFinal) {
     m.set("signedFinal", signedFinal->ltsToString());
   }
@@ -261,8 +264,8 @@ Meta Client::BeaconState::ltsToMeta() const {
 
 Meta Client::BeaconState::toJsonMeta() const {
   Meta m = ltsToMeta();
-  for (const char* key :
-       {"headHash", "signedTip", "signedFinal", "certificate", "equivocation", "rewound", "recovery"}) {
+  for (const char* key : {"headHash", "signedTip", "generationTip", "signedFinal", "certificate", "equivocation",
+                          "rewound", "recovery"}) {
     if (auto raw = m.getString(key)) {
       m.set(key, "0x" + utl::hexEncode(*raw));
     }
@@ -287,6 +290,13 @@ Client::Roe<bool> Client::BeaconState::ltsFromMeta(const Meta& meta) {
       return Error(E_INVALID_RESPONSE, "Invalid signed tip in beacon state");
     }
     signedTip = std::move(tip);
+  }
+  generationTip.reset();
+  if (auto packed = meta.getOrDefault("generationTip", std::string{}); !packed.empty()) {
+    SignedTip tip;
+    if (tip.ltsFromString(packed)) {
+      generationTip = std::move(tip); // a hint: one this reader cannot read counts as none served
+    }
   }
   signedFinal.reset();
   if (auto packed = meta.getOrDefault("signedFinal", std::string{}); !packed.empty()) {

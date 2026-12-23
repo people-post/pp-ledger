@@ -1746,6 +1746,7 @@ void Chain::applyDueRecovery(uint64_t epoch) {
               << recovery.announcedAt;
   // A certificate held out of band was signed by the replaced admin set: check it again.
   refreshSeenCertificate();
+  refreshGenerationTip();
 }
 
 Chain::Roe<void> Chain::checkProducerSigned(const Ledger::ChainNode& block) const {
@@ -1986,6 +1987,9 @@ Chain::Roe<Chain::CertificateOffer> Chain::offerCertificate(const Ledger::Record
   seenCert_ = verified.value();
   seenCertRecord_ = record;
   refreshEquivocation();
+  // A higher generation or a replacement (B039): the tip went with the certificate it was of.
+  generationTip_.reset();
+  generationTipKey_.clear();
   if (seenCert_->cutoverHeight == UINT64_MAX) {
     log().info << "Holding beacon certificate generation " << generation << " (no cutover), not on chain yet";
   } else {
@@ -2076,10 +2080,62 @@ bool Chain::mayFollowTip(const Client::SignedTip& tip) const {
   if (seenCert_ && tip.generation < seenCert_->generation && tip.height > seenCert_->cutoverHeight) {
     return false;
   }
+  if (seenCert_ && generationTip_ && generationTip_->generation == seenCert_->generation &&
+      tip.generation < seenCert_->generation && tip.height >= generationTip_->height) {
+    return false;
+  }
   if (equivocation_ && tip.generation == equivocation_->generation() && tip.height > equivocation_->height()) {
     return false;
   }
   return true;
+}
+
+std::optional<std::pair<uint64_t, std::string>> Chain::generationTipSigner() const {
+  if (seenCert_) {
+    return std::make_pair(seenCert_->generation, seenCert_->publicKey);
+  }
+  if (txContext_.optAuthority) {
+    return std::make_pair(txContext_.optAuthority->beacon.generation, txContext_.optAuthority->beacon.publicKey);
+  }
+  return std::nullopt;
+}
+
+Chain::Roe<bool> Chain::offerGenerationTip(const Client::SignedTip& tip) {
+  const auto signer = generationTipSigner();
+  if (!signer) {
+    return Error(E_STATE_INIT, "Chain authority not initialized");
+  }
+  if (tip.generation != signer->first) {
+    return false;
+  }
+  if (generationTip_ && generationTip_->height <= tip.height) {
+    return false;
+  }
+  if (tip.networkId != getNetworkId()) {
+    return Error(E_TX_VALIDATION, "Signed tip is for network '" + tip.networkId + "'");
+  }
+  if (!tip.verify(signer->second)) {
+    return Error(E_TX_SIGNATURE,
+                 "Signed tip is not signed by the beacon of generation " + std::to_string(signer->first));
+  }
+  generationTip_ = tip;
+  generationTipKey_ = signer->second;
+  if (seenCert_) {
+    log().info << "Beacon generation " << tip.generation << " (held, not on chain yet) signed block " << tip.height
+               << ": older generations' tips at and above it are refused";
+  }
+  return true;
+}
+
+void Chain::refreshGenerationTip() {
+  if (!generationTip_) {
+    return;
+  }
+  const auto signer = generationTipSigner();
+  if (!signer || generationTip_->generation != signer->first || generationTipKey_ != signer->second) {
+    generationTip_.reset();
+    generationTipKey_.clear();
+  }
 }
 
 std::vector<std::string> Chain::dialHints() const {
@@ -2370,6 +2426,9 @@ Chain::Roe<AuthorityTrail> Chain::authorityTrail() const {
   AuthorityTrail trail(txContext_.optAuthority.value(), admin.value().wallet, txContext_.optChainConfig.value(),
                        txContext_.pendingChainConfig);
   trail.setSeenCertificate(seenCert_);
+  if (seenCert_ && generationTip_) {
+    (void)trail.acceptGenerationTip(*generationTip_); // verified when taken; of the held generation (B038)
+  }
   trail.setEquivocation(equivocation_);
   return trail;
 }
@@ -2385,6 +2444,7 @@ void Chain::noteAuthoritySteps(const Ledger::ChainNode& block) {
   if (changed) {
     refreshSeenCertificate();
     refreshEquivocation();
+    refreshGenerationTip();
   }
 }
 

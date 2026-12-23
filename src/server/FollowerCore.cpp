@@ -46,8 +46,13 @@ std::optional<Chain::CertificateOffer> FollowerCore::noteCertificate(const Ledge
     return std::nullopt; // no chain yet: nothing to verify it against
   }
   auto offered = certificates_->note(record, from);
-  if (offered == Chain::CertificateOffer::Newer && equivocations_) {
-    equivocations_->refresh(); // a later generation resumes a halted one
+  if (offered == Chain::CertificateOffer::Newer) {
+    if (equivocations_) {
+      equivocations_->refresh(); // a later generation resumes a halted one
+    }
+    if (generationTips_) {
+      generationTips_->refresh(); // the tip went with the certificate it was of
+    }
   }
   return offered;
 }

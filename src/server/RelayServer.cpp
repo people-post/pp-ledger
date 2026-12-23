@@ -241,6 +241,7 @@ void RelayServer::noteSignedTip(const std::optional<Client::SignedTip>& tip) {
   if (!tip) {
     return;
   }
+  relay_.noteGenerationTip(*tip, "the upstream"); // B038: every tip read counts, a held generation's too
   if (auto verified = relay_.verifySignedTip(*tip); !verified) {
     log().debug << "Ignoring signed tip for block " << tip->height << ": " << verified.error().message;
     return;
@@ -293,6 +294,7 @@ Client::BeaconState RelayServer::buildStateResponse() const {
   state.networkId = networkId_;
   state.registryVersion = registryVersion_;
   state.signedTip = upstreamTip_.latest();
+  state.generationTip = relay_.getGenerationTip();
   state.signedFinal = finalCheck_.served(state.signedTip);
   state.finalFault = finalCheck_.faultInForce(state.signedTip);
   state.equivocation = relay_.getEquivocation();

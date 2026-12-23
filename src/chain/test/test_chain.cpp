@@ -3683,6 +3683,95 @@ TEST_F(ChainComposeTest, BeaconCert_AtOneGenerationACutoverReplacesOneWithout) {
   EXPECT_TRUE(twoRotations.value().verifyTip(tipAt(1)).isOk()) << "a second rotation replaces nothing";
 }
 
+// beacon-authority B038: a node holding generation 2's certificate out of band (a rotation: no cutover) keeps the
+// lowest tip of generation 2 it verifies, at h; until a block commits generation 2, generation 1 signs below h only.
+// h only goes down; the tip goes with its certificate, stays when the block commits that certificate, and a trail a
+// client builds takes it alike.
+TEST_F(ChainComposeTest, BeaconCert_AHeldRotationIsBoundedByItsGenerationsLowestTip) {
+  auto& producer = harness_.producer;
+  const auto current = producer.getAuthority().value();
+  const std::string net = producer.getNetworkId();
+  const auto genesisTime = harness_.chainConfig.genesisTime;
+  const auto key2 = makeKeyPair();
+  uint64_t idem = 1;
+  auto certRecord = [&](uint64_t cutover, const std::string& publicKey) {
+    BeaconCertificate cert = nextCertificate(current);
+    cert.publicKey = publicKey;
+    cert.cutoverHeight = cutover;
+    cert.cutoverHash = cutover == BeaconCertificate::kNoCutover ? "" : harness_.genesis.hash;
+    return makeBeaconCertRecord(cert, harness_.genesisKey, net, idem++, genesisTime);
+  };
+  auto tipAt = [&](uint64_t generation, uint64_t height, const utl::MlDsaKeyPair& key) {
+    Client::SignedTip tip;
+    tip.networkId = net;
+    tip.generation = generation;
+    tip.height = height;
+    tip.blockHash = "block-" + std::to_string(height);
+    tip.signature = utl::mlDsaSign(key.privateKey, tip.signingMessage()).value();
+    return tip;
+  };
+  const auto gen1 = [&](uint64_t height) { return tipAt(1, height, testBeaconKey()); };
+  const auto gen2 = [&](uint64_t height) { return tipAt(2, height, key2); };
+  const auto rotation = certRecord(BeaconCertificate::kNoCutover, key2.publicKey);
+
+  ASSERT_EQ(producer.offerGenerationTip(gen1(6)).value(), true) << "the generation in force's, none held";
+  ASSERT_EQ(producer.offerCertificate(rotation).value(), Chain::CertificateOffer::Newer);
+  EXPECT_FALSE(producer.generationTip().has_value()) << "generation 1's tip went: 2 is the highest known";
+  EXPECT_TRUE(producer.verifySignedTip(gen1(9)).isOk()) << "a rotation alone bounds nothing";
+
+  ASSERT_EQ(producer.offerGenerationTip(gen2(5)).value(), true);
+  EXPECT_FALSE(producer.verifySignedTip(gen1(5)).isOk()) << "at h";
+  auto above = producer.verifySignedTip(gen1(9));
+  ASSERT_FALSE(above.isOk()) << "above h";
+  EXPECT_NE(above.error().message.find("at or above block 5"), std::string::npos) << above.error().message;
+  EXPECT_TRUE(producer.verifySignedTip(gen1(4)).isOk()) << "below h";
+  EXPECT_FALSE(producer.mayFollowTip(gen1(5)));
+  EXPECT_TRUE(producer.mayFollowTip(gen1(4)));
+
+  EXPECT_EQ(producer.offerGenerationTip(gen2(7)).value(), false) << "h only goes down";
+  EXPECT_EQ(producer.offerGenerationTip(gen2(5)).value(), false);
+  EXPECT_EQ(producer.offerGenerationTip(gen1(1)).value(), false) << "not the highest generation known";
+  EXPECT_FALSE(producer.offerGenerationTip(tipAt(2, 1, testBeaconKey())).isOk()) << "not the held key";
+  auto elsewhere = gen2(1);
+  elsewhere.networkId = net + "-other";
+  elsewhere.signature = utl::mlDsaSign(key2.privateKey, elsewhere.signingMessage()).value();
+  EXPECT_FALSE(producer.offerGenerationTip(elsewhere).isOk()) << "another network";
+  ASSERT_EQ(producer.generationTip()->height, 5u);
+  ASSERT_EQ(producer.offerGenerationTip(gen2(3)).value(), true) << "lower";
+  EXPECT_FALSE(producer.verifySignedTip(gen1(4)).isOk());
+  EXPECT_TRUE(producer.verifySignedTip(gen1(2)).isOk());
+
+  // A trail a client builds, handed the certificate and the tip, bounds alike.
+  auto trail = AuthorityTrail::fromGenesis(harness_.genesis.block);
+  ASSERT_TRUE(trail.isOk());
+  EXPECT_FALSE(trail.value().acceptGenerationTip(gen2(3)).isOk()) << "no certificate held";
+  ASSERT_TRUE(trail.value().acceptOutOfBand(rotation).isOk());
+  EXPECT_FALSE(trail.value().acceptGenerationTip(gen1(3)).isOk()) << "not the held generation";
+  ASSERT_EQ(trail.value().acceptGenerationTip(gen2(3)).value(), true);
+  EXPECT_EQ(trail.value().acceptGenerationTip(gen2(4)).value(), false);
+  EXPECT_FALSE(trail.value().verifyTip(gen1(3)).isOk());
+  EXPECT_TRUE(trail.value().verifyTip(gen1(2)).isOk());
+  trail.value().setSeenCertificate(std::nullopt);
+  EXPECT_FALSE(trail.value().generationTip().has_value()) << "the tip goes with its certificate";
+
+  // A takeover replacing the rotation (B039) drops the tip with it.
+  auto& other = harness_.peer;
+  ASSERT_EQ(other.offerCertificate(rotation).value(), Chain::CertificateOffer::Newer);
+  ASSERT_EQ(other.offerGenerationTip(gen2(3)).value(), true);
+  ASSERT_EQ(other.offerCertificate(certRecord(0, makeKeyPair().publicKey)).value(), Chain::CertificateOffer::Newer);
+  EXPECT_FALSE(other.generationTip().has_value());
+
+  // The block committing generation 2 keeps the tip: it is the generation in force's now.
+  producer.setClockOverride(producer.getSlotStartTime(1));
+  Ledger::ChainNode block1 = makeNextBlockAtSlot(producer, harness_.genesis, 1, {rotation});
+  ASSERT_TRUE(producer.addBlock(block1).isOk());
+  ASSERT_EQ(producer.getAuthority()->beacon.generation, 2u);
+  EXPECT_FALSE(producer.seenCertificate().has_value());
+  ASSERT_TRUE(producer.generationTip().has_value());
+  EXPECT_EQ(producer.generationTip()->height, 3u);
+  EXPECT_EQ(producer.offerGenerationTip(gen2(1)).value(), true) << "the beacon's own on the commit block, lower";
+}
+
 // beacon-authority bp2b: ranking upstreams. A tip is worth following only if this node could verify
 // it — a generation in force or held, not past a held certificate's cutover — and the certificates'
 // dial hints name where the beacon is reached.

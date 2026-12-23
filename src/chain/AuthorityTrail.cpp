@@ -260,9 +260,40 @@ chain_tx::Roe<BeaconCertificate> AuthorityTrail::acceptOutOfBand(const Ledger::R
     return valid.error();
   }
   if (!seen_ || cert.value().generation > seen_->generation || replaces(*seen_, cert.value())) {
-    seen_ = cert.value();
+    setSeenCertificate(cert.value());
   }
   return cert;
+}
+
+void AuthorityTrail::setSeenCertificate(std::optional<BeaconCertificate> seen) {
+  const bool same = seen && seen_ && seen->ltsToString() == seen_->ltsToString();
+  if (!same) {
+    generationTip_.reset(); // a tip of the held generation goes with its certificate
+  }
+  seen_ = std::move(seen);
+}
+
+chain_tx::Roe<bool> AuthorityTrail::acceptGenerationTip(const Client::SignedTip& tip) {
+  if (!seen_ || seen_->generation <= authority_.beacon.generation) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "No beacon certificate held above the generation in force");
+  }
+  if (tip.networkId != networkId_) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Signed tip is for network '" + tip.networkId + "'");
+  }
+  if (tip.generation != seen_->generation) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Signed tip is from beacon generation " +
+                                                             std::to_string(tip.generation) + ", not generation " +
+                                                             std::to_string(seen_->generation) + " held");
+  }
+  if (!tip.verify(seen_->publicKey)) {
+    return chain_tx::TxError(chain_err::E_TX_SIGNATURE, "Signed tip is not signed by the beacon of generation " +
+                                                            std::to_string(seen_->generation) + " held");
+  }
+  if (generationTip_ && generationTip_->height <= tip.height) {
+    return false;
+  }
+  generationTip_ = tip;
+  return true;
 }
 
 chain_tx::Roe<void> AuthorityTrail::verifyTip(const Client::SignedTip& tip) const {
@@ -288,6 +319,13 @@ chain_tx::Roe<void> AuthorityTrail::verifyTip(const Client::SignedTip& tip) cons
         "Signed tip at block " + std::to_string(tip.height) + " is past block " + std::to_string(seen_->cutoverHeight) +
             ", the last one generation " + std::to_string(tip.generation) + " may sign: generation " +
             std::to_string(seen_->generation) + " is certified (seen out of band, not on chain here yet)");
+  }
+  if (generationTip_ && seen_ && tip.generation < seen_->generation && tip.height >= generationTip_->height) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION,
+                             "Signed tip at block " + std::to_string(tip.height) + " is at or above block " +
+                                 std::to_string(generationTip_->height) + ", which beacon generation " +
+                                 std::to_string(seen_->generation) + " signed (its certificate held, not on chain " +
+                                 "here yet): generation " + std::to_string(tip.generation) + " signs below it only");
   }
   if (equivocation_ && tip.generation == equivocation_->generation() && tip.height > equivocation_->height()) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION,
