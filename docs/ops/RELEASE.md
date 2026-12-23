@@ -236,12 +236,17 @@ out this way; a consensus change waits for rule activation.
 2. Check the pair: the oldest library running on the network beside the new one is in
    [§ Networks and formats](#networks-and-formats) "Pairs passed". If it is not, the whole network moves in one
    sitting: not mixed across a checkpoint or a genesis renewal, and no `T_CONFIG` sent until every node runs the new
-   build.
-3. Note what each node runs now: `pp-client --host-file <work dir>/listen.multiaddr health` (its `version`, `commit`
+   build. If it is, the only config update sent while the network is mixed is the one the pair's run covers; any
+   other, a `programs` change included, waits until every node runs the new build, and programs stay off while any
+   `lib-v4` node is in the network ([§ Networks and formats](#networks-and-formats)).
+3. Before the first node takes a release from `lib-v7.8.0` on, check the network's history for B040: a relay of the
+   new build, started fresh from genesis, reaches the tip, or every `T_CONFIG` along the chain names the genesis id
+   ([§ Networks and formats](#networks-and-formats), "A config update keeps the network id").
+4. Note what each node runs now: `pp-client --host-file <work dir>/listen.multiaddr health` (its `version`, `commit`
    and `tag`; [NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)).
-4. Keep the previous binary or image. Going back is the same steps with it, on the same work directory: a release
+5. Keep the previous binary or image. Going back is the same steps with it, on the same work directory: a release
    still writes the old form of anything it can read in a new one until every supported release reads the new.
-5. Run every node under a supervisor that starts it again when it exits (systemd `Restart=on-failure`, or
+6. Run every node under a supervisor that starts it again when it exits (systemd `Restart=on-failure`, or
    `restart: unless-stopped` as in [`deploy/compose.yml`](../../deploy/compose.yml)). A relay or a miner whose
    upstream is not back within its startup window (5 minutes) exits non-zero, its log saying why ("onStart() failed:
    …"); the supervisor brings it back once the upstream is.
