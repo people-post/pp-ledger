@@ -188,6 +188,9 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   | Older library | Newer library (commit) | `mixed` run | Date |
   |---------------|------------------------|-------------|------|
   | `lib-v4.5.0` | `lib-v7.7.0` (`5fb9670`) | [51321571477](https://github.com/people-post/pp-ledger/actions/runs/51321571477) | 2026-12-23 |
+
+  A pair listed lifts the time limits above, not the last: no `T_CONFIG` is sent on a mixed network, listed or not,
+  until the decision on config updates and the network id (beacon-authority B040, proposed) is taken and released.
 - **No node older than the build that made its network's genesis.** A genesis writes its build's default program
   parameters (`defaultPrograms`), and an older library may not read them: a `lib-v4.5.0` node on a network a later
   major made refuses the first `T_CONFIG` block ("the bond's parameters are of another version") and stalls. Updates
