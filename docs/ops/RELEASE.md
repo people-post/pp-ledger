@@ -182,6 +182,18 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   ([TEST_STRATEGY.md](TEST_STRATEGY.md)) has passed for, in both topologies, on the release's commit. Until it has
   passed, no network stays mixed longer than the upgrade takes, none across a checkpoint or a genesis renewal (the
   slot leader makes one at every checkpoint), and no `T_CONFIG` is sent on one.
+
+  Pairs passed (the run is the record; a pair not listed has not):
+
+  | Older library | Newer library (commit) | `mixed` run | Date |
+  |---------------|------------------------|-------------|------|
+  | `lib-v4.5.0` | `lib-v7.7.0` (`5fb9670`) | [51321571477](https://github.com/people-post/pp-ledger/actions/runs/51321571477) | 2026-12-23 |
+
+  What a passed run covers for config updates: one made by `op config-set` that changes the heartbeat slots (its
+  one setting at `lib-v7.7.0`), pending across a genesis renewal and in force from its epoch at a checkpoint, with
+  renewals and checkpoints sealed by both libraries. Any other config update, any change to `programs` included, is
+  not covered by the run and waits until the network runs one build. Programs stay off while any `lib-v4` node is in
+  the network.
 - **No node older than the build that made its network's genesis.** A genesis writes its build's default program
   parameters (`defaultPrograms`), and an older library may not read them: a `lib-v4.5.0` node on a network a later
   major made refuses the first `T_CONFIG` block ("the bond's parameters are of another version") and stalls. Updates
