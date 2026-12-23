@@ -37,6 +37,8 @@ A dev image's `version` is on the library line (`lib-v*`); the other rows are on
 project version). It is a commit at or after that library tag, not the tagged library: the "Pairs passed" rows in
 [RELEASE.md § Networks and formats](../ops/RELEASE.md#networks-and-formats) cover only the tagged commit, so
 `7.9.0-dev.<commit>` is covered by lib-v7.9.0's row only when `<commit>` is lib-v7.9.0's.
+Dev versions are not ordered by SemVer: `7.9.0-dev.<commit>` is at or after lib-v7.9.0, not before it; order them by
+commit.
 
 ## Per-host exporter
 
