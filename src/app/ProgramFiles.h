@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 #include <utility>
 #include <vector>
 
@@ -106,5 +107,11 @@ pp::Roe<std::string> readHexFile(const std::string& path);
  * must be the owner's and name a bond, that one (PG045).
  */
 pp::Roe<uint64_t> bondIdFor(const prog::series::Terms& terms, uint64_t owner, uint64_t requested);
+
+/**
+ * A settlement's shard nodes for `tree` (a bond's `settle`, a vault's `close`): the nodes `shardDepth` levels up from
+ * the leaves, 2^(depth − shardDepth) of them, each the root of a shard; none when the tree is no deeper than a shard.
+ */
+std::vector<prog::Node> shardNodes(const prog::Tree& tree, uint8_t shardDepth);
 
 } // namespace program_files

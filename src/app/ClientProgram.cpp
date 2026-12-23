@@ -1170,9 +1170,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
         }
         const uint8_t shardDepth = dp.value().shardDepth();
         const prog::Tree& tr = tree.value();
-        if (tr.depth() > shardDepth) {
-          s.shards = tr.level(tr.depth() - shardDepth);
-        }
+        s.shards = shardNodes(tr, shardDepth);
         for (const auto& node : s.shards) {
           if (node.sum != 0) {
             ids.push_back(randomUserId());
@@ -1715,9 +1713,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
         return fail(!tree ? tree.error().message : dp.error().message);
       }
       const uint8_t shardDepth = dp.value().shardDepth();
-      if (tree.value().depth() > shardDepth) {
-        s.shards = tree.value().level(tree.value().depth() - shardDepth);
-      }
+      s.shards = shardNodes(tree.value(), shardDepth);
       for (const auto& node : s.shards) {
         if (node.sum != 0) {
           ids.push_back(randomUserId());

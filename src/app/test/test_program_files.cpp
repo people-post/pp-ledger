@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 
@@ -133,4 +134,42 @@ TEST(ProgramFilesTest, ABondIsMadeOnlyForTheOwnersSeriesAtTheIdItNames) {
   EXPECT_FALSE(program_files::bondIdFor(terms, 8, 0).isOk()) << "somebody else's series (PG045)";
   terms.bond = 0;
   EXPECT_FALSE(program_files::bondIdFor(terms, 7, 0).isOk()) << "a series with no bond";
+}
+
+TEST(ProgramFilesTest, ASettlementsShardNodesJoinUpToTheRoot) {
+  // A bond's settlement takes 2^(depth − shardDepth) nodes that join up to the committed root: the nodes
+  // shardDepth levels above the leaves, whatever the depth.
+  for (size_t count : {1u, 2u, 5u, 8u, 9u, 33u}) {
+    std::vector<prog::Leaf> leaves;
+    for (size_t i = 0; i < count; ++i) {
+      leaves.push_back(prog::Leaf{prog::Leaf::claimKey(std::string(32, static_cast<char>('a' + i % 26)),
+                                                       std::string(31, 'x') + static_cast<char>(i)),
+                                  bytes32('h'), 10 + i});
+    }
+    std::sort(leaves.begin(), leaves.end(), [](const prog::Leaf& a, const prog::Leaf& b) { return a.key < b.key; });
+    auto tree = prog::Tree::build(leaves);
+    ASSERT_TRUE(tree) << count << ": " << tree.error().message;
+    const prog::Tree& t = tree.value();
+    for (uint8_t shardDepth = 1; shardDepth <= 3; ++shardDepth) {
+      const std::vector<prog::Node> shards = pf::shardNodes(t, shardDepth);
+      if (t.depth() <= shardDepth) {
+        EXPECT_TRUE(shards.empty()) << count << " leaves, shard depth " << int(shardDepth);
+        continue;
+      }
+      ASSERT_EQ(shards.size(), size_t{1} << (t.depth() - shardDepth))
+          << count << " leaves, shard depth " << int(shardDepth);
+      std::vector<prog::Node> level = shards;
+      while (level.size() > 1) {
+        std::vector<prog::Node> above;
+        for (size_t i = 0; i < level.size(); i += 2) {
+          auto joined = prog::Node::join(level[i], level[i + 1]);
+          ASSERT_TRUE(joined);
+          above.push_back(joined.value());
+        }
+        level = std::move(above);
+      }
+      EXPECT_EQ(level.front().hash, t.root().hash) << count << " leaves, shard depth " << int(shardDepth);
+      EXPECT_EQ(level.front().sum, t.root().sum);
+    }
+  }
 }
