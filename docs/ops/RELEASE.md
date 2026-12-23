@@ -168,6 +168,15 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   settled** ([projects/programs PHASES](../../projects/programs/PHASES.md)). The phases left change program formats
   only, not the chain's, so switching programs on needs no new genesis: every node first runs a library that has them
   (a node refuses a config naming a program it does not have), then a `T_CONFIG` switches them on at an epoch.
+- **Programs are never switched on while any node of the network runs a `lib-v4.x` library.** The program formats
+  and rules changed in the majors since, so such a node refuses the `T_CONFIG` (or reads the calls otherwise) and the
+  network splits at that block. More generally, every node runs the same library major as the release that switches
+  them on (formats change only at a major), at or above the minor that has the programs named. Before the switch the
+  operator checks each node: `pp-client --host <node> health` prints its build `version`, `commit` and `tag`
+  ([NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)), and in a pp-ledger clone
+  `git merge-base --is-ancestor lib-vX.Y.0 <commit>` says whether that commit carries library `X.Y`. A node built by
+  another project reports that project's build; its pin of pp-ledger names the library. The switch waits until
+  every node passes. With programs off, nodes of `lib-v4.5.0` and later majors run in one network.
 - **Once a program is on, its formats change only as a consensus change:** the release reads both versions, and the
   new one is written from a signed epoch. Changed in place, a network's recorded calls would no longer verify on
   replay, its program accounts' storage would be misread, and statements signed in the old form refused.
