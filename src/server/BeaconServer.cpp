@@ -1386,13 +1386,16 @@ std::string BeaconServer::tipReply() const {
 
 void BeaconServer::dTxAdd(const Client::Request& request, const RequestQueue::Reply& reply) {
   auto refuse = [&reply](const std::string& message) { replyWith(reply, Roe<std::string>(Error(E_REQUEST, message))); };
+  auto invalid = [&reply](const std::string& message) {
+    replyWith(reply, Roe<std::string>(Error(E_TX_INVALID, "Transaction refused: " + message)));
+  };
   auto record = utl::binaryUnpack<Ledger::Record>(request.payload);
   if (!record) {
-    refuse("Failed to deserialize transaction: " + record.error().message);
+    invalid("Failed to deserialize transaction: " + record.error().message);
     return;
   }
   if (!record.value().decode()) {
-    refuse("Unknown or malformed transaction payload");
+    invalid("Unknown or malformed transaction payload");
     return;
   }
   const bool certificate = record.value().type == Ledger::T_BEACON_CERT;
@@ -1418,7 +1421,7 @@ void BeaconServer::dTxAdd(const Client::Request& request, const RequestQueue::Re
   }
   auto admitted = admitToPool(record.value());
   if (!admitted) {
-    refuse(admitted.error().message);
+    replyWith(reply, Roe<std::string>(admitted.error())); // its code as admissionRefusal named it
     return;
   }
   switch (admitted.value()) {

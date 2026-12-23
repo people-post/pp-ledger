@@ -175,6 +175,46 @@ TEST(TestChainTest, ATransactionGoesByTheChainsClockAndItsNetworkIdOnly) {
   EXPECT_TRUE(taken) << taken.error().message;
 }
 
+// A TX_ADD refused by the beacon says why by its code: never admitted as built (E_TX_INVALID), refused
+// by the chain's rules at its state (E_TX_REFUSED), done already (E_DUPLICATE_ID). A window not open
+// yet keeps an unnamed refusal: it may open.
+TEST(TestChainTest, ARefusedTransactionIsNamedByWhatItMeans) {
+  auto chain = makeChain();
+  ASSERT_TRUE(chain);
+  Client client;
+  client.setTransport(chain->transport());
+  const auto& from = chain->accounts().at(0);
+  const uint64_t to = chain->accounts().at(1).id;
+  ASSERT_TRUE(chain->advance(2 * 3600));
+  auto codeOf = [&client](const Ledger::Record& record) -> int32_t {
+    auto sent = client.submitTransaction(record, std::chrono::seconds(5));
+    EXPECT_FALSE(sent) << "taken";
+    return sent ? 0 : sent.error().code;
+  };
+
+  Ledger::Record unreadable = transfer(*chain, from, to, 1, chain->now(), chain->networkId());
+  unreadable.data = "not a transfer";
+  EXPECT_EQ(codeOf(unreadable), Client::E_TX_INVALID);
+  EXPECT_EQ(codeOf(transfer(*chain, from, to, 1, chain->now() - 3600, chain->networkId())), Client::E_TX_INVALID)
+      << "its window ended";
+
+  EXPECT_EQ(codeOf(transfer(*chain, from, to, 1, chain->now(), "another-network")), Client::E_TX_REFUSED)
+      << "no signature of it holds here";
+  EXPECT_EQ(codeOf(transfer(*chain, from, to, 1'000'000'000'000, chain->now(), chain->networkId())),
+            Client::E_TX_REFUSED)
+      << "more than it holds";
+
+  EXPECT_EQ(codeOf(transfer(*chain, from, to, 1, chain->now() + 3600, chain->networkId())), Client::E_SERVER_ERROR)
+      << "a window not open yet is not named";
+
+  const Ledger::Record once = transfer(*chain, from, to, 1, chain->now(), chain->networkId());
+  auto taken = client.submitTransaction(once, std::chrono::seconds(5));
+  ASSERT_TRUE(taken) << taken.error().message;
+  ASSERT_TRUE(chain->step());
+  ASSERT_TRUE(chain->advance(7)); // a slot on: the block's slot is behind the next one's
+  EXPECT_EQ(codeOf(once), Client::E_DUPLICATE_ID) << "the beacon names it, as a relay does";
+}
+
 /** What a run counts from genesis: each block's height and slot, the clock's slot. */
 std::vector<std::pair<uint64_t, uint64_t>> countedFromGenesis(TestChain& chain, Client& client) {
   std::vector<std::pair<uint64_t, uint64_t>> out;

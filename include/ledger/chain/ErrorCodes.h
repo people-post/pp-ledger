@@ -37,6 +37,7 @@ constexpr int32_t E_TX_TYPE = 64;
 constexpr int32_t E_TX_TRANSFER = 65;
 constexpr int32_t E_TX_IDEMPOTENCY = 66;
 constexpr int32_t E_TX_VALIDATION_TIMESPAN = 67;
+/** The validity window has ended: the record is never admitted again (before it opens: E_TX_WINDOW_NOT_OPEN). */
 constexpr int32_t E_TX_TIME_OUTSIDE_WINDOW = 68;
 /** A program refused a creation or a call failed (projects/programs): nothing of it is kept. */
 constexpr int32_t E_TX_PROGRAM = 69;
@@ -45,6 +46,13 @@ constexpr int32_t E_TX_PROGRAM = 69;
  * transaction sent again, already done (sent to a client as Client::E_DUPLICATE_ID).
  */
 constexpr int32_t E_TX_DUPLICATE_ID = 70;
+/** The validity window has not opened yet: the same record may be admitted once it has. */
+constexpr int32_t E_TX_WINDOW_NOT_OPEN = 71;
+/**
+ * Not a record anyone submits: unreadable, or of a type only a leader or a genesis writes. No state of
+ * the chain admits it.
+ */
+constexpr int32_t E_TX_MALFORMED = 72;
 
 constexpr int32_t E_LEDGER_WRITE = 80;
 constexpr int32_t E_LEDGER_READ = 81;

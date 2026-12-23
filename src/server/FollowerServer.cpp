@@ -360,7 +360,7 @@ void FollowerServer::replyUpstreamError(const RequestQueue::Reply& reply, const 
     // Never sent, or cut off after the write (a dropped link): busy, as these were always answered.
     reply(packError(Client::E_BUSY, prefix + "Upstream unreachable: " + error.message, kBusyRetryAfterMs));
   } else if (Client::isNamedCode(error.code)) {
-    // The upstream's named answer (no such account, a duplicate id): passed down as itself.
+    // The upstream's named answer (no such account, a duplicate id, a refused record): passed down as itself.
     reply(packResponse(static_cast<uint16_t>(error.code), prefix + error.message));
   } else {
     reply(packResponse(1, prefix + error.message));
@@ -464,8 +464,8 @@ void FollowerServer::resolvePendingBlockGets() {
 void FollowerServer::dTxAdd(const Client::Request& request, const RequestQueue::Reply& reply) {
   auto record = utl::binaryUnpack<Ledger::Record>(request.payload);
   if (!record) {
-    replyWith(reply,
-              Roe<std::string>(Error(E_REQUEST, "Failed to deserialize transaction: " + record.error().message)));
+    replyWith(reply, Roe<std::string>(Error(E_TX_INVALID, "Transaction refused: Failed to deserialize transaction: " +
+                                                              record.error().message)));
     return;
   }
   if (checksTransactions() && record.value().type != Ledger::T_BEACON_CERT) {

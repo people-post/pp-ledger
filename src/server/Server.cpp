@@ -119,8 +119,29 @@ uint64_t elapsedMs(RequestQueue::Clock::time_point from, RequestQueue::Clock::ti
 Server::Server() : requests_(std::make_unique<RequestQueue>(requestCapacity_)) {}
 
 Server::Error Server::admissionRefusal(int32_t code, const std::string& message) {
-  // Its idempotent id used already: named, so a sender of the same transaction again knows it was done.
-  return Error(code == chain_err::E_TX_DUPLICATE_ID ? E_DUPLICATE_ID : E_REQUEST, "Transaction refused: " + message);
+  const std::string text = "Transaction refused: " + message;
+  switch (code) {
+    case chain_err::E_TX_DUPLICATE_ID: // named, so a sender of the same transaction again knows it was done
+      return Error(E_DUPLICATE_ID, text);
+    case chain_err::E_TX_MALFORMED:
+    case chain_err::E_TX_TIME_OUTSIDE_WINDOW: // ended: time does not run back
+      return Error(E_TX_INVALID, text);
+    case chain_err::E_TX_VALIDATION:
+    case chain_err::E_TX_SIGNATURE: // against the keys the chain holds now: a key change may still come
+    case chain_err::E_TX_FEE:
+    case chain_err::E_TX_AMOUNT:
+    case chain_err::E_TX_TYPE:
+    case chain_err::E_TX_TRANSFER:
+    case chain_err::E_TX_IDEMPOTENCY:
+    case chain_err::E_TX_VALIDATION_TIMESPAN: // the config's limit, which an update may raise
+    case chain_err::E_TX_PROGRAM:
+    case chain_err::E_ACCOUNT_NOT_FOUND:
+    case chain_err::E_ACCOUNT_EXISTS:
+    case chain_err::E_ACCOUNT_BALANCE:
+      return Error(E_TX_REFUSED, text);
+    default: // a window not open yet (it may open), the node's own state (ledger, internal)
+      return Error(E_REQUEST, text);
+  }
 }
 
 Server::~Server() {

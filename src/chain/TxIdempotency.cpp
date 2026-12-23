@@ -171,7 +171,12 @@ Roe<void> validateIdempotencyRules(const Ledger& ledger, const consensus::SlotCo
   }
   const uint64_t slotMin = consensus.getSlotFromTimestamp(validationTsMin);
   const uint64_t slotMax = consensus.getSlotFromTimestamp(validationTsMax);
-  if (effectiveSlot < slotMin || effectiveSlot > slotMax) {
+  if (effectiveSlot < slotMin) {
+    return TxError(chain_err::E_TX_WINDOW_NOT_OPEN, "Current time (slot " + std::to_string(effectiveSlot) +
+                                                        ") before validation window [slot " + std::to_string(slotMin) +
+                                                        ", " + std::to_string(slotMax) + "]");
+  }
+  if (effectiveSlot > slotMax) {
     return TxError(chain_err::E_TX_TIME_OUTSIDE_WINDOW,
                    "Current time (slot " + std::to_string(effectiveSlot) + ") outside validation window [slot " +
                        std::to_string(slotMin) + ", " + std::to_string(slotMax) + "]");

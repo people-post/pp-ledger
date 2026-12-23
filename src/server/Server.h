@@ -40,10 +40,14 @@ public:
   static constexpr int32_t E_NETWORK = -2;
   static constexpr int32_t E_ROLE = -3;
   static constexpr int32_t E_REQUEST = -4;
-  /** A handler's answer: no such account. Sent as Client::E_ACCOUNT_NOT_FOUND; every other error but the next as 1. */
+  /** A handler's answer: no such account. Sent as Client::E_ACCOUNT_NOT_FOUND; every other error but the next three as 1. */
   static constexpr int32_t E_ACCOUNT_NOT_FOUND = -5;
   /** A handler's answer: the transaction's idempotent id is used already. Sent as Client::E_DUPLICATE_ID. */
   static constexpr int32_t E_DUPLICATE_ID = -6;
+  /** A handler's answer: the record as built is never admitted. Sent as Client::E_TX_INVALID. */
+  static constexpr int32_t E_TX_INVALID = -7;
+  /** A handler's answer: the chain's rules refuse the record at this node's state. Sent as Client::E_TX_REFUSED. */
+  static constexpr int32_t E_TX_REFUSED = -8;
   /** When a busy node asks a client to try again (Client::E_BUSY). */
   static constexpr uint32_t kBusyRetryAfterMs = 1000;
 
@@ -167,7 +171,10 @@ protected:
 
   /**
    * A TX_ADD's admission refusal (chain code `code`), as every node answers it: a used idempotent id
-   * by name (E_DUPLICATE_ID: sent again, already done), anything else E_REQUEST.
+   * by name (E_DUPLICATE_ID: sent again, already done); a record never admitted as built (unreadable,
+   * not submitted, its window ended: E_TX_INVALID); a record the chain's rules refuse at this state
+   * (signatures, fee, funds, accounts, a program: E_TX_REFUSED); anything else, a window not open
+   * yet among them, E_REQUEST.
    */
   static Error admissionRefusal(int32_t code, const std::string& message);
 
@@ -180,6 +187,8 @@ protected:
       const int32_t code = result.error().code;
       reply(packResponse(code == E_ACCOUNT_NOT_FOUND ? Client::E_ACCOUNT_NOT_FOUND
                          : code == E_DUPLICATE_ID    ? Client::E_DUPLICATE_ID
+                         : code == E_TX_INVALID      ? Client::E_TX_INVALID
+                         : code == E_TX_REFUSED      ? Client::E_TX_REFUSED
                                                      : 1,
                          result.error().message));
     }

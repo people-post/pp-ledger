@@ -154,9 +154,31 @@ public:
    * already. The same transaction sent again lands here once it is in a block: it was done, once.
    */
   static constexpr const uint16_t E_DUPLICATE_ID = 21;
+  /**
+   * TX_ADD: the record as built is never admitted, at any state of the chain: it is unreadable, of a
+   * type only a leader or a genesis writes, or its validity window has ended (by the node's clock).
+   * Build a new one; the same bytes are refused again.
+   *
+   * The node's word, not a proof: decide on what you can check yourself (the window, the encoding).
+   * A node of an older library answers E_SERVER_ERROR here.
+   */
+  static constexpr const uint16_t E_TX_INVALID = 22;
+  /**
+   * TX_ADD: the node checked the record against the chain's rules at its own state and refused it:
+   * the signatures against the signer's keys as the chain holds them, the fee, the funds, the accounts
+   * it names, a program's own check. The same bytes are refused again until that state changes (a key
+   * change, a deposit, a config update), which may never happen.
+   *
+   * The node's word at its own tip, not a proof: another node, or this one a block later, may answer
+   * otherwise. Decide on what you can check yourself (read the accounts and the config). A node of an
+   * older library answers E_SERVER_ERROR here. Not named: a window not open yet, a node stood down or
+   * halted, overload (the codes above), a duplicate (E_DUPLICATE_ID).
+   */
+  static constexpr const uint16_t E_TX_REFUSED = 23;
   /** Whether a node's `code` reaches the caller as itself; any other code is E_SERVER_ERROR. */
   static bool isNamedCode(int32_t code) {
-    return isOverloadCode(code) || code == E_ACCOUNT_NOT_FOUND || code == E_DUPLICATE_ID;
+    return isOverloadCode(code) || code == E_ACCOUNT_NOT_FOUND || code == E_DUPLICATE_ID || code == E_TX_INVALID ||
+           code == E_TX_REFUSED;
   }
 
   // Error codes
