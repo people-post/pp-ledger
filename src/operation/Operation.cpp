@@ -644,6 +644,9 @@ SignatureCheck check(const Operation& op) {
 }
 
 pp::Roe<std::string> sign(Operation& op, const std::string& privateKey) {
+  if (auto network = checkConfigNetwork(op); !network) {
+    return network.error();
+  }
   const std::string message = signingMessage(op);
   auto signature = utl::mlDsaSign(privateKey, message);
   if (!signature) {
@@ -716,7 +719,26 @@ pp::Roe<Operation> merge(const std::vector<Operation>& copies) {
   return merged;
 }
 
+pp::Roe<void> checkConfigNetwork(const Operation& op) {
+  if (op.kind != Kind::ConfigUpdate) {
+    return {};
+  }
+  auto tx = utl::binaryUnpack<Ledger::TxConfig>(op.record.data);
+  GenesisAccountMeta meta;
+  if (!tx || !meta.ltsFromString(tx.value().meta)) {
+    return pp::Error("The config update does not decode");
+  }
+  if (meta.config.networkId != op.networkId) {
+    return pp::Error("This config update names network '" + meta.config.networkId + "', and the file is for '" +
+                     op.networkId + "': a config update keeps the network id; not signed or sent");
+  }
+  return {};
+}
+
 pp::Roe<std::vector<Ledger::Record>> signedRecords(const Operation& op) {
+  if (auto network = checkConfigNetwork(op); !network) {
+    return network.error();
+  }
   const auto checked = check(op);
   if (!checked.complete()) {
     return pp::Error("Signed by " + std::to_string(checked.signedBy.size()) + " of the " +
@@ -1086,6 +1108,11 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       break;
   }
   s.lines.insert(s.lines.begin(), {"Network", op.networkId});
+  if (auto network = checkConfigNetwork(op); !network) {
+    // First, above everything: this tool neither signs nor submits it.
+    s.title = "REFUSED: " + s.title;
+    s.lines.insert(s.lines.begin(), {"NOT FOR THIS NETWORK", network.error().message});
+  }
   return s;
 }
 
@@ -1276,6 +1303,10 @@ pp::Roe<Operation> configUpdate(const Common& common, const GenesisAccountMeta& 
   }
   if (*common.signers.account != AccountIds::ID_GENESIS) {
     return pp::Error("A config update is signed by the genesis account");
+  }
+  if (next.config.networkId != common.networkId) {
+    return pp::Error("The config names network '" + next.config.networkId + "', not '" + common.networkId +
+                     "': a config update keeps the network id");
   }
   Ledger::TxConfig tx;
   tx.meta = next.ltsToString();

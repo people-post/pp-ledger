@@ -147,6 +147,12 @@ wallet does, never on a node's word:
 
   Sign after you have seen it against a node of your own. A change the creator left out of the file's comparison
   still shows its signed value in the full list, and your own read marks it.
+- **Not listed:** the authority (recovery set, beacon certificate), the genesis account's domain and its balances.
+  The update carries them, but a node refuses one that changes any of them (`ConfigTxHandler`), so they can only be
+  as in force.
+- **The network id stays:** an update whose config names another network than the file's `networkId` shows as
+  `REFUSED`, its first line "NOT FOR THIS NETWORK". `op sign` refuses it, and `op submit` does not send it
+  (`checkConfigNetwork`, also in `signedRecords`). `op config-set` and `op programs-on` never make one.
 
 ## Programs
 

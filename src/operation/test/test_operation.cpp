@@ -630,6 +630,44 @@ TEST(OperationTest, AConfigUpdateIsTheGenesisAccounts) {
   EXPECT_FALSE(configUpdate(common(keys, 2, AccountIds::ID_RESERVE), next)) << "signed by the admin keys";
 }
 
+// A config update keeps the network id: not built, and a file that names another is shown refused, first, and is
+// neither signed nor sent.
+TEST(OperationTest, AConfigUpdateNamingAnotherNetworkIsShownRefusedAndNotSignedOrSent) {
+  Keys keys(1);
+  GenesisAccountMeta next;
+  next.config.networkId = "other-net";
+  EXPECT_FALSE(configUpdate(common(keys, 1, AccountIds::ID_GENESIS), next)) << "not built";
+
+  next.config.networkId = "test-net";
+  auto update = configUpdate(common(keys, 1, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update) << update.error().message;
+  EXPECT_TRUE(checkConfigNetwork(update.value()));
+  Operation edited = update.value(); // a file edited, or made by another tool
+  auto tx = utl::binaryUnpack<Ledger::TxConfig>(edited.record.data);
+  ASSERT_TRUE(tx);
+  next.config.networkId = "other-net";
+  tx.value().meta = next.ltsToString();
+  edited.record.data = utl::binaryPack(tx.value());
+
+  auto shown = summarize(edited);
+  ASSERT_TRUE(shown) << shown.error().message;
+  EXPECT_EQ(shown.value().title.rfind("REFUSED: ", 0), 0u) << shown.value().title;
+  ASSERT_FALSE(shown.value().lines.empty());
+  EXPECT_EQ(shown.value().lines.front().first, "NOT FOR THIS NETWORK");
+  EXPECT_NE(shown.value().lines.front().second.find("other-net"), std::string::npos);
+
+  EXPECT_FALSE(checkConfigNetwork(edited));
+  EXPECT_FALSE(sign(edited, keys.pairs[0].privateKey)) << "not signed";
+  ASSERT_TRUE(sign(update.value(), keys.pairs[0].privateKey));
+  auto byHand = utl::mlDsaSign(keys.pairs[0].privateKey, edited.record.signingMessage(edited.networkId));
+  ASSERT_TRUE(byHand);
+  edited.signatures.push_back(byHand.value()); // a quorum's signature, however it came
+  EXPECT_TRUE(check(edited).complete());
+  EXPECT_FALSE(signedRecords(edited)) << "not sent";
+  EXPECT_TRUE(signedRecords(update.value()));
+  EXPECT_EQ(summarize(update.value()).value().title.rfind("REFUSED", 0), std::string::npos);
+}
+
 /** The value of the line labelled `label`; empty when there is none. */
 std::string lineOf(const Summary& summary, const std::string& label) {
   for (const auto& [l, value] : summary.lines) {

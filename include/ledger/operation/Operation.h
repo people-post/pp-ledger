@@ -153,6 +153,12 @@ pp::Roe<Ledger::Record> signedRecord(const Operation& op);
 /** Every record (`record`, then `moreRecords`) with its valid signatures. Refused short of the quorum. */
 pp::Roe<std::vector<Ledger::Record>> signedRecords(const Operation& op);
 
+/**
+ * Refused when `op` is a config update whose config names another network than the file's `networkId`: a config
+ * update keeps the network id. `sign` and `signedRecords` refuse such a file; `summarize` shows it, first.
+ */
+pp::Roe<void> checkConfigNetwork(const Operation& op);
+
 /** What an operation does, for people: recomputed from the record, every time. */
 struct Summary {
   std::string title;
