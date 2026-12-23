@@ -73,7 +73,7 @@ struct CallInput {
   std::string_view args;
   /** Native tokens the signer pays into the account first. */
   uint64_t amount{0};
-  /** The ids the call's new accounts take, in order. */
+  /** The ids the call's new accounts take, in order; any it does not use stay free (PG051). */
   const std::vector<uint64_t>& newAccountIds;
 };
 

@@ -373,8 +373,9 @@ public:
   /**
    * T_PROGRAM_CALL (projects/programs DESIGN § 4): the signer `fromWalletId` calls `method` of program
    * account `toWalletId` with the arguments in `meta`, paying `amount` of the native token into it
-   * first. `newAccountIds` are the ids of the accounts the call creates, in the order it creates them
-   * (the signer's choice, as T_NEW_USER's). The signer signs all of that and the fee
+   * first. `newAccountIds` are the ids the accounts the call may create take, in the order it creates
+   * them (the signer's choice, as T_NEW_USER's); it may create fewer, and the ids left over stay free
+   * (PG051). The signer signs all of that and the fee
    * (`asSigned`); the slot leader that includes the call fills in `outcome` and `effects`.
    */
   struct TxProgramCall : TxCommon, TxIdempotencyWindow {

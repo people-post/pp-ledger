@@ -650,13 +650,14 @@ program must be on, not closed, and accept the request. Fee ≥ the account's re
 
 **`T_PROGRAM_CALL`** (`TxProgramCall`): `fromWalletId` (signer), `toWalletId` (the account called), `method`
 (`uint16`), `amount` (native tokens paid into the account before the method runs), `newAccountIds` (the ids the call's
-new accounts take, in order; each used), `fee`, `meta` (the arguments), `idempotentId`, `validationTsMin`,
+new accounts take, in order; it may create fewer, and the ids left over stay free and unchecked, [PG051](../../projects/programs/DECISIONS.md#pg051--a-call-may-make-fewer-accounts-than-it-names)), `fee`, `meta` (the arguments), `idempotentId`, `validationTsMin`,
 `validationTsMax`, `outcome` (`uint8`: 0 as signed, 1 ran), `effects` (packed `ProgramEffects`).
 
 - **Signed without `outcome` and `effects`**: the signing message packs the call with `outcome` 0 and `effects`
   empty. The leader that includes the call runs it and fills both; a block carries only calls with `outcome` 1.
-- **Fee**, taken before the call runs: ≥ the size fee on `meta` + `effects` bytes, plus `programs.costs` for every
-  method the call runs (chained calls included), plus, per account it creates, that account's rent + `newAccountFee`.
+- **Fee**, taken before the call runs: ≥ the size fee on `meta` + `effects` bytes + 8 per id in `newAccountIds`,
+  plus `programs.costs` for every method the call runs (chained calls included), plus, per account it creates, that
+  account's rent + `newAccountFee`. The accounts it created are the ones with a `created` part in `effects`.
 - **`ProgramEffects`**: accounts by ascending id; each `id`, a `uint8` of the parts present, then those parts in
   order: 1 `created` (the new account's `UserAccount`, no balances), 2 `deltas` (`map<tokenId, int64>`, none 0),
   4 `held` (`uint64`), 8 `writes` (`{key, offset, bytes}[]`, in the order made). The fee is not
@@ -942,7 +943,8 @@ distribution, and the call carries no nodes; a deeper one (at most 10 levels dee
 join up to the commitment's root and total, and each node with a sum above 0 makes one. Each distribution: terms as
 below, `onEnd` the recycle account, its bitmap's `capacity`, `held` its pot, and `rentPeriods × rentOf` above it. Pots are
 `⌊(rest − all rents) × sum / total⌋`; if the rents take all of the rest, it goes to the recycle account, as does what rounding
-leaves. Nothing a slash or a settlement moves reaches the bond's `onEnd`. The call names an id for each new account.
+leaves. Nothing a slash or a settlement moves reaches the bond's `onEnd`. The call names an id for each distribution it
+may make (each node with a sum above 0, or one); it makes none when all goes to the recycle account.
 
 **`release`** (method 2, the owner): refused unless the bond is open, no challenge is open, the series has made a final
 commitment, the call's slot is at least `releaseDelaySlots` after that commitment's slot, and, with a vault, the vault

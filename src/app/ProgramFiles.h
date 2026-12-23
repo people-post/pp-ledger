@@ -18,7 +18,6 @@
 #include <string>
 #include <vector>
 #include <utility>
-#include <vector>
 
 namespace program_files {
 

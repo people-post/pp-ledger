@@ -16,6 +16,14 @@ namespace {
 
 constexpr uint64_t kMaxAmount = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
 
+/**
+ * The bytes a call's size fee is on: its `meta` (the args), its `effects`, and 8 for each id it names
+ * for a new account, made or not (PG051: an unused id is carried but never charged as an account).
+ */
+uint64_t billedBytesOf(const Ledger::TxProgramCall& call) {
+  return call.meta.size() + call.effects.size() + 8 * static_cast<uint64_t>(call.newAccountIds.size());
+}
+
 using IdempotencyKey = std::optional<std::pair<uint64_t, uint64_t>>;
 
 /** Programs are on in this network, and `signer` may use them. */
@@ -294,7 +302,11 @@ chain_tx::Roe<size_t> ProgramCallTxHandler::getBillableCustomMetaSizeForFee(cons
   if (!p) {
     return p.error();
   }
-  return p.value()->meta.size() + p.value()->effects.size();
+  const uint64_t bytes = billedBytesOf(*p.value());
+  if (bytes > std::numeric_limits<size_t>::max()) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "A program call's size is out of range");
+  }
+  return static_cast<size_t>(bytes);
 }
 
 chain_tx::Roe<void> ProgramCallTxHandler::applyBuffer(const Ledger::TypedTx& tx, AccountBuffer& bank,
@@ -399,7 +411,7 @@ chain_tx::Roe<Ledger::TxProgramCall> ProgramCallTxHandler::run(const Ledger::TxP
   done.effects = utl::binaryPack(output.value().effects);
 
   // Paid in advance: the size fee on what the record carries, and what the call's chain owes.
-  auto sizeFee = chain_tx::calculateSizeFee(scope.config, done.meta.size() + done.effects.size());
+  auto sizeFee = chain_tx::calculateSizeFee(scope.config, billedBytesOf(done));
   if (!sizeFee) {
     return sizeFee.error();
   }

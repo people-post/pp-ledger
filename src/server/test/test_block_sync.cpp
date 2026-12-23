@@ -570,6 +570,38 @@ TEST(AuthorityTrailTest, ACheckpointsRenewalGivesTheConfigState) {
   EXPECT_FALSE(trail.value().pending().has_value());
 }
 
+// A renewal after an update has come into force carries that update as the config, nothing pending; one still
+// carrying the config before it disagrees.
+TEST(AuthorityTrailTest, ARenewalAfterAnUpdateCameIntoForceCarriesIt) {
+  auto updated = testGenesisMeta();
+  updated.config.finalitySeconds += 60;
+  Ledger::TxConfig tx;
+  tx.meta = updated.ltsToString();
+  Ledger::Record update;
+  update.type = Ledger::T_CONFIG;
+  update.data = utl::binaryPack(tx);
+  update.signatures = {utl::mlDsaSign(adminKey().privateKey, update.signingMessage("net")).value()};
+  auto blockOf = [](uint64_t index, uint64_t epoch, std::vector<Ledger::Record> records) {
+    Ledger::Block block;
+    block.index = index;
+    block.epoch = epoch;
+    block.records = std::move(records);
+    return block;
+  };
+  auto followed = [&](const GenesisAccountMeta& renewed) {
+    auto trail = testTrail();
+    EXPECT_TRUE(trail.isOk());
+    EXPECT_TRUE(trail.value().observe(blockOf(1, 0, {update})).isOk());
+    EXPECT_TRUE(trail.value().pending().has_value()) << "pending until epoch 1";
+    return trail.value().observe(blockOf(12, 1, {genesisRenewal(renewed)}));
+  };
+  auto agrees = followed(updated);
+  EXPECT_TRUE(agrees.isOk()) << agrees.error().message;
+  auto stale = followed(testGenesisMeta());
+  ASSERT_FALSE(stale.isOk());
+  EXPECT_NE(stale.error().message.find("config followed"), std::string::npos) << stale.error().message;
+}
+
 TEST_F(BlockSyncTest, TheStartingAuthorityCanBeVetted) {
   upstream_->chain = makeChain(10, {{4, {genesisRenewal()}}});
   local_.clear();
