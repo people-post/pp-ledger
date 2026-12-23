@@ -27,8 +27,8 @@ bool FinalFault::ltsFromString(const std::string& str) {
 
 FinalStatementCheck::Outcome FinalStatementCheck::hear(const Client::SignedTip& tip,
                                                        const Client::SignedFinal& statement,
-                                                       const std::string& publicKey, uint64_t generation,
-                                                       bool tipHeld, const Mine& mine) {
+                                                       const std::string& publicKey, uint64_t generation, bool tipHeld,
+                                                       const Mine& mine) {
   if (!statement.names(tip) || statement.generation != generation || !statement.verify(publicKey)) {
     return Outcome::Ignored;
   }
