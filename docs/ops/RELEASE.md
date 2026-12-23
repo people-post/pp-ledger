@@ -190,11 +190,11 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   | `lib-v4.5.0` | `lib-v7.7.0` (`5fb9670`) | [51321571477](https://github.com/people-post/pp-ledger/actions/runs/51321571477) | 2026-12-23 |
   | `lib-v4.5.0` | `lib-v7.8.0` (`2f06b88`) | [51373234859](https://github.com/people-post/pp-ledger/actions/runs/51373234859) | 2026-12-23 |
 
-  What a passed run covers for config updates: one made by `op config-set` that changes the heartbeat slots (its
-  one setting at `lib-v7.7.0`), pending across a genesis renewal and in force from its epoch at a checkpoint, with
-  renewals and checkpoints sealed by both libraries. Any other config update, any change to `programs` included, is
-  not covered by the run and waits until the network runs one build. Programs stay off while any `lib-v4` node is in
-  the network.
+  What a passed run covers for config updates: one made by `op config-set` that changes the heartbeat slots (its one
+  setting at each row's newer library), pending across a genesis renewal and in force from its epoch at a checkpoint,
+  with renewals and checkpoints sealed by both libraries. Any other config update, any change to `programs` included,
+  is not covered by the run and waits until the network runs one build. Programs stay off while any `lib-v4` node is
+  in the network.
 - **A config update keeps the network id**
   ([B040](../../projects/beacon-authority/DECISIONS.md#b040--a-config-update-cannot-change-the-network-id)): a
   validation change, at every height, from `lib-v7.8.0`. Builds before it take a `T_CONFIG` that
