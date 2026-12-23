@@ -1220,7 +1220,11 @@ A client can know an account without believing the node that tells it (a wallet'
    contents (`verify::checkGenesis`).
 2. **The beacon key in force**: `AUTHORITY_PROOF` replayed from block 0, each step signed by the admin
    set in force at its point (`verify::authorityAt`, `AuthorityTrail::replayProof`); a node can leave
-   steps out, not forge them — a tip signed by a later generation then fails to verify.
+   steps out, not forge them — a tip signed by a later generation then fails to verify. The same replay
+   gives **the config in force** at that epoch and any update pending, with the epoch it applies from
+   (`AuthorityTrail::config`, `AuthorityTrail::pending`; [§ Config updates](#config-updates)): no state
+   root commits the config, and the genesis account's attachment is its own, not the config. A node
+   leaving out the latest `T_CONFIG` gives an older config, as it gives an older authority.
 3. **The signed tip** (`STATUS.signedTip`), checked with that key (`AuthorityTrail::verifyTip`).
 4. **The blocks under it**: each hash recomputed, each linked by `previousHash`, the first the tip's
    (`verify::checkBlocksUnderTip`).
