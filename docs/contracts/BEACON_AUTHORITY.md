@@ -333,8 +333,10 @@ successor. Every node keeps the highest one it sees:
   [contracts/sharing/FILES.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md)), which
   any channel may carry: the node verifies it against genesis and the admin set either way.
 - **Kept** (`Chain::offerCertificate`): verified against the node's own committed state as above;
-  kept if its generation is above both the one in force and the one held (another certificate for
-  the generation held is refused with a warning: the first stays). The record is written to
+  kept if its generation is above both the one in force and the one held. At the generation held, one with a
+  cutover replaces one without, kept and forwarded like a newer one
+  ([B039](../../projects/beacon-authority/DECISIONS.md#b039--at-one-generation-a-cutover-certificate-replaces-one-without));
+  any other is refused with a warning, the first staying. The record is written to
   `data/beacon-cert.dat` before the offer returns and offered again at start. It is dropped, and
   its file removed, once a block commits its generation (or a later one), or when an admin
   rotation leaves it unsigned. A node with no blocks cannot verify it: it keeps a stored one until

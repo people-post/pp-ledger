@@ -3617,6 +3617,72 @@ TEST_F(ChainComposeTest, BeaconCert_SeenOutOfBandBoundsOlderTipsUntilOnChain) {
   EXPECT_EQ(producer.offerCertificate(gen3).value(), Offer::Older);
 }
 
+// beacon-authority B039: at the generation held out of band, a certificate with a cutover replaces one without, in
+// the chain and in a trail alike; any other second certificate for it is refused, the first staying.
+TEST_F(ChainComposeTest, BeaconCert_AtOneGenerationACutoverReplacesOneWithout) {
+  const auto current = harness_.producer.getAuthority().value();
+  const std::string net = harness_.producer.getNetworkId();
+  const auto genesisTime = harness_.chainConfig.genesisTime;
+  const auto none = BeaconCertificate::kNoCutover;
+  uint64_t idem = 1;
+  std::map<std::string, std::string> keys; // record data → the key it certifies
+  auto certRecord = [&](uint64_t cutover) {
+    BeaconCertificate cert = nextCertificate(current);
+    cert.cutoverHeight = cutover;
+    cert.cutoverHash = cutover == none ? "" : harness_.genesis.hash;
+    auto record = makeBeaconCertRecord(cert, harness_.genesisKey, net, idem++, genesisTime);
+    keys[record.data] = cert.publicKey;
+    return record;
+  };
+  auto tipAt = [&](uint64_t height) {
+    Client::SignedTip tip;
+    tip.networkId = net;
+    tip.generation = current.beacon.generation;
+    tip.height = height;
+    tip.blockHash = "block-" + std::to_string(height);
+    tip.signature = utl::mlDsaSign(testBeaconKey().privateKey, tip.signingMessage()).value();
+    return tip;
+  };
+  using Offer = Chain::CertificateOffer;
+  const auto rotation = certRecord(none);
+  const auto takeover = certRecord(0);
+  const auto keyOf = [&keys](const Ledger::Record& record) { return keys.at(record.data); };
+
+  // The rotation held first: the takeover replaces it.
+  auto& chain = harness_.producer;
+  ASSERT_EQ(chain.offerCertificate(rotation).value(), Offer::Newer);
+  EXPECT_TRUE(chain.verifySignedTip(tipAt(1)).isOk()) << "a rotation bounds nothing";
+  ASSERT_EQ(chain.offerCertificate(takeover).value(), Offer::Newer) << "a cutover over none";
+  ASSERT_TRUE(chain.seenCertificate().has_value());
+  EXPECT_EQ(chain.seenCertificate()->publicKey, keyOf(takeover));
+  EXPECT_EQ(chain.seenCertificateRecord()->data, takeover.data);
+  EXPECT_FALSE(chain.verifySignedTip(tipAt(1)).isOk()) << "the takeover's cutover bounds the generation in force";
+  EXPECT_EQ(chain.offerCertificate(rotation).value(), Offer::Conflict) << "none over a cutover";
+  EXPECT_EQ(chain.offerCertificate(certRecord(0)).value(), Offer::Conflict) << "a cutover over a cutover";
+  EXPECT_EQ(chain.seenCertificate()->publicKey, keyOf(takeover));
+
+  // The takeover held first: the rotation does not replace it.
+  auto& other = harness_.peer;
+  ASSERT_EQ(other.offerCertificate(takeover).value(), Offer::Newer);
+  EXPECT_EQ(other.offerCertificate(rotation).value(), Offer::Conflict);
+  EXPECT_EQ(other.seenCertificate()->publicKey, keyOf(takeover));
+
+  // A trail, as a client checking tips builds one, alike in both orders.
+  for (const bool rotationFirst : {true, false}) {
+    auto trail = AuthorityTrail::fromGenesis(harness_.genesis.block);
+    ASSERT_TRUE(trail.isOk()) << trail.error().message;
+    ASSERT_TRUE(trail.value().acceptOutOfBand(rotationFirst ? rotation : takeover).isOk());
+    ASSERT_TRUE(trail.value().acceptOutOfBand(rotationFirst ? takeover : rotation).isOk());
+    EXPECT_FALSE(trail.value().verifyTip(tipAt(1)).isOk()) << "the takeover held, rotation first: " << rotationFirst;
+    EXPECT_TRUE(trail.value().verifyTip(tipAt(0)).isOk()) << "at the cutover";
+  }
+  auto twoRotations = AuthorityTrail::fromGenesis(harness_.genesis.block);
+  ASSERT_TRUE(twoRotations.isOk());
+  ASSERT_TRUE(twoRotations.value().acceptOutOfBand(rotation).isOk());
+  ASSERT_TRUE(twoRotations.value().acceptOutOfBand(certRecord(none)).isOk());
+  EXPECT_TRUE(twoRotations.value().verifyTip(tipAt(1)).isOk()) << "a second rotation replaces nothing";
+}
+
 // beacon-authority bp2b: ranking upstreams. A tip is worth following only if this node could verify
 // it — a generation in force or held, not past a held certificate's cutover — and the certificates'
 // dial hints name where the beacon is reached.

@@ -80,9 +80,12 @@ public:
   /**
    * A certificate from outside the blocks, checked against this trail's admin set and authority
    * (bp2: a node with no blocks has no chain to check it against): admin-signed, a higher
-   * generation, valid as out of band. Kept as the seen certificate, bounding verifyTip.
+   * generation, valid as out of band. Kept as the seen certificate, bounding verifyTip, when it is
+   * above the one held, or at its generation with a cutover where the held one has none (B039).
    */
   chain_tx::Roe<BeaconCertificate> acceptOutOfBand(const Ledger::Record& record);
+  /** Whether `offered` replaces `held` at one generation: a cutover over none (beacon-authority B039). */
+  static bool replaces(const BeaconCertificate& held, const BeaconCertificate& offered);
   /**
    * Equivocation evidence the node holds (beacon-authority ba6): verifyTip() then refuses a tip of
    * its generation above its height.

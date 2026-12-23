@@ -198,14 +198,15 @@ public:
 
   /** What offerCertificate did with a certificate (beacon-authority ba5c). */
   enum class CertificateOffer {
-    Newer,    ///< the highest generation seen: kept
+    Newer,    ///< the highest generation seen, or one with a cutover replacing one without at it (B039): kept
     Same,     ///< already held
     Older,    ///< not above the one held or the generation in force: ignored
     Conflict, ///< another certificate of the generation held, also admin-signed: the held one stays
   };
   /**
    * A T_BEACON_CERT record from outside the blocks (STATUS, a peer, an operator's file), verified
-   * like verifyBeaconCertificateRecord and kept if it is the highest generation seen. Until a block
+   * like verifyBeaconCertificateRecord and kept if it is the highest generation seen; at the generation held, one with
+   * a cutover replaces one without (beacon-authority B039), and any other is a Conflict. Until a block
    * commits that generation, tips of older generations above its cutover are refused
    * (authorityTrail()). Dropped once a block commits its generation (or a later one), or when an
    * admin rotation leaves it unsigned. In memory only: the caller persists it.

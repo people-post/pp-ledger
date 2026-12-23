@@ -230,6 +230,11 @@ chain_tx::Roe<void> AuthorityTrail::observeCertificate(const Ledger::Record& rec
   return {};
 }
 
+bool AuthorityTrail::replaces(const BeaconCertificate& held, const BeaconCertificate& offered) {
+  return offered.generation == held.generation && held.cutoverHeight == UINT64_MAX &&
+         offered.cutoverHeight != UINT64_MAX;
+}
+
 chain_tx::Roe<BeaconCertificate> AuthorityTrail::acceptOutOfBand(const Ledger::Record& record) {
   if (record.type != Ledger::T_BEACON_CERT) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Not a beacon certificate record");
@@ -254,7 +259,7 @@ chain_tx::Roe<BeaconCertificate> AuthorityTrail::acceptOutOfBand(const Ledger::R
       !valid) {
     return valid.error();
   }
-  if (!seen_ || cert.value().generation > seen_->generation) {
+  if (!seen_ || cert.value().generation > seen_->generation || replaces(*seen_, cert.value())) {
     seen_ = cert.value();
   }
   return cert;

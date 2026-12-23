@@ -1972,10 +1972,16 @@ Chain::Roe<Chain::CertificateOffer> Chain::offerCertificate(const Ledger::Record
   if (!verified) {
     return verified.error();
   }
-  if (sameGeneration) {
+  // At one generation, one with a cutover replaces one without (beacon-authority B039); any other second one is refused.
+  const bool replaces = sameGeneration && AuthorityTrail::replaces(*seenCert_, verified.value());
+  if (sameGeneration && !replaces) {
     log().warning << "Another admin-signed beacon certificate for generation " << generation
                   << " than the one held: keeping the one held";
     return CertificateOffer::Conflict;
+  }
+  if (replaces) {
+    log().warning << "Beacon certificate generation " << generation << " with a cutover at block "
+                  << verified.value().cutoverHeight << " replaces the one held without a cutover";
   }
   seenCert_ = verified.value();
   seenCertRecord_ = record;
