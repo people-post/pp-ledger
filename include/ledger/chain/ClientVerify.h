@@ -60,8 +60,9 @@ struct FinalBlock {
  *
  * So a block turns final only once a tip lands past its `finalAt`, not when the time comes. On a quiet network the
  * next block may be the next heartbeat (`heartbeatSlots`, an epoch by default); a record the caller sends makes one.
- * `blocks` must reach down to the final block: with a day's bound and a block every slot, some 12,000 headers. Only
- * headers are hashed, so a caller may clear their records.
+ * The caller hands the whole run, from the tip down to the final block: with a day's bound and a block every slot,
+ * some 12,000 headers (only headers are hashed, so records may be cleared). A one-shot check; a service that follows
+ * the chain keeps the links it checked and probes a few blocks instead.
  */
 chain_tx::Roe<std::optional<FinalBlock>> finalUnderTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
                                                        const std::vector<Ledger::ChainNode>& blocks);
