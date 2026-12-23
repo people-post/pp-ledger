@@ -161,7 +161,7 @@ budgets rather than signing onboarding with reserve or genesis.
 | `systemAccounts` | **required** | `genesis`, `reserve`, `registrar`, `fee`, `recycle`: each `{publicKeys, minSignatures?}` (default: all keys must sign). Genesis: ≥ 3 keys, ≥ 2 signatures |
 | `slotDuration` | 7 | Seconds per slot |
 | `slotsPerEpoch` | 86400 | Slots per epoch |
-| `heartbeatSlots` | `slotsPerEpoch` | Empty block when the tip lags this many slots (0 = off; at most `slotsPerEpoch`) |
+| `heartbeatSlots` | about 5 minutes: `⌈300 / slotDuration⌉`, at most `slotsPerEpoch` (projects/finality FN011) | Empty block when the tip lags this many slots (0 = off; at most `slotsPerEpoch`) |
 | `maxTransactionsPerBlock` | 10240 | Records a block may hold, renewals included (due renewals that do not fit wait) |
 | `maxBlockBytes` | 4 MiB | Bytes a block may take, as stored and sent; at most 4 MiB (what the RPC carries) and room for the largest record: `maxCustomMetaSize` + 320 KiB ([WIRE_SCHEMA.md § Block size](../contracts/WIRE_SCHEMA.md#block-size)) |
 | `maxCustomMetaSize` / `freeCustomMetaSize` | 1 MiB / 1024 | Account meta bytes allowed / free of fee |

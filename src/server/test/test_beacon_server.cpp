@@ -986,8 +986,8 @@ TEST(RunConfigTest, AMinerWaitingForItsUpstreamStopsCleanlyOnRequest) {
   EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(10)) << "the stop ends the wait";
 }
 
-// Liveness settings (WIRE_SCHEMA § Config updates): the miner due period defaults to one day
-// of slots, and init refuses heartbeats rarer than an epoch or a due period under 12 hours.
+// Liveness settings (WIRE_SCHEMA § Config updates): the miner due period defaults to one day of slots and heartbeats to
+// about 5 minutes of them, and init refuses heartbeats rarer than an epoch or a due period under 12 hours.
 TEST(BeaconServerInitTest, LivenessSettingsDefaultAndLimits) {
   {
     GenesisSetup setup("pp-ledger-beacon-liveness-default-test");
@@ -1005,7 +1005,7 @@ TEST(BeaconServerInitTest, LivenessSettingsDefaultAndLimits) {
     Chain::GenesisAccountMeta gm;
     ASSERT_TRUE(gm.ltsFromString(tx.value().meta));
     EXPECT_EQ(gm.config.minerDueAfterSlots, 86400u / 5) << "one day of slots";
-    EXPECT_EQ(gm.config.heartbeatSlots, 100u);
+    EXPECT_EQ(gm.config.heartbeatSlots, 60u) << "about 5 minutes of slots (projects/finality FN011)";
     EXPECT_EQ(gm.config.finalitySeconds, 86400u) << "a day (projects/finality FN001)";
   }
   const std::pair<std::string, std::string> refused[] = {

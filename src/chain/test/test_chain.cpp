@@ -394,6 +394,12 @@ TEST(ChainTest, TheDefaultGenesisConfigIsValid) {
   EXPECT_TRUE(chain_tx::validateLivenessSettings(config).isOk());
   EXPECT_TRUE(chain_tx::validateBlockLimits(config).isOk());
   EXPECT_EQ(config.maxIssuancePerEpoch, 0u); // no minting until a config update allows it
+  // A heartbeat about every 5 minutes (projects/finality FN011): 43 slots of 7 s, rounded up, never past an epoch.
+  EXPECT_EQ(config.heartbeatSlots, 43u);
+  EXPECT_LT(config.heartbeatSlots * config.slotDuration, chain_tx::kMinFinalitySeconds);
+  EXPECT_EQ(chain_genesis::defaults::heartbeatSlots(5, 100), 60u);
+  EXPECT_EQ(chain_genesis::defaults::heartbeatSlots(5, 50), 50u) << "an epoch shorter than 5 minutes";
+  EXPECT_EQ(chain_genesis::defaults::heartbeatSlots(600, 100), 1u) << "a slot longer than 5 minutes";
   EXPECT_GE(chain_genesis::defaultRecoveryDelayEpochs(config), 1u);
   EXPECT_EQ(chain_genesis::defaultMinerStake(0), 0u);
   EXPECT_EQ(chain_genesis::defaultMinerStake(2), AccountBuffer::INITIAL_TOKEN_SUPPLY / 10 / 2);

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,11 @@ public:
     uint64_t slotDuration{7};
     uint64_t slotsPerEpoch{86400};
     uint64_t finalitySeconds{3600};
+    /**
+     * Slots of lag before an empty block is due (0: none). Unset: an epoch, so an idle chain seals nothing but what
+     * a test pools; set to `chain_genesis::defaults::heartbeatSlots` for a new network's default (FN011).
+     */
+    std::optional<uint64_t> heartbeatSlots;
     /**
      * Every built-in program in force once create() returns: a config update the admin keys sign, as an
      * operator does, and the clock moved to the next epoch, where it applies.

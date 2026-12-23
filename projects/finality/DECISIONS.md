@@ -134,7 +134,7 @@ caller can't get "final" out of an unchecked answer by mistake. It is a pure fun
 follows the chain (FN008's concern with the gateway): the same comparison the node makes, with a time a signed tip
 vouches for.
 **Cost:** a block turns final only once a tip lands past its `finalAt`: on a quiet network a due miner's block (a
-day by default), the next heartbeat (an epoch by default), or the next record a caller sends. The blocks must reach down to the final one, some 12,000
+day by default), the next heartbeat (an epoch by default then; about 5 minutes on a new network since FN011), or the next record a caller sends. The blocks must reach down to the final one, some 12,000
 headers at a day's bound with a block every slot: a one-shot check (`pp-client`) or a backstop, not something to
 rebuild at every step. A caller that steps often holds the links it checked and probes few blocks.
 With it, two client checks a block's hash alone did not give (from review): `checkBlocksUnderTip` checks each

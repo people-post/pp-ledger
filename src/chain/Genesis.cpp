@@ -127,7 +127,7 @@ BlockChainConfig defaultConfig(const std::string& networkId) {
   config.checkpoint.minBlocks = defaults::kCheckpointMinBlocks;
   config.checkpoint.minAgeSeconds = defaults::kCheckpointMinAgeSeconds;
   config.maxValidationTimespanSeconds = defaults::kMaxValidationTimespanSeconds;
-  config.heartbeatSlots = defaults::kSlotsPerEpoch;
+  config.heartbeatSlots = defaults::heartbeatSlots(defaults::kSlotDuration, defaults::kSlotsPerEpoch);
   config.minerDueAfterSlots = (defaults::kMinerDueSeconds + defaults::kSlotDuration - 1) / defaults::kSlotDuration;
   config.minerMaxMissedSlots = defaults::kMinerMaxMissedSlots;
   config.finalitySeconds = defaults::kFinalitySeconds;

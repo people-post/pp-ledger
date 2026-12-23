@@ -447,8 +447,8 @@ BeaconServer::Roe<void> BeaconServer::InitFileConfig::ltsFromJson(const Object& 
     if (auto r = readU64("heartbeatSlots", heartbeatSlots, true, true); !r)
       return r;
   } else {
-    // Default: at most ~one empty seal per idle epoch.
-    heartbeatSlots = slotsPerEpoch;
+    // Default: about 5 minutes of slots (projects/finality FN011).
+    heartbeatSlots = chain_genesis::defaults::heartbeatSlots(slotDuration, slotsPerEpoch);
   }
 
   if (auto r = readU64("maxIssuancePerEpoch", maxIssuancePerEpoch, false, true); !r) {

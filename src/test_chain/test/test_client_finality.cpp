@@ -2,6 +2,7 @@
 // final, from a beacon-signed tip and the headers under it.
 
 #include "ledger/chain/ClientVerify.h"
+#include "ledger/chain/Genesis.h"
 #include "ledger/test_chain/TestChain.h"
 
 #include "ledger/client/Client.h"
@@ -36,10 +37,15 @@ protected:
   Client client;
   Ledger::ChainNode genesis;
 
-  void SetUp() override {
+  /** The chain each test starts with: programs off, the test chain's other defaults. */
+  virtual TestChain::Options options() const {
     TestChain::Options options;
     options.programsOn = false;
-    auto made = TestChain::create(options);
+    return options;
+  }
+
+  void SetUp() override {
+    auto made = TestChain::create(options());
     ASSERT_TRUE(made) << made.error().message;
     chain = std::move(made.value());
     client.setTransport(chain->transport());
@@ -236,6 +242,58 @@ TEST_F(ClientFinalityTest, TheTransfersInACheckedBlockAreTheOnesTheNodeLists) {
   EXPECT_EQ(theirs.amount, mine[0].amount);
   EXPECT_EQ(theirs.meta, mine[0].meta);
   EXPECT_EQ(theirs.finalAt, mine[0].finalAt);
+}
+
+/** A chain with a new network's heartbeat (projects/finality FN011), about 5 minutes. */
+class QuietChainFinalityTest : public ClientFinalityTest {
+protected:
+  TestChain::Options options() const override {
+    TestChain::Options quiet = ClientFinalityTest::options();
+    quiet.heartbeatSlots = chain_genesis::defaults::heartbeatSlots(quiet.slotDuration, quiet.slotsPerEpoch);
+    return quiet;
+  }
+};
+
+// The case FN011 is for: a payment, then nothing more to seal. With the epoch as the heartbeat, no block comes once
+// the payment's bound has passed, so a client that checks waits for the next record or the epoch.
+TEST_F(ClientFinalityTest, OnAQuietChainAnEpochHeartbeatSealsNothingOnceTheBoundHasPassed) {
+  const Ledger::ChainNode block = transferSealed();
+  ASSERT_TRUE(chain->finalize());
+  auto none = chain->step();
+  ASSERT_FALSE(none) << "a block before an epoch's heartbeat is due";
+  EXPECT_EQ(none.error().code, TestChain::E_NOTHING_TO_SEAL) << none.error().message;
+  auto r = read();
+  ASSERT_TRUE(r);
+  ASSERT_EQ(r->tip.height, block.block.index);
+  auto final = verify::finalUnderTip(r->trail, r->tip, r->blocks);
+  ASSERT_TRUE(final) << final.error().message;
+  EXPECT_TRUE(!final.value() || final.value()->height < block.block.index) << "not final for a client that checks";
+}
+
+// With about 5 minutes, the next heartbeat after the bound makes the tip that vouches for the payment.
+TEST_F(QuietChainFinalityTest, APaymentTurnsFinalByTheFirstHeartbeatPastItsBound) {
+  const Ledger::ChainNode block = transferSealed();
+  const uint64_t heartbeatSeconds = options().heartbeatSlots.value() * options().slotDuration;
+  ASSERT_LE(heartbeatSeconds, chain_genesis::defaults::kHeartbeatSeconds + options().slotDuration);
+
+  // The clock at the payment's finalAt, then a slot on: a block sealed in the slot that holds finalAt starts before
+  // it and vouches for nothing more (FN009). On a network the heartbeats come every heartbeatSlots from the payment's
+  // block; the test chain's jump skips those before the bound.
+  ASSERT_TRUE(chain->finalize());
+  ASSERT_TRUE(chain->advance(options().slotDuration));
+  auto heartbeat = chain->step();
+  ASSERT_TRUE(heartbeat) << heartbeat.error().message;
+  EXPECT_EQ(heartbeat.value().block.index, block.block.index + 1) << "an empty block, the payment's bound past";
+  EXPECT_LE(chain->now(), block.block.finalAt + static_cast<int64_t>(heartbeatSeconds))
+      << "within a heartbeat of the bound";
+
+  auto r = read();
+  ASSERT_TRUE(r);
+  ASSERT_EQ(r->tip.height, heartbeat.value().block.index);
+  auto final = verify::finalUnderTip(r->trail, r->tip, r->blocks);
+  ASSERT_TRUE(final) << final.error().message;
+  ASSERT_TRUE(final.value());
+  EXPECT_EQ(final.value()->height, block.block.index) << "final for a client that checks, by the heartbeat's tip";
 }
 
 } // namespace
