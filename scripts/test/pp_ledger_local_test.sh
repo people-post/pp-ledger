@@ -34,7 +34,7 @@ Commands:
   status    Process + best-effort RPC status
 
 Options (run):
-  --suite unit|l0|l1|latejoin|smoke|rotation|takeover|move|regenesis|burst|overload|upstream|scale|topology|image
+  --suite unit|l0|l1|latejoin|smoke|rotation|takeover|move|regenesis|burst|overload|upstream|scale|topology|coldrestart|image
   --down                       stop network after run
 
 Examples:
@@ -141,6 +141,11 @@ run_scale() {
   }
   grep -a -E "^accounts|^chain|^sync|^restart|^wallet|^in 5" "${ROOT}/build/ledger-scale.log"
   echo -e "${GREEN}L-LOAD-SCALE PASSED${NC}"
+}
+
+run_coldrestart() {
+  # Its own network: every node killed at once, then back in the worst order (L-SMOKE-COLD-RESTART).
+  bash "${ROOT}/scripts/test/pp_ledger_cold_restart_smoke.sh"
 }
 
 run_topology() {
@@ -271,6 +276,7 @@ case "$CMD" in
       upstream) run_upstream ;;
       scale) run_scale ;;
       topology) run_topology ;;
+      coldrestart) run_coldrestart ;;
       regenesis) run_regenesis ;;
       image) run_image ;;
       *) die_usage "unknown suite: $SUITE" ;;
