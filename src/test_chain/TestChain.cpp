@@ -323,12 +323,12 @@ struct TestChain::Impl {
       std::ofstream(adminKeyFiles.back()) << utl::hexEncode(adminKeys[i].privateKey) << "\n";
     }
     beacon = std::make_unique<BeaconServer>();
-    auto init = beacon->init((root / "beacon").string(), adminKeyFiles);
+    auto beaconInit = beacon->init((root / "beacon").string(), adminKeyFiles);
     for (const auto& file : adminKeyFiles) {
       fs::remove(file, ec);
     }
-    if (!init) {
-      return failed("genesis", init.error().message);
+    if (!beaconInit) {
+      return failed("genesis", beaconInit.error().message);
     }
     clock = utl::getCurrentTime();
     if (auto opened = beacon->openForTest((root / "beacon").string(), clock); !opened) {
@@ -348,8 +348,8 @@ struct TestChain::Impl {
     config.workDir = (root / "miner").string();
     config.minerId = kMinerId;
     config.privateKeys.push_back(minerKey.privateKey);
-    if (auto init = miner->init(config); !init) {
-      return failed("the miner", init.error().message);
+    if (auto minerInit = miner->init(config); !minerInit) {
+      return failed("the miner", minerInit.error().message);
     }
     if (auto added = miner->addBlock(block0); !added) {
       return failed("the miner's block 0", added.error().message);
