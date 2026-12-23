@@ -139,7 +139,7 @@ public:
    * A beacon key change committed in a block, as an operator rotates the key: the next generation's certificate (no
    * cutover), its key staged at the beacon (which restarts with it, dropping what it pooled), the certificate sent,
    * and the next block, which commits it, made. From that block on the beacon signs with the new key. Returns the
-   * block.
+   * block. After an error the chain is half changed (the key staged, the beacon restarted): a test makes a new one.
    */
   pp::Roe<Ledger::ChainNode> rotateBeacon();
   /**
@@ -152,6 +152,12 @@ public:
    * one (BEACON_AUTHORITY § Signed final block), for a reader to refuse. Its fields are the test's to set.
    */
   pp::Roe<Client::SignedFinal> signFinal(const BeaconKey& key, Client::SignedFinal statement) const;
+  /**
+   * From now on `STATUS` serves `statement` as the beacon's final statement, in place of the one the beacon signed
+   * (BEACON_AUTHORITY § Signed final block): as a beacon that signs wrongly would serve it. None: the beacon's own
+   * again. Only `STATUS` changes; the beacon's tip, blocks and files do not.
+   */
+  void serveFinal(std::optional<Client::SignedFinal> statement);
 
 private:
   struct Impl;

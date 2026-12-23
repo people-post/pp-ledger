@@ -29,7 +29,8 @@ target `pp::ledger_test_chain`, option `PP_LEDGER_BUILD_TEST_CHAIN`):
   signs and sends nowhere: the test holds it out of band, hands it to a reader or keeps it from one; the chain's
   beacon never sees it and goes on signing. `beaconKeys()` and `signTip(key, height)` give a tip any generation's
   key signs, as a superseded or stolen key would, and `signFinal(key, statement)` a final statement naming whatever
-  the test sets, as a beacon that signs wrongly would, for a reader to refuse.
+  the test sets, as a beacon that signs wrongly would; `serveFinal(statement)` has `STATUS` serve it in place of the
+  beacon's own. Each is for a reader to refuse. After a failed call the chain is half changed: a test makes a new one.
 
 ## Using it
 
@@ -48,8 +49,8 @@ target `pp::ledger_test_chain`, option `PP_LEDGER_BUILD_TEST_CHAIN`):
 ## What it shows, and what it does not
 
 It shows what one beacon and one miner do with a client's requests: transactions taken or refused, blocks, signed
-tips, proofs, finality, the programs and a beacon key change. It does not show the transport, overload at the door, several miners,
-sync, relays or rewinds: a network run covers those
+tips, proofs, finality, the programs and a beacon key change. It does not show the transport, overload at the door,
+several miners, sync, relays or rewinds: a network run covers those
 ([TK006](DECISIONS.md#tk006--what-it-shows-and-what-stays-with-a-network-run)). A consumer moves here the tests of
 its own logic against the chain's answers (what it sends, what it reads, how it waits for final); its tests of the
 network path stay with a network run.

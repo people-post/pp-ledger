@@ -7,6 +7,7 @@
 #include "ledger/client/InProcessLedgerTransport.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Crypto.h"
+#include "ledger/common/Meta.h"
 #include "ledger/chain/Types.h"
 #include "ledger/common/Utilities.h"
 #include "ledger/ledger/AccountIds.h"
@@ -126,7 +127,31 @@ struct TestChain::Impl {
     miner->setClockOverride(seconds);
   }
 
-  std::string serve(const std::string& body) { return beacon->serveNow(body); }
+  /** What STATUS serves as the final statement in place of the beacon's (serveFinal). */
+  std::optional<Client::SignedFinal> servedFinal;
+
+  std::string serve(const std::string& body) {
+    std::string reply = beacon->serveNow(body);
+    if (!servedFinal) {
+      return reply;
+    }
+    auto asked = utl::binaryUnpack<Client::Request>(body);
+    if (!asked || asked.value().type != Client::T_REQ_STATUS) {
+      return reply;
+    }
+    auto response = utl::binaryUnpack<Client::Response>(reply);
+    if (!response || response.value().errorCode != 0) {
+      return reply;
+    }
+    auto meta = utl::binaryUnpack<Meta>(response.value().payload);
+    Client::BeaconState state;
+    if (!meta || !state.ltsFromMeta(meta.value())) {
+      return reply;
+    }
+    state.signedFinal = servedFinal;
+    response.value().payload = utl::binaryPack(state.ltsToMeta());
+    return utl::binaryPack(response.value());
+  }
 
   int64_t slotStart(uint64_t slot) const { return miner->getSlotStartTime(slot); }
 
@@ -637,6 +662,10 @@ pp::Roe<Client::SignedFinal> TestChain::signFinal(const BeaconKey& key, Client::
   }
   statement.signature = signature.value();
   return statement;
+}
+
+void TestChain::serveFinal(std::optional<Client::SignedFinal> statement) {
+  impl_->servedFinal = std::move(statement);
 }
 
 } // namespace pp::ledger

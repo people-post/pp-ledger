@@ -104,6 +104,10 @@ TEST_F(BeaconKeyChangeTest, ARotationInABlockMovesTheTipToTheNewKey) {
   const TestChain::BeaconKey second = chain->beaconKeys().back();
   EXPECT_EQ(second.generation, 2u);
   EXPECT_NE(second.publicKey, first.publicKey);
+  const Client::SignedTip atCertificate = signedTip();
+  EXPECT_EQ(atCertificate.height, certified);
+  EXPECT_EQ(atCertificate.generation, 2u) << "the new key signs the block that commits its certificate";
+  EXPECT_TRUE(atCertificate.verify(second.publicKey));
 
   const Ledger::ChainNode after = transferSealed();
   ASSERT_GT(after.block.index, certified);
@@ -148,6 +152,23 @@ TEST_F(BeaconKeyChangeTest, ARotationInABlockMovesTheTipToTheNewKey) {
   EXPECT_TRUE(signedWrong.value().verify(second.publicKey));
   EXPECT_TRUE(signedWrong.value().names(tip));
   EXPECT_FALSE(signedWrong.value().verify(first.publicKey));
+  // Served in STATUS in place of the beacon's own, as a beacon that signs wrongly would.
+  chain->serveFinal(signedWrong.value());
+  auto served = client.fetchBeaconState();
+  ASSERT_TRUE(served && served.value().signedFinal) << "served";
+  EXPECT_EQ(*served.value().signedFinal, signedWrong.value());
+  EXPECT_EQ(served.value().signedTip->height, tip.height) << "the tip as the beacon signed it";
+  // Well formed for finalOfTip; the named block's hash, read by the reader, refuses it.
+  auto named = verify::finalOfTip(*full, tip, *served.value().signedFinal);
+  ASSERT_TRUE(named) << named.error().message;
+  ASSERT_TRUE(named.value());
+  auto block1 = client.fetchBlock(1);
+  ASSERT_TRUE(block1) << block1.error().message;
+  EXPECT_NE(named.value()->hash, block1.value().hash) << "not the chain's block 1";
+  chain->serveFinal(std::nullopt);
+  auto own = client.fetchBeaconState();
+  ASSERT_TRUE(own) << own.error().message;
+  EXPECT_FALSE(own.value().signedFinal && *own.value().signedFinal == signedWrong.value()) << "the beacon's own again";
 
   // A second rotation goes the same way.
   auto again = chain->rotateBeacon();
