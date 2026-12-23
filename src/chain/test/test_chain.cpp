@@ -3275,6 +3275,75 @@ Client::SignedTip signTip(const Chain& chain, uint64_t height, uint64_t generati
 
 } // namespace
 
+// FN010: a statement validly signed by the generation's key is still refused when it is not well formed: no final
+// block but a final block's fields, a final block at or above its tip, or a final hash that is not 32 bytes.
+TEST_F(ChainComposeTest, Finality_ASignedStatementOfTheWrongShapeIsRefused) {
+  auto& producer = harness_.producer;
+  std::vector<Ledger::ChainNode> blocks = {harness_.genesis};
+  for (uint64_t k = 1; k <= 3; ++k) {
+    blocks.push_back(makeNextBlockAtSlot(producer, blocks.back(), 100 * k, {})); // empty: a heartbeat apart
+    ASSERT_TRUE(producer.addBlock(blocks.back()).isOk()) << "block " << k;
+  }
+  const auto tip = signTip(producer, 3, 1, testBeaconKey());
+  auto proof = producer.authorityProof(3);
+  ASSERT_TRUE(proof.isOk()) << proof.error().message;
+  auto trail = verify::authorityAt(harness_.genesis, harness_.genesis.hash, proof.value(), 3, blocks[3].block.epoch);
+  ASSERT_TRUE(trail.isOk()) << trail.error().message;
+
+  auto signedBy = [&](Client::SignedFinal s) {
+    s.signature = utl::mlDsaSign(testBeaconKey().privateKey, s.signingMessage()).value();
+    return s;
+  };
+  Client::SignedFinal named;
+  named.networkId = tip.networkId;
+  named.generation = tip.generation;
+  named.tipHeight = tip.height;
+  named.tipHash = tip.blockHash;
+  named.hasFinal = true;
+  named.finalHeight = 1;
+  named.finalHash = blocks[1].hash;
+  named.finalSlot = blocks[1].block.slot;
+  auto ok = verify::finalOfTip(trail.value(), tip, signedBy(named));
+  ASSERT_TRUE(ok.isOk()) << ok.error().message;
+  ASSERT_TRUE(ok.value());
+  EXPECT_EQ(ok.value()->height, 1u);
+  EXPECT_EQ(ok.value()->hash, blocks[1].hash);
+  EXPECT_EQ(ok.value()->slot, blocks[1].block.slot);
+
+  Client::SignedFinal none = named;
+  none.hasFinal = false;
+  none.finalHeight = 0;
+  none.finalHash.clear();
+  none.finalSlot = 0;
+  auto empty = verify::finalOfTip(trail.value(), tip, signedBy(none));
+  ASSERT_TRUE(empty.isOk()) << empty.error().message;
+  EXPECT_FALSE(empty.value()) << "none final, well formed";
+
+  auto refused = [&](Client::SignedFinal s, const char* what) {
+    const auto statement = signedBy(std::move(s));
+    ASSERT_TRUE(statement.verify(testBeaconKey().publicKey)) << what << ": signed";
+    EXPECT_FALSE(verify::finalOfTip(trail.value(), tip, statement).isOk()) << what;
+  };
+  for (auto field : {0, 1, 2}) {
+    Client::SignedFinal fields = none; // no final block, but one of a final block's fields
+    (field == 0 ? fields.finalHeight = 1 : field == 1 ? fields.finalSlot = 1 : (fields.finalHash = blocks[1].hash, 0));
+    refused(fields, "no final block but its fields");
+  }
+  Client::SignedFinal atTip = named;
+  atTip.finalHeight = tip.height;
+  atTip.finalHash = tip.blockHash;
+  refused(atTip, "the tip itself");
+  Client::SignedFinal aboveTip = named;
+  aboveTip.finalHeight = tip.height + 1;
+  refused(aboveTip, "above the tip");
+  Client::SignedFinal shortHash = named;
+  shortHash.finalHash = blocks[1].hash.substr(0, 31);
+  refused(shortHash, "a 31-byte hash");
+  Client::SignedFinal longHash = named;
+  longHash.finalHash = blocks[1].hash + "x";
+  refused(longHash, "a 33-byte hash");
+}
+
 // beacon-authority ba4: a node adopts a tip signed by the beacon generation in force for it.
 TEST_F(ChainComposeTest, SignedTip_VerifiesOnlyWithTheGenerationInForce) {
   auto& producer = harness_.producer;
