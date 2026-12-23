@@ -1098,6 +1098,7 @@ BeaconServer::Roe<void> BeaconServer::openForTest(const std::string& workDir, st
   }
   beacon_.setClockOverride(clockSeconds);
   beacon_.refresh();
+  initHandlers();
   return {};
 }
 
@@ -1230,11 +1231,9 @@ void BeaconServer::initHandlers() {
   handle(Client::T_REQ_TX_PULL, [this](const Client::Request& request) { return hTxPull(request); });
 }
 
-namespace {
-int64_t nowSeconds() {
-  return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+int64_t BeaconServer::nowSeconds() const {
+  return beacon_.getConsensusTimestamp();
 }
-} // namespace
 
 void BeaconServer::registerServer(const Client::MinerInfo& minerInfo) {
   miners_.upsert(minerInfo, nowSeconds());

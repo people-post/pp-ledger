@@ -125,6 +125,7 @@ Other component tests remain under their folders (e.g. `src/common/test`, `src/l
 | **3 – Programs** | `program` | `common`, `ledger` |
 | **4 – Chain domain** | `chain` | `common`, `ledger`, `program`, `client`, `consensus`, `network` |
 | **5 – Servers** | `server` | `chain` and the same core/client stack as before (direct links plus `pp_chain`) |
+| **6 – Test support** | `test_chain` | `server`, `operation`, `client` (only with `PP_LEDGER_BUILD_TEST_CHAIN`) |
 | **6 – Entrypoints** | `app` | `common`, `server`; some executables also use `client`, `ledger`, `consensus` as needed |
 
 ## Per-folder dependencies
@@ -140,6 +141,7 @@ Other component tests remain under their folders (e.g. `src/common/test`, `src/l
 | **chain** | common, ledger, program, client, consensus, network | `pp_chain`: Chain, AccountBuffer, `Tx*`, handler interface, the program engine; `pp_chain_types` (Types) links common and ledger only |
 | **operation** | common, ledger, chain (`pp_chain_types` only) | `pp_operation`: operation files — build, read, sign, merge, summarize |
 | **server** | common, ledger, client, consensus, network, **chain** | Beacon, Miner, Relay, `Server*` facades (Chain comes from `pp_chain`) |
+| **test_chain** | common, ledger, client, operation, server | `pp_ledger_test_chain`: a ledger in a test's process on a clock the test moves ([projects/test-chain](../../projects/test-chain/DESIGN.md)); built with `PP_LEDGER_BUILD_TEST_CHAIN` |
 | **app** | common, server, chain | `pp-beacon`, `pp-relay`, `pp-miner` link `pp_server`; `pp-client` links `pp_client`, `pp_ledger`, `pp_operation`; `pp-http` links `pp_client` and `pp_chain` (decoding) |
 
 ## Root CMake order
@@ -155,6 +157,7 @@ The root `CMakeLists.txt` adds `src/`, and `src/CMakeLists.txt` adds subdirector
 7. **`src/chain`**
 8. `src/operation`
 9. `src/server`
-10. `src/app`
+10. `src/test_chain` (only with `PP_LEDGER_BUILD_TEST_CHAIN`)
+11. `src/app`
 
 This order respects the folder dependency graph above (`chain` before `server`).

@@ -44,7 +44,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ctes
 ```
 
 Options: `PP_LEDGER_BUILD_APPS` and `PP_LEDGER_BUILD_TESTS` (on at the top level), `PP_LEDGER_BUILD_HTTP` (off; builds
-`pp-http`), `PP_LEDGER_WARNINGS_AS_ERRORS` (on at the top level). The multi-process smoke suites (L0, L1, late join,
+`pp-http`), `PP_LEDGER_BUILD_TEST_CHAIN` (as the tests: the in-process test chain,
+[projects/test-chain](projects/test-chain/DESIGN.md)), `PP_LEDGER_WARNINGS_AS_ERRORS` (on at the top level). The multi-process smoke suites (L0, L1, late join,
 image and more) run from `scripts/test/pp_ledger_local_test.sh` ([TEST_STRATEGY.md](docs/ops/TEST_STRATEGY.md));
 the `PP_LEDGER_SMOKE_*_PORT` variables move its ports when the defaults are taken
 ([SETUP.md § Default ports](docs/ops/SETUP.md#default-ports)).

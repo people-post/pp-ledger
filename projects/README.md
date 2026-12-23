@@ -37,6 +37,7 @@ Do not put phase status in `AGENTS.md`.
 | [programs](programs/DESIGN.md) | Rules the ledger runs on accounts: five built-in generic programs behind two transactions, the slot contracts take later — built ([PROGRAMS.md](../docs/contracts/PROGRAMS.md)); switching on per network is left ([CURRENT_STATE.md](programs/CURRENT_STATE.md)) |
 | [account-watch](account-watch/DESIGN.md) | One read for a service paid on the ledger: transfers to an account in final blocks, with their `meta`, page by page ([CURRENT_STATE.md](account-watch/CURRENT_STATE.md)) |
 | [ledger-services](ledger-services/DESIGN.md) | What node services ask of the ledger (anchors, lazy expiry, timers, bonds, proof of reserves, locks, randomness, contracts): pp-specs node-services' ledger part — design ([CURRENT_STATE.md](ledger-services/CURRENT_STATE.md)) |
+| [test-chain](test-chain/DESIGN.md) | A ledger in a test's own process, on a clock the test moves: the finality bound kept, an hour one call (`pp::ledger_test_chain`) ([CURRENT_STATE.md](test-chain/CURRENT_STATE.md)) |
 
 ## Done / archived
 

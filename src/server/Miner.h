@@ -76,8 +76,6 @@ public:
   uint64_t getProductionSlot() const;
   /** Milliseconds until `slot` ends (negative once it has ended). */
   int64_t msUntilSlotEnd(uint64_t slot) const;
-  /** Consensus (beacon) time in seconds. */
-  int64_t getConsensusTimestamp() const;
   /** Start time of the given slot (consensus timestamp in seconds). */
   int64_t getSlotStartTime(uint64_t slot) const;
 

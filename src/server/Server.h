@@ -85,6 +85,17 @@ public:
    */
   void setLogFile(std::string logFile) { logFile_ = std::move(logFile); }
 
+  /**
+   * Serve one packed request now, on the caller's thread, and return the packed reply: for a node the
+   * caller's own process drives (pp::ledger::TestChain), never a running server (its thread
+   * serves the queue). It is a request from the wire without the transport and the queue: no
+   * connection limits or refusals at the door, no queue capacity, wait or expiry there, no lanes
+   * (projects/load-resilience); the request's own deadline, the admission and the handlers (the
+   * pool's limits among them) are as on the wire. A handler that would reply later (BLOCK_WAIT) and
+   * has not by its return gives "".
+   */
+  std::string serveNow(const std::string& body);
+
 protected:
   virtual bool useSignatureFile() const { return true; }
 

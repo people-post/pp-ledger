@@ -976,6 +976,16 @@ void Server::serveRequest(const RequestQueue::Item& item) {
   count();
 }
 
+std::string Server::serveNow(const std::string& body) {
+  std::string out;
+  RequestQueue::Item item;
+  item.body = body;
+  item.reply = [&out](std::string reply) { out = std::move(reply); };
+  item.enqueuedAt = RequestQueue::Clock::now();
+  serveRequest(item);
+  return out;
+}
+
 void Server::serveBlockWait(const Client::Request& request, const RequestQueue::Item& item) {
   const auto tip = blockWaitTip();
   if (!tip) {

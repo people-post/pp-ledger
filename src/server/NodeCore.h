@@ -41,6 +41,8 @@ public:
   uint64_t getNextBlockId() const { return chain_.getNextBlockId(); }
   uint64_t getCurrentSlot() const { return chain_.getCurrentSlot(); }
   uint64_t getCurrentEpoch() const { return chain_.getCurrentEpoch(); }
+  /** Consensus (beacon) time in seconds: the test clock when one is set (setClockOverride). */
+  int64_t getConsensusTimestamp() const { return chain_.getConsensusTimestamp(); }
   /** Slot duration in seconds. */
   uint64_t getSlotDuration() const { return chain_.getSlotDuration(); }
   std::vector<consensus::Stakeholder> getStakeholders() const { return chain_.getStakeholders(); }
