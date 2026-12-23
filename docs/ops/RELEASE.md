@@ -189,8 +189,11 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   |---------------|------------------------|-------------|------|
   | `lib-v4.5.0` | `lib-v7.7.0` (`5fb9670`) | [51321571477](https://github.com/people-post/pp-ledger/actions/runs/51321571477) | 2026-12-23 |
 
-  A pair listed lifts the time limits above, not the last: no `T_CONFIG` is sent on a mixed network, listed or not,
-  until the decision on config updates and the network id (beacon-authority B040, proposed) is taken and released.
+  What a passed run covers for config updates: one made by `op config-set` that changes the heartbeat slots (its
+  one setting at `lib-v7.7.0`), pending across a genesis renewal and in force from its epoch at a checkpoint, with
+  renewals and checkpoints sealed by both libraries. Any other config update, any change to `programs` included, is
+  not covered by the run and waits until the network runs one build. Programs stay off while any `lib-v4` node is in
+  the network.
 - **No node older than the build that made its network's genesis.** A genesis writes its build's default program
   parameters (`defaultPrograms`), and an older library may not read them: a `lib-v4.5.0` node on a network a later
   major made refuses the first `T_CONFIG` block ("the bond's parameters are of another version") and stalls. Updates
