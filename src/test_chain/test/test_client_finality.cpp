@@ -181,6 +181,26 @@ TEST_F(ClientFinalityTest, ABlocksRecordsAreTheOnesItsHeaderCommits) {
   emptied.at(r->tip.height - block.block.index).block.records.clear();
   EXPECT_FALSE(verify::checkBlocksUnderTip(r->tip, emptied)) << "every record left out";
 
+  // A record added: one the block never held.
+  std::vector<Ledger::ChainNode> added = r->blocks;
+  auto& grown = added.at(r->tip.height - block.block.index).block;
+  grown.records.push_back(grown.records.back());
+  EXPECT_FALSE(verify::checkBlocksUnderTip(r->tip, added)) << "a record added";
+
+  // A record changed: its payload, then only a signature. The whole record is committed.
+  std::vector<Ledger::ChainNode> changed = r->blocks;
+  auto& payload = changed.at(r->tip.height - block.block.index).block.records.back().data;
+  ASSERT_FALSE(payload.empty());
+  payload.back() = static_cast<char>(payload.back() ^ 0x01);
+  EXPECT_FALSE(verify::checkBlocksUnderTip(r->tip, changed)) << "a record's payload changed";
+
+  std::vector<Ledger::ChainNode> resigned = r->blocks;
+  auto& signatures = resigned.at(r->tip.height - block.block.index).block.records.back().signatures;
+  ASSERT_FALSE(signatures.empty());
+  ASSERT_FALSE(signatures.front().empty());
+  signatures.front().back() = static_cast<char>(signatures.front().back() ^ 0x01);
+  EXPECT_FALSE(verify::checkBlocksUnderTip(r->tip, resigned)) << "a record's signature changed";
+
   // Finality reads headers only: their records cleared, it still answers.
   std::vector<Ledger::ChainNode> headers = r->blocks;
   for (auto& node : headers) {

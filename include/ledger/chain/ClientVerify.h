@@ -71,10 +71,13 @@ struct FinalBlock {
  *
  * The chain's own rule (a program's finalized slot, PROGRAMS § 9.3), the tip's block in place of the one that
  * includes the call: no clock of the client's and no node's word. A stale tip only makes less final. A service that
- * does not take its relay at its word credits only at or below this block.
+ * does not take its relay at its word credits only at or below this block. A relay's `finalizedHeight` is neither an
+ * upper nor a lower bound on it, only a place to start probing: a caller that searched only below it would let a
+ * relay that reports it low hold the final block down.
  *
  * So a block turns final only once a tip lands past its `finalAt`, not when the time comes. On a quiet network the
- * next block may be the next heartbeat (`heartbeatSlots`, an epoch by default); a record the caller sends makes one.
+ * next block may be a due miner's (`minerDueAfterSlots`, a day by default) or the next heartbeat (`heartbeatSlots`, an
+ * epoch by default); a record the caller sends makes one.
  * The caller hands the whole run, from the tip down to the final block: with a day's bound and a block every slot,
  * some 12,000 headers (only headers are hashed, so records may be cleared). A one-shot check; a service that follows
  * the chain keeps the links it checked and probes a few blocks instead.
@@ -93,7 +96,9 @@ struct ProvenAccount {
 
 /**
  * `proof` against `block` (checked already): its leaf and path give the block's state root. The
- * proof must be of `accountId`, the account asked for: a node chooses what it answers.
+ * proof must be of `accountId`, the account asked for: a node chooses what it answers. It shows the
+ * account as of `block`, and a node chooses that block too: a caller that wants the account now takes
+ * a proof at the tip it checked, not one further down, and reads "now" from that tip, not the proof.
  */
 chain_tx::Roe<ProvenAccount> checkAccountProof(const Ledger::Block& block, const Client::AccountProof& proof,
                                                uint64_t accountId);
