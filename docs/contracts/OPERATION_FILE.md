@@ -246,7 +246,7 @@ account id or a public key, or `hold:PAYER:PAYEE:EXPIRY_SLOT`):
 | `op withdraw-recovery --account A -f FEE -o FILE` | A's recovery set withdraws the recovery announced: A's keys sign again | Same |
 | `op batch --from A --payments CSV [--meta TEXT] -f FEE -o FILE` | A batch from A: a transfer per CSV line `to,amount[,token]` (`#` comments), each paying FEE and carrying TEXT | When not given `--network-id` and `--signer-key` |
 | `op wrap TX-FILE -o FILE` | An operation of a record made by `mk-beacon-cert`, `mk-recovery`, `mk-tx`, … (its signatures dropped) | Same; a recovery always needs `--signer-key` |
-| `op show FILE [--genesis-hash H]` | What it does, its deadline, who signed (key fingerprints), whether complete; a config update against the config in force read from a node with `--genesis-hash` (§ Config updates) | Only with `--genesis-hash` |
+| `op show FILE [--genesis-hash H]` | What it does (its title, then one sentence naming what decides it: amounts, accounts, keys), every line it signs, its deadline, who signed (key fingerprints), whether complete; a config update against the config in force read from a node with `--genesis-hash` (§ Config updates) | Only with `--genesis-hash` |
 | `op sign FILE -k KEY [-o OUT]` | Add a signature (replaces FILE unless `-o`) | No |
 | `op merge FILE… -o OUT [--force]` | Merge signed copies (`--force` replaces OUT) | No |
 | `op programs-on --genesis-hash H --program NAME\|ID… -o FILE` | A config update switching programs on (`series`, `bond`, `challenge`, `distribution` or an id), the rest of the config as in force (§ Config updates), signed by the admin keys | Always |

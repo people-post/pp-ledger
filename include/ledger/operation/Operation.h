@@ -162,7 +162,18 @@ pp::Roe<void> checkConfigNetwork(const Operation& op);
 /** What an operation does, for people: recomputed from the record, every time. */
 struct Summary {
   std::string title;
+  /**
+   * One sentence read before anything else: what it does, with what decides it (amounts, accounts, keys)
+   * ("Send 500 from Reserve to Account 1048626").
+   */
+  std::string headline;
   std::vector<std::pair<std::string, std::string>> lines;
+  /**
+   * Indexes into `lines` that are detail: a screen may show them on request. Every other line decides and is always
+   * shown. A line is detail only when nothing a signer decides on is in it (a setting a config update leaves as in
+   * force, a program account's capacity); a warning never is. Empty: every line decides.
+   */
+  std::vector<size_t> detail;
   /** The record's validity window (Unix seconds); 0 when it has none. */
   int64_t validFrom{0};
   int64_t validUntil{0};

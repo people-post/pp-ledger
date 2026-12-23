@@ -145,6 +145,16 @@ std::string accountName(uint64_t id) {
 
 std::string keysLine(const std::vector<std::string>& keys, uint32_t minSignatures);
 
+/** A key set in a headline: "2 of 3 keys". */
+std::string keyCount(size_t keys, uint32_t minSignatures) {
+  return std::to_string(minSignatures) + " of " + std::to_string(keys) + (keys == 1 ? " key" : " keys");
+}
+
+/** The last line added to `s` is detail (Summary::detail). */
+void markDetail(Summary& s) {
+  s.detail.push_back(s.lines.size() - 1);
+}
+
 /** A recovery set: its keys, how many act, and how long an announcement waits at least. */
 std::string recoveryLine(const std::vector<std::string>& keys, uint32_t minSignatures, uint64_t delaySeconds) {
   const std::string delay = delaySeconds % 86400 == 0  ? std::to_string(delaySeconds / 86400) + " day(s)"
@@ -782,6 +792,8 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
     case Kind::Transfer: {
       const auto& tx = std::get<Ledger::TxDefault>(typed.value());
       s.title = "Transfer";
+      s.headline = "Send " + groupDigits(tx.amount) + (tx.tokenId ? " of token " + std::to_string(tx.tokenId) : "") +
+                   " from " + accountName(tx.fromWalletId) + " to " + accountName(tx.toWalletId);
       s.lines = {{"From", accountName(tx.fromWalletId)},
                  {"To", accountName(tx.toWalletId)},
                  {"Amount", groupDigits(tx.amount) + (tx.tokenId ? " of token " + std::to_string(tx.tokenId) : "")},
@@ -806,24 +818,33 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         totals[tx.tokenId] += tx.amount;
         fees += tx.fee;
       }
+      std::string sums;
       for (const auto& [token, total] : totals) {
         s.lines.emplace_back(token ? "Total of token " + std::to_string(token) : "Total", groupDigits(total));
+        sums +=
+            (sums.empty() ? "" : " and ") + groupDigits(total) + (token ? " of token " + std::to_string(token) : "");
       }
+      s.headline = "Send " + std::to_string(all.size()) + " transfers from " + accountName(all.front().fromWalletId) +
+                   ", " + sums + " in all";
       s.lines.emplace_back("Fees, all", groupDigits(fees));
       if (!all.front().meta.empty()) {
         s.lines.emplace_back("Each carries", std::to_string(all.front().meta.size()) + " bytes of metadata");
+        markDetail(s);
       }
       break;
     }
     case Kind::Mint: {
       const auto& tx = std::get<Ledger::TxDefault>(typed.value());
       s.title = "Mint new tokens to the reserve";
+      s.headline = "Mint " + groupDigits(tx.amount) + " new tokens to the Reserve";
       s.lines = {{"Amount", groupDigits(tx.amount)}, {"Fee", groupDigits(tx.fee)}};
       break;
     }
     case Kind::NewAccount: {
       const auto& tx = std::get<Ledger::TxNewUser>(typed.value());
       s.title = "Create an account";
+      s.headline = "Create " + accountName(tx.toWalletId) + ", with " + groupDigits(tx.amount) + " from " +
+                   accountName(tx.fromWalletId);
       s.lines = {{"Account", accountName(tx.toWalletId)},
                  {"Funded by", accountName(tx.fromWalletId)},
                  {"Amount", groupDigits(tx.amount)},
@@ -846,6 +867,12 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       if (!account.ltsFromString(tx.meta)) {
         return pp::Error("The account update does not decode");
       }
+      s.headline = "Set " + accountName(tx.walletId) + "'s keys to " +
+                   keyCount(account.wallet.publicKeys.size(), account.wallet.minSignatures) +
+                   (account.wallet.recovery.hasSet()
+                        ? ", with a recovery set of " +
+                              keyCount(account.wallet.recovery.publicKeys.size(), account.wallet.recovery.minSignatures)
+                        : ", with no recovery set");
       s.lines = {{"Account", accountName(tx.walletId)},
                  {"Its keys from then on", keysLine(account.wallet.publicKeys, account.wallet.minSignatures)}};
       if (const auto& r = account.wallet.recovery; r.hasSet()) {
@@ -860,6 +887,10 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       const std::string name = program && !program->name().empty() ? program->name() : "";
       s.title = name.empty() ? "Make an account that runs program " + std::to_string(tx.program)
                              : "Make a " + name + " account";
+      s.headline =
+          (name.empty() ? "Make " + accountName(tx.toWalletId) + ", running program " + std::to_string(tx.program)
+                        : "Make " + accountName(tx.toWalletId) + ", a " + name + " account") +
+          ", with " + groupDigits(tx.amount) + " from " + accountName(tx.fromWalletId);
       s.lines = {{"Account", accountName(tx.toWalletId)},
                  {"Program", std::to_string(tx.program) + (name.empty() ? " (not one this tool knows)" : ", " + name)},
                  {"Made and funded by", accountName(tx.fromWalletId)},
@@ -868,6 +899,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                  {"If it ends, its balances go to", accountName(tx.onEnd)},
                  {"Capacity (bytes)", groupDigits(tx.capacity)},
                  {"Fee", groupDigits(tx.fee)}};
+      s.detail.push_back(s.lines.size() - 2); // the capacity
       const program::Lines terms = program ? program->describeTerms(tx.meta) : program::Lines{};
       if (terms.empty()) {
         s.lines.emplace_back(
@@ -883,6 +915,8 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       const program::Program* program = op.program ? program::Registry::builtIn().find(op.program) : nullptr;
       const program::Lines call = program ? program->describeCall(tx.method, tx.meta) : program::Lines{};
       s.title = "Call a program account";
+      s.headline = "Call " + accountName(tx.toWalletId) + " from " + accountName(tx.fromWalletId) + ", paying " +
+                   groupDigits(tx.amount) + " into it";
       s.lines = {{"Account", accountName(tx.toWalletId)}, {"Called by", accountName(tx.fromWalletId)}};
       if (call.empty()) {
         s.lines.emplace_back("Method", std::to_string(tx.method));
@@ -901,6 +935,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
           ids += (ids.empty() ? "" : ", ") + std::to_string(id);
         }
         s.lines.emplace_back("Ids for the accounts it may make", ids);
+        markDetail(s);
       }
       s.lines.emplace_back("Fee", groupDigits(tx.fee));
       break;
@@ -908,6 +943,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
     case Kind::DomainAssign: {
       const auto& tx = std::get<Ledger::TxDomainAssign>(typed.value());
       s.title = "Give an account its domain";
+      s.headline = "Give " + accountName(tx.walletId) + " the domain " + tx.domain;
       s.lines = {{"Account", accountName(tx.walletId)},
                  {"Its domain", tx.domain + " (its token's symbol; never changed)"},
                  {"Fee (from the registrar)", groupDigits(tx.fee)}};
@@ -917,10 +953,12 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       const auto& tx = std::get<Ledger::TxMinerProducerKey>(typed.value());
       if (tx.producerKey.empty()) {
         s.title = "Clear a miner's producer key";
+        s.headline = "Clear " + accountName(tx.walletId) + "'s producer key: its own keys sign its blocks again";
         s.lines = {{"Account", accountName(tx.walletId)},
                    {"From then on", "the account's own keys sign its blocks and sign-ins again"}};
       } else {
         s.title = "Certify a miner's producer key";
+        s.headline = "Let one producer key sign " + accountName(tx.walletId) + "'s blocks and sign-ins";
         s.lines = {{"Account", accountName(tx.walletId)},
                    {"Producer key", keysLine({tx.producerKey}, 1)},
                    {"From then on",
@@ -940,6 +978,8 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       switch (action.kind) {
         case AccountRecoveryAction::ANNOUNCE:
           s.title = "Recover an account: new keys, the account frozen until then";
+          s.headline = "Recover " + accountName(tx.walletId) + " with new keys, " +
+                       keyCount(action.publicKeys.size(), action.minSignatures) + "; the account is frozen until then";
           s.lines.emplace_back("Its keys from then on", keysLine(action.publicKeys, action.minSignatures));
           s.lines.emplace_back("They take over", "at the first epoch start after the account's recovery delay");
           s.lines.emplace_back("Meanwhile",
@@ -948,10 +988,14 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
           break;
         case AccountRecoveryAction::WITHDRAW:
           s.title = "Withdraw an account's recovery";
+          s.headline = "Withdraw the recovery of " + accountName(tx.walletId) + ": its keys sign again";
           s.lines.emplace_back("Its keys", "as they are: they sign again");
           break;
         case AccountRecoveryAction::CHANGE:
           s.title = "Change an account's recovery set";
+          s.headline = action.publicKeys.empty() ? "Remove " + accountName(tx.walletId) + "'s recovery set"
+                                                 : "Set " + accountName(tx.walletId) + "'s recovery set to " +
+                                                       keyCount(action.publicKeys.size(), action.minSignatures);
           s.lines.emplace_back("Its recovery set from then on",
                                action.publicKeys.empty()
                                    ? "none: if its keys are lost, so is the account"
@@ -961,6 +1005,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
           return pp::Error("Unknown account recovery action " + std::to_string(action.kind));
       }
       s.lines.emplace_back("Signed by", "the account's recovery set");
+      markDetail(s);
       s.lines.emplace_back("Fee (from the account)", groupDigits(tx.fee));
       break;
     }
@@ -985,6 +1030,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       Summary will;
       describeConfig(meta.config, will);
       if (!base) {
+        s.headline = "Change the chain's config from the next epoch: every setting it signs is listed, none compared";
         s.lines = std::move(will.lines);
         s.lines.emplace_back("Compared against",
                              "nothing: run `op show FILE --genesis-hash H` with a node of your own "
@@ -1003,6 +1049,9 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
             s.lines.emplace_back(label, mark("(none)", value));
           } else {
             s.lines.emplace_back(label, old->second == value ? value : mark(old->second, value));
+            if (old->second == value) {
+              markDetail(s); // as in force: nothing to decide on
+            }
           }
         }
         for (const auto& [label, value] : was.lines) {
@@ -1013,6 +1062,8 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         s.lines.emplace_back("Compared against", base->whose);
         s.lines.emplace_back("Settings changed", std::to_string(changed));
       }
+      bool keysChanged = false;
+      bool attachmentChanged = false;
       const auto& wallet = meta.genesis.wallet;
       std::string keys = keysLine(wallet.publicKeys, wallet.minSignatures);
       std::string attachment = bytesLine(meta.genesis.meta);
@@ -1020,7 +1071,9 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         const auto& oldWallet = base->meta.genesis.wallet;
         if (oldWallet.publicKeys != wallet.publicKeys || oldWallet.minSignatures != wallet.minSignatures) {
           keys = keysLine(oldWallet.publicKeys, oldWallet.minSignatures) + " → " + keys + "  [changed]";
+          keysChanged = true;
         }
+        attachmentChanged = base->meta.genesis.meta != meta.genesis.meta;
         attachment = base->meta.genesis.meta == meta.genesis.meta
                          ? attachment + ", as in force"
                          : bytesLine(base->meta.genesis.meta) + " → " + attachment + "  [changed]";
@@ -1030,7 +1083,22 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       }
       // A config update replaces the admin keys and the genesis account's attachment too, not only the config.
       s.lines.emplace_back("Admin keys", keys);
+      if (base && base->full && !keysChanged) {
+        markDetail(s);
+      }
       s.lines.emplace_back("Genesis account attachment", attachment);
+      if (base && base->full && !attachmentChanged) {
+        markDetail(s);
+      }
+      if (base) {
+        size_t changed = 0;
+        for (const auto& line : s.lines) {
+          changed += line.second.find("  [changed]") != std::string::npos ? 1 : 0;
+        }
+        s.headline = "Change the chain's config from the next epoch: " + std::to_string(changed) +
+                     (changed == 1 ? " change" : " changes") + " against " +
+                     (base->full ? "the config in force" : "the config the file names (not checked)");
+      }
       break;
     }
     case Kind::BeaconCertificate: {
@@ -1050,6 +1118,10 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                               ? utl::hexEncode(cert.seedAnchor) + ", epoch " + std::to_string(cert.seedAnchorEpoch) +
                                     ", " + std::to_string(cert.seedChainLength) + " epochs"
                               : "none"}};
+      s.detail.push_back(3); // the dial hints
+      s.headline = "Certify beacon key " + fingerprint(cert.publicKey) + " as generation " +
+                   std::to_string(cert.generation) +
+                   (cert.hasCutover() ? ", dropping the blocks after " + groupDigits(cert.cutoverHeight) : "");
       break;
     }
     case Kind::Recovery: {
@@ -1060,6 +1132,9 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         return pp::Error("The recovery announcement does not decode");
       }
       s.lines = {{"New admin keys", keysLine(announcement.adminPublicKeys, announcement.adminMinSignatures)}};
+      s.headline = "Replace the admin keys with " +
+                   keyCount(announcement.adminPublicKeys.size(), announcement.adminMinSignatures) +
+                   " (the recovery set acting)";
       break;
     }
     case Kind::Genesis: {
@@ -1069,6 +1144,10 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       if (!meta.ltsFromString(tx.meta)) {
         return pp::Error("The genesis record does not decode");
       }
+      s.headline = "Start network " + meta.config.networkId + " on " +
+                   utl::formatTimestampLocal(meta.config.genesisTime) + ", with " +
+                   std::to_string(op.moreRecords.size()) + (op.moreRecords.size() == 1 ? " account" : " accounts") +
+                   " besides its own";
       s.lines.emplace_back("Starts", utl::formatTimestampLocal(meta.config.genesisTime));
       describeConfig(meta.config, s);
       s.lines.emplace_back("Admin keys", keysLine(meta.genesis.wallet.publicKeys, meta.genesis.wallet.minSignatures));
@@ -1105,13 +1184,20 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
     }
     case Kind::Other:
       s.title = "Transaction of type " + std::to_string(op.record.type);
+      s.headline = "A transaction of type " + std::to_string(op.record.type) + ", which this tool cannot read";
       break;
   }
   s.lines.insert(s.lines.begin(), {"Network", op.networkId});
+  size_t above = 1;
   if (auto network = checkConfigNetwork(op); !network) {
     // First, above everything: this tool neither signs nor submits it.
     s.title = "REFUSED: " + s.title;
+    s.headline = "REFUSED, not for this network: " + s.headline;
     s.lines.insert(s.lines.begin(), {"NOT FOR THIS NETWORK", network.error().message});
+    ++above;
+  }
+  for (auto& index : s.detail) {
+    index += above;
   }
   return s;
 }

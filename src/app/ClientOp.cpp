@@ -161,6 +161,9 @@ void print(const op::Operation& operation, const std::optional<op::ConfigBaselin
   auto summary = op::summarize(operation, against);
   if (summary) {
     std::cout << summary.value().title << "\n";
+    if (!summary.value().headline.empty()) {
+      std::cout << "  " << summary.value().headline << "\n";
+    }
     for (const auto& [label, value] : summary.value().lines) {
       std::cout << "  " << label << ": " << value << "\n";
     }

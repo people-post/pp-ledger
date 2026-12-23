@@ -800,4 +800,63 @@ TEST(OperationTest, EveryConfigFieldIsShown) {
       << "bytes no program here reads: a same-size change shows by its hash";
 }
 
+bool isDetail(const Summary& s, const std::string& label) {
+  for (size_t i : s.detail) {
+    if (i < s.lines.size() && s.lines[i].first == label) {
+      return true;
+    }
+  }
+  return false;
+}
+
+TEST(OperationTest, AHeadlineSaysWhatItDoesWithWhatDecidesIt) {
+  Keys keys(2);
+  auto send = transfer(common(keys, 2, AccountIds::ID_RESERVE), AccountIds::ID_FIRST_USER + 3, 1'500, 1);
+  ASSERT_TRUE(send);
+  auto s = summarize(send.value());
+  ASSERT_TRUE(s) << s.error().message;
+  EXPECT_EQ(s.value().headline, "Send 1,500 from Reserve to Account " + std::to_string(AccountIds::ID_FIRST_USER + 3));
+  EXPECT_TRUE(s.value().detail.empty()) << "every line of a transfer decides";
+
+  auto minted = mint(common(keys, 2, std::nullopt), 1'234'567, 0);
+  ASSERT_TRUE(minted);
+  EXPECT_EQ(summarize(minted.value()).value().headline, "Mint 1,234,567 new tokens to the Reserve");
+}
+
+TEST(OperationTest, OnlyWhatNothingDecidesOnIsDetail) {
+  Keys keys(3);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.heartbeatSlots = 43;
+  BlockChainConfig before = next.config;
+  before.heartbeatSlots = 60;
+
+  // Against the config it replaces: the settings left as they are are detail; the change, the count and whose
+  // baseline it is decide, and so do the admin keys and attachment, which this baseline did not compare.
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, before);
+  ASSERT_TRUE(update);
+  auto shown = summarize(update.value());
+  ASSERT_TRUE(shown) << shown.error().message;
+  EXPECT_FALSE(isDetail(shown.value(), "Heartbeat slots"));
+  EXPECT_TRUE(isDetail(shown.value(), "Block bytes"));
+  // The file's own network line, put first after the marks were made, is not taken for the setting below it.
+  ASSERT_EQ(shown.value().lines.front().first, "Network");
+  EXPECT_EQ(std::count(shown.value().detail.begin(), shown.value().detail.end(), 0u), 0);
+  EXPECT_FALSE(isDetail(shown.value(), "Settings changed"));
+  EXPECT_FALSE(isDetail(shown.value(), "Compared against"));
+  EXPECT_FALSE(isDetail(shown.value(), "Admin keys"));
+  EXPECT_NE(shown.value().headline.find("1 change against the config the file names (not checked)"), std::string::npos)
+      << shown.value().headline;
+
+  // Compared with nothing: every setting decides.
+  auto whole = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(whole);
+  auto all = summarize(whole.value());
+  ASSERT_TRUE(all);
+  EXPECT_TRUE(all.value().detail.empty());
+  for (size_t i : shown.value().detail) {
+    EXPECT_LT(i, shown.value().lines.size());
+  }
+}
+
 } // namespace
