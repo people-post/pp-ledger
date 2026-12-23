@@ -9,10 +9,13 @@
 
 namespace pp::ledger {
 
-AuthorityTrail::AuthorityTrail(std::string networkId, ChainAuthority authority, Client::Wallet admin)
-    : networkId_(std::move(networkId)),
+AuthorityTrail::AuthorityTrail(ChainAuthority authority, Client::Wallet admin, BlockChainConfig config,
+                               std::optional<PendingChainConfig> pending)
+    : networkId_(config.networkId),
       authority_(std::move(authority)),
       admin_(std::move(admin)),
+      config_(std::move(config)),
+      pending_(std::move(pending)),
       logger_(logging::getLogger("AuthorityTrail")) {}
 
 chain_tx::Roe<AuthorityTrail> AuthorityTrail::fromGenesis(const Ledger::Block& genesis) {
@@ -24,7 +27,7 @@ chain_tx::Roe<AuthorityTrail> AuthorityTrail::fromGenesis(const Ledger::Block& g
   if (!tx || !gm.ltsFromString(tx.value().meta)) {
     return chain_tx::TxError(chain_err::E_BLOCK_GENESIS, "Unreadable genesis meta");
   }
-  return AuthorityTrail(gm.config.networkId, gm.authority, gm.genesis.wallet);
+  return AuthorityTrail(gm.authority, gm.genesis.wallet, gm.config, std::nullopt);
 }
 
 chain_tx::Roe<AuthorityTrail> AuthorityTrail::fromStartingBlock(const Ledger::Block& block) {
@@ -41,7 +44,8 @@ chain_tx::Roe<AuthorityTrail> AuthorityTrail::fromStartingBlock(const Ledger::Bl
   if (!tx || !gm.ltsFromString(tx.value().meta)) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Unreadable genesis renewal");
   }
-  return AuthorityTrail(gm.config.networkId, gm.authority, gm.genesis.wallet);
+  return AuthorityTrail(gm.authority, gm.genesis.wallet, gm.config,
+                        gm.hasPending ? std::optional<PendingChainConfig>(gm.pending) : std::nullopt);
 }
 
 bool AuthorityTrail::changesAuthority(const Ledger::Record& record) {
@@ -50,6 +54,10 @@ bool AuthorityTrail::changesAuthority(const Ledger::Record& record) {
 
 void AuthorityTrail::enterEpoch(uint64_t epoch) {
   chain_tx::advanceAuthorityToEpoch(authority_, admin_, epoch);
+  if (pending_.has_value() && epoch >= pending_->activationEpoch) {
+    config_ = std::move(pending_->config);
+    pending_.reset();
+  }
 }
 
 chain_tx::Roe<void> AuthorityTrail::observe(const Ledger::Block& block) {
@@ -146,11 +154,16 @@ chain_tx::Roe<void> AuthorityTrail::verifyAdminSigned(const Ledger::Record& reco
 }
 
 chain_tx::Roe<void> AuthorityTrail::observeConfig(const Ledger::Record& record, uint64_t epoch) {
-  // A config update replaces the admin set at once; only the admin set in force may sign it.
+  // A config update replaces the admin set at once and its config from the next epoch; only the
+  // admin set in force may sign it, and only while no other update is pending.
   auto tx = utl::binaryUnpack<Ledger::TxConfig>(record.data);
   GenesisAccountMeta gm;
   if (!tx || !gm.ltsFromString(tx.value().meta)) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Unreadable config update");
+  }
+  if (pending_.has_value() && epoch < pending_->activationEpoch) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "A config update is already pending (applies from epoch " +
+                                                             std::to_string(pending_->activationEpoch) + ")");
   }
   if (auto frozen = chain_tx::requireAdminSetNotFrozen(authority_, "Config update", epoch); !frozen) {
     return frozen;
@@ -160,6 +173,7 @@ chain_tx::Roe<void> AuthorityTrail::observeConfig(const Ledger::Record& record, 
                              "Config update not signed by the admin set: " + signed_.error().message);
   }
   admin_ = gm.genesis.wallet;
+  pending_ = PendingChainConfig{epoch + 1, std::move(gm.config)};
   return {};
 }
 
@@ -174,6 +188,13 @@ chain_tx::Roe<void> AuthorityTrail::observeGenesisRenewal(const Ledger::Record& 
     return chain_tx::TxError(
         chain_err::E_TX_VALIDATION,
         "Genesis renewal disagrees with the authority and admin set followed: " + same.error().message);
+  }
+  GenesisAccountMeta followed;
+  followed.config = config_;
+  followed.hasPending = pending_.has_value();
+  followed.pending = pending_.value_or(PendingChainConfig{});
+  if (!gm.sameConfigState(followed)) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Genesis renewal disagrees with the config followed");
   }
   return {};
 }

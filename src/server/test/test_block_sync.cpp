@@ -109,7 +109,7 @@ Client::SignedTip tipFor(const Ledger::ChainNode& block, const utl::MlDsaKeyPair
 /** The authority at the local tip of a test node holding blocks: what genesis set. */
 pp::Roe<AuthorityTrail> testTrail() {
   const auto gm = testGenesisMeta();
-  return AuthorityTrail("net", gm.authority, gm.genesis.wallet);
+  return AuthorityTrail(gm.authority, gm.genesis.wallet, gm.config, std::nullopt);
 }
 
 /** A T_BEACON_CERT for `generation` with `key`, signed by `signer` (the admin set's key unless given). */
@@ -523,6 +523,51 @@ TEST_F(BlockSyncTest, AGenesisRenewalThatDisagreesFailsTheSync) {
   EXPECT_FALSE(results_[0].ok);
   EXPECT_NE(results_[0].error.find("disagrees"), std::string::npos) << results_[0].error;
   EXPECT_EQ(local_.size(), 3u);
+}
+
+// It re-records the config state in force too: one carrying another config, or an update the
+// trail never saw pending, fails the sync.
+TEST_F(BlockSyncTest, AGenesisRenewalWithAnotherConfigFailsTheSync) {
+  auto other = testGenesisMeta();
+  other.config.finalitySeconds += 1;
+  auto pendingUnseen = testGenesisMeta();
+  pendingUnseen.hasPending = true;
+  pendingUnseen.pending = PendingChainConfig{1, other.config};
+  for (const auto& gm : {other, pendingUnseen}) {
+    results_.clear();
+    upstream_->chain = makeChain(10, {{6, {genesisRenewal(gm)}}});
+    local_.assign(upstream_->chain.begin(), upstream_->chain.begin() + 3);
+    BlockSync sync(client_, hooks());
+    sync.start();
+    runToEnd();
+    ASSERT_EQ(results_.size(), 1u);
+    EXPECT_FALSE(results_[0].ok);
+    EXPECT_NE(results_[0].error.find("config followed"), std::string::npos) << results_[0].error;
+    EXPECT_EQ(local_.size(), 3u);
+  }
+}
+
+// A node starting at a checkpoint takes the config state its renewal carries, a pending update
+// included.
+TEST(AuthorityTrailTest, ACheckpointsRenewalGivesTheConfigState) {
+  auto gm = testGenesisMeta();
+  gm.hasPending = true;
+  gm.pending.activationEpoch = 3;
+  gm.pending.config = gm.config;
+  gm.pending.config.finalitySeconds = 7200;
+  Ledger::Block checkpoint;
+  checkpoint.index = 4;
+  checkpoint.epoch = 2;
+  checkpoint.records = {genesisRenewal(gm)};
+  auto trail = AuthorityTrail::fromStartingBlock(checkpoint);
+  ASSERT_TRUE(trail.isOk()) << trail.error().message;
+  EXPECT_EQ(trail.value().config().finalitySeconds, gm.config.finalitySeconds);
+  ASSERT_TRUE(trail.value().pending().has_value());
+  EXPECT_EQ(trail.value().pending()->activationEpoch, 3u);
+  ASSERT_TRUE(trail.value().observe(checkpoint).isOk()) << "its own renewal agrees";
+  trail.value().enterEpoch(3);
+  EXPECT_EQ(trail.value().config().finalitySeconds, 7200u) << "in force from its epoch";
+  EXPECT_FALSE(trail.value().pending().has_value());
 }
 
 TEST_F(BlockSyncTest, TheStartingAuthorityCanBeVetted) {

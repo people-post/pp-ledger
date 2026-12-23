@@ -532,7 +532,9 @@ low-priority lane). The records that changed the authority (`T_CONFIG`, `T_BEACO
 by a node that started at a checkpoint, and for a block at or beyond the node's tip. Miners do not
 serve it. A node replays it from a genesis block it trusts (`AuthorityTrail::replayProof`), taking
 each step only if the admin set in force there signed it: an upstream can withhold or reorder steps
-(the replay then misses the starting block's authority or fails), not forge them.
+(the replay then misses the starting block's authority or fails), not forge them. Its `T_CONFIG` steps
+also give the config in force at the block's epoch and any update pending (`AuthorityTrail::config`,
+`AuthorityTrail::pending`); a genesis renewal followed must carry that same config state.
 
 ## RPC
 

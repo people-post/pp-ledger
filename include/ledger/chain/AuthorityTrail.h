@@ -19,8 +19,9 @@ namespace pp::ledger {
  * starting from what a node holds: its network, the certificate in force and the admin set
  * (genesis account wallet).
  *
- * observe() follows each block's authority changes — a config update replacing the admin set, a
- * beacon certificate raising the generation — and takes one only if the admin set in force at
+ * observe() follows each block's authority changes — a config update replacing the admin set (and
+ * its config pending to the next epoch), a beacon certificate raising the generation — and takes one
+ * only if the admin set in force at
  * that point signed it; a genesis renewal must agree with what it followed. The chain of signatures starts at the node's own state, so blocks from an
  * untrusted upstream cannot move the trail to a key the admin set did not certify. verifyTip()
  * then checks a signed tip against the generation in force at the trail's end: the tip's own
@@ -28,14 +29,19 @@ namespace pp::ledger {
  */
 class AuthorityTrail {
 public:
-  AuthorityTrail(std::string networkId, ChainAuthority authority, Client::Wallet admin);
+  /**
+   * From a node's own state: its authority and admin set, the config in force and any update
+   * pending (the network is the config's).
+   */
+  AuthorityTrail(ChainAuthority authority, Client::Wallet admin, BlockChainConfig config,
+                 std::optional<PendingChainConfig> pending);
 
-  /** The authority genesis sets: its certificate and recovery set, its admin set. */
+  /** The authority genesis sets: its certificate and recovery set, its admin set, its config. */
   static chain_tx::Roe<AuthorityTrail> fromGenesis(const Ledger::Block& genesis);
   /**
    * The authority a node with no blocks learns from its first one (beacon-authority ba5b):
-   * genesis (its T_GENESIS) or a checkpoint (its opening genesis renewal). Call observe() on the
-   * same block next, for the rest of its records.
+   * genesis (its T_GENESIS) or a checkpoint (its opening genesis renewal, with the config state it
+   * carries). Call observe() on the same block next, for the rest of its records.
    */
   static chain_tx::Roe<AuthorityTrail> fromStartingBlock(const Ledger::Block& block);
 
@@ -46,7 +52,10 @@ public:
    * ignored. Call enterEpoch(epoch) first.
    */
   chain_tx::Roe<void> observeRecord(const Ledger::Record& record, uint64_t blockId, uint64_t epoch);
-  /** A pending recovery whose epoch has come replaces the admin set (ba7), as the chain does. */
+  /**
+   * A pending recovery whose epoch has come replaces the admin set (ba7), and a pending config
+   * update whose epoch has come is in force, as the chain does.
+   */
   void enterEpoch(uint64_t epoch);
   /** True for the records that change the authority (what an AuthorityProof carries). */
   static bool changesAuthority(const Ledger::Record& record);
@@ -54,7 +63,7 @@ public:
   /**
    * Replay `proof` from `genesis` up to block `upToBlockId` (beacon-authority ba5b): steps in chain
    * order, each signed by the admin set in force at its point. Returns the trail there: the
-   * authority and admin set a checkpoint at that block must carry.
+   * authority, admin set and config state a checkpoint at that block must carry.
    */
   static chain_tx::Roe<AuthorityTrail> replayProof(const Ledger::Block& genesis, const Client::AuthorityProof& proof,
                                                    uint64_t upToBlockId, uint64_t upToEpoch);
@@ -89,6 +98,13 @@ public:
   const BeaconCertificate& beacon() const { return authority_.beacon; }
   const ChainAuthority& authority() const { return authority_; }
   const Client::Wallet& admin() const { return admin_; }
+  /**
+   * The config in force at the last epoch the trail entered (`T_CONFIG` applies at the next epoch
+   * boundary): genesis's, or the latest update whose epoch has come.
+   */
+  const BlockChainConfig& config() const { return config_; }
+  /** An update accepted but not in force yet, with the epoch it applies from (one at a time). */
+  const std::optional<PendingChainConfig>& pending() const { return pending_; }
 
 private:
   chain_tx::Roe<void> verifyAdminSigned(const Ledger::Record& record) const;
@@ -100,6 +116,8 @@ private:
   std::string networkId_;
   ChainAuthority authority_;
   Client::Wallet admin_;
+  BlockChainConfig config_;
+  std::optional<PendingChainConfig> pending_;
   std::optional<BeaconCertificate> seen_;
   /** Block of the last certificate followed: a block holds at most one. */
   std::optional<uint64_t> lastCertificateBlock_;
