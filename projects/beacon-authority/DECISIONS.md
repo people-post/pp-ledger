@@ -941,9 +941,9 @@ now: larger, and the nodes that matter most already hold the old chain. Only the
 ## B038 — A held rotation certificate is bounded by the lowest tip of its generation
 
 **Date:** 2026-12-23
-**Status:** Proposed. Changes what nodes follow and serve: a node release on each network. Adds a node state file and a
-`STATUS` key, both holding the existing `SignedTip` bytes; no record or block format changes. Until it is released
-on a network, no planned rotation there.
+**Status:** Accepted (Hongwei, 2026-12-23). Changes what nodes follow and serve: a node release on each network. Adds a
+node state file and a `STATUS` key, both holding the existing `SignedTip` bytes; no record or block format changes.
+Until it is released on a network, no planned rotation there.
 **Decision:**
 - **The rule.** A node holding a certificate for generation N+1 out of band keeps the lowest tip of N+1 it has
   verified (`networkId` the chain's, `generation` N+1, the signature checked against the certificate's key; the block
@@ -1000,9 +1000,9 @@ on a network, no planned rotation there.
 ## B039 — At one generation, a cutover certificate replaces one without
 
 **Date:** 2026-12-23
-**Status:** Proposed. Changes what nodes keep: a node release on each network; no format change. Not a consensus
-rule: old and new builds accept the same blocks and differ only in what they hold before the commit, so a mixed
-network is safe.
+**Status:** Accepted (Hongwei, 2026-12-23). Changes what nodes keep: a node release on each network; no format change.
+Not a consensus rule: old and new builds accept the same blocks and differ only in what they hold before the commit, so
+a mixed network is safe.
 **Decision:** A node holding a certificate for generation N+1 with no cutover, offered another valid one for N+1
 **with** a cutover, keeps the new one (a replacement: written to `data/beacon-cert.dat`, logged, forwarded like a
 newer one). Every other second certificate for a held generation stays refused as today (the first stays): one
@@ -1025,8 +1025,8 @@ during a rotation waits for the rotation to commit.
 ## B040 — A config update cannot change the network id
 
 **Date:** 2026-12-23
-**Status:** Proposed. A consensus rule (validation): a node release on each network; activation is the open choice
-below.
+**Status:** Accepted (Hongwei, 2026-12-23), with option 1 for activation (at every height, in a node release). A
+consensus rule (validation): a node release on each network.
 **Decision:** `T_CONFIG` refuses a config whose `networkId` differs from the one in force, as it does for the genesis
 time, the slot duration and slots per epoch (`validateConfigChange`). A network that needs another id is a new network
 (re-genesis, [B030](#b030--re-genesis-a-new-network-that-imports-the-old-state-checked-against-its-state-root)).
@@ -1036,7 +1036,7 @@ time, the slot duration and slots per epoch (`validateConfigChange`). A network 
   The rule keeps them one id, as the network card and every signature assume. A later admin record could not verify
   under both ids, so a working network holds no such update, and the rule refuses nothing one holds.
 - **Activation: two options.**
-  1. **At every height, in a node release** (recommended). Costs a running network the release it takes anyway and
+  1. **At every height, in a node release** (chosen). Costs a running network the release it takes anyway and
      one check before it (below); no epoch to schedule, no new mechanism. While a network is mixed, old and new nodes
      differ on one record only the admin quorum signs; no `T_CONFIG` is sent in that window (below).
   2. **As the first rule switched on by rule activation** (release R3, not started), or with the next consensus
