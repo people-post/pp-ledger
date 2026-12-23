@@ -429,7 +429,8 @@ seal a normal block with empty `records` if:
 (`heartbeatSlots == 0` disables). Default at beacon `--init` when the field is
 omitted: about 5 minutes of slots, `⌈300 / slotDuration⌉` and at most `slotsPerEpoch` (43 at 7 s;
 projects/finality FN011), so on a quiet chain a payment turns final for a client that checks
-within a heartbeat of its `finalAt`. Networks made before it keep theirs until a `T_CONFIG` moves it.
+within a heartbeat of its `finalAt`. Networks made before it keep theirs until a `T_CONFIG` moves it
+(`pp-client op config-set --heartbeat-slots N`, [OPERATION_FILE.md § Config updates](OPERATION_FILE.md#config-updates)).
 
 No special record type; fees are zero for the empty body. A **due miner**'s empty
 block is admitted whatever the lag ([Miner registration and liveness](#miner-registration-and-liveness)).

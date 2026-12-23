@@ -55,7 +55,9 @@ new network's accounts are exactly the old network's at block *H*.
 
 ## Operators of relays and miners
 
-Each starts a **fresh node** for the new network and keeps the old work directory, stopped:
+Each starts a **fresh node** for the new network and keeps the old work directory, stopped. The fresh node runs the
+build that made the new genesis, or a later one, never an older one: the genesis writes that build's default program
+parameters ([RELEASE.md § Networks and formats](RELEASE.md#networks-and-formats)).
 
 1. **Check it by hand** (optional, also for anyone holding the old chain):
    `pp-client --host <new relay> check-predecessor -d <old work dir>` — block 0 of the new network

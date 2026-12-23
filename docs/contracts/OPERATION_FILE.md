@@ -37,6 +37,7 @@ UTF-8 JSON, one object. Byte strings are base64 (RFC 4648, with padding), except
 | `signatures` | array | Base64 ML-DSA-65 signatures of `record` collected, in any order |
 | `moreRecords` | array | A `genesis`'s (§ Genesis): block 0's further records; a `batch`'s (§ Batch): its other transfers. Each `{type, data, signatures}` |
 | `program` | integer | A `program-call`'s only, optional: the program the creator says the account runs (§ Programs). Not signed |
+| `configBefore` | base64 | A `config-update`'s only, optional: the packed config it replaces, as its creator says they read it (§ Config updates). Not signed, and not checked by `op show` |
 | `notes` | string | The creator's free text |
 | `createdAt` | integer | Unix seconds when the operation was made |
 
@@ -122,6 +123,31 @@ Block 0 signed offline: the genesis keys never reach the beacon host.
   record's signatures as it would those of a key-signed genesis.
 - A re-genesis (`--import-state`) is still signed with `--genesis-key` on the beacon host.
 
+## Config updates
+
+A `config-update` carries the whole config, and the admin keys sign all of it, so where "the rest as in force"
+comes from matters: a node that served a changed fee or issuance limit beside the setting asked for would have the
+admins sign it. `op config-set` and `op programs-on` therefore read it only under a tip checked from block 0, as a
+wallet does, never on a node's word:
+
+- **`--genesis-hash` is required:** block 0's hash, as the admins know it. The node's block 0 must match.
+- **What is read:** the config in force, the admin keys and the authority come from the authority trail under the
+  signed tip (`verify::authorityAt`, `verifyTip`). The genesis account's balances come from its proof under that tip.
+  Its attachment is taken as the node has it, but only if it matches the proof's hash. The signers are the admin keys
+  as checked, unless `--signer-key` names them.
+- **One at a time:** with an update pending, both refuse to make another (the chain would refuse it anyway).
+- **What signers see:** `op show` lists every setting the update signs, always, and also the admin keys and the
+  genesis account's attachment that it replaces. A baseline only marks what differs, old → new `[changed]`, and the
+  output names it under "Compared against":
+  - **The file's `configBefore`:** the config its creator read, carried unsigned. It is the creator's word, not
+    checked by `op show`, and it holds no keys or attachment, so those show as "not compared".
+  - **The signer's own read:** `op show FILE --genesis-hash H` with a node (`-b`/`--host`) reads the config, admin
+    keys and attachment in force exactly as `op config-set` does (under a tip checked from block 0), and compares the
+    update with that instead of the file.
+
+  Sign after you have seen it against a node of your own. A change the creator left out of the file's comparison
+  still shows its signed value in the full list, and your own read marks it.
+
 ## Programs
 
 Program accounts ([WIRE_SCHEMA § Programs](WIRE_SCHEMA.md#programs-records-24-and-25)) are made and called by the
@@ -135,7 +161,7 @@ account that pays.
   its method number and the size of its arguments.
 - **Submit.** `op submit` reads the account's program from the node and refuses a call whose `program` names another,
   before anything is sent.
-- **Switching on.** `op programs-on` makes the `config-update` the admin keys sign; it takes effect at the next epoch
+- **Switching on.** `op programs-on` makes the `config-update` the admin keys sign (§ Config updates); it takes effect at the next epoch
   start, as every config change. No network people use switches a program on before the programs project's phases pg5
   and pg6 are built (the L1 smoke's throwaway chain does, to test them): the programs built so far predate its settlement rules
   ([PHASES](../../projects/programs/PHASES.md), pg8).
@@ -214,10 +240,11 @@ account id or a public key, or `hold:PAYER:PAYEE:EXPIRY_SLOT`):
 | `op withdraw-recovery --account A -f FEE -o FILE` | A's recovery set withdraws the recovery announced: A's keys sign again | Same |
 | `op batch --from A --payments CSV [--meta TEXT] -f FEE -o FILE` | A batch from A: a transfer per CSV line `to,amount[,token]` (`#` comments), each paying FEE and carrying TEXT | When not given `--network-id` and `--signer-key` |
 | `op wrap TX-FILE -o FILE` | An operation of a record made by `mk-beacon-cert`, `mk-recovery`, `mk-tx`, … (its signatures dropped) | Same; a recovery always needs `--signer-key` |
-| `op show FILE` | What it does, its deadline, who signed (key fingerprints), whether complete | No |
+| `op show FILE [--genesis-hash H]` | What it does, its deadline, who signed (key fingerprints), whether complete; a config update against the config in force read from a node with `--genesis-hash` (§ Config updates) | Only with `--genesis-hash` |
 | `op sign FILE -k KEY [-o OUT]` | Add a signature (replaces FILE unless `-o`) | No |
 | `op merge FILE… -o OUT [--force]` | Merge signed copies (`--force` replaces OUT) | No |
-| `op programs-on --program NAME\|ID… -o FILE` | A config update switching programs on (`series`, `bond`, `challenge`, `distribution` or an id), the rest of the config as the node has it, signed by the admin keys | Always |
+| `op programs-on --genesis-hash H --program NAME\|ID… -o FILE` | A config update switching programs on (`series`, `bond`, `challenge`, `distribution` or an id), the rest of the config as in force (§ Config updates), signed by the admin keys | Always |
+| `op config-set --genesis-hash H --heartbeat-slots N -o FILE` | A config update changing the settings named (`--heartbeat-slots`: slots of lag before an empty block is due, at most an epoch), the rest of the config as in force (§ Config updates), signed by the admin keys | Always |
 | `op submit FILE` | Submit a complete operation (`-b --host <relay or beacon>`); a batch transfer by transfer, reporting any refused; not a genesis (§ Genesis); a `program-call` only when the account runs the program the file names | Yes |
 
 Creators take `--valid-for SECONDS` (default 86400; the window opens a minute before now),

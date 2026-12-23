@@ -12,6 +12,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <set>
 
 using namespace pp;
@@ -307,12 +309,12 @@ TEST(OperationTest, AGenesisIsSignedRecordByRecordAndMerged) {
   for (const auto& [label, value] : s.value().lines) {
     reserve = reserve || (label == "Reserve" && value.rfind("1,000,000; keys 1 of 1:", 0) == 0);
     kept = kept || (label == "Commitments a series keeps, most" && value == "30");
-    unknown =
-        unknown || (label == "Params, program " + std::to_string(program::BuiltIn::SERIES + 100) && value == "3 bytes");
+    unknown = unknown || (label == "Params, program " + std::to_string(program::BuiltIn::SERIES + 100) &&
+                          value.rfind("3 bytes, sha256 ", 0) == 0);
   }
   EXPECT_TRUE(reserve);
   EXPECT_TRUE(kept) << "a program describes its own parameters";
-  EXPECT_TRUE(unknown) << "bytes no program here reads show as their size";
+  EXPECT_TRUE(unknown) << "bytes no program here reads show as their size and hash";
 }
 
 TEST(OperationTest, MoreRecordsAreAGenesissAccountsOrABatchsTransfers) {
@@ -626,6 +628,138 @@ TEST(OperationTest, AConfigUpdateIsTheGenesisAccounts) {
   ASSERT_TRUE(update) << update.error().message;
   EXPECT_EQ(update.value().kind, Kind::ConfigUpdate);
   EXPECT_FALSE(configUpdate(common(keys, 2, AccountIds::ID_RESERVE), next)) << "signed by the admin keys";
+}
+
+/** The value of the line labelled `label`; empty when there is none. */
+std::string lineOf(const Summary& summary, const std::string& label) {
+  for (const auto& [l, value] : summary.lines) {
+    if (l == label) {
+      return value;
+    }
+  }
+  return {};
+}
+
+// The config an update replaces rides unsigned beside it: every signed setting is listed, each changed one old → new,
+// and whose baseline it is said.
+TEST(OperationTest, AConfigUpdateShowsEverySettingAndWhatChangesAgainstTheConfigItReplaces) {
+  Keys keys(3);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.heartbeatSlots = 43;
+  BlockChainConfig before = next.config;
+  before.heartbeatSlots = 60;
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, before);
+  ASSERT_TRUE(update) << update.error().message;
+  const std::string signedBytes = signingMessage(update.value());
+
+  auto back = fromJson(toJson(update.value()));
+  ASSERT_TRUE(back) << back.error().message;
+  EXPECT_EQ(back.value().configBefore, update.value().configBefore);
+  EXPECT_EQ(signingMessage(back.value()), signedBytes) << "not signed: the record is the same";
+
+  auto shown = summarize(back.value());
+  ASSERT_TRUE(shown) << shown.error().message;
+  EXPECT_EQ(lineOf(shown.value(), "Heartbeat slots"), "60 → 43  [changed]");
+  EXPECT_FALSE(lineOf(shown.value(), "Block bytes").empty()) << "unchanged and listed: every signed setting";
+  EXPECT_EQ(lineOf(shown.value(), "Settings changed"), "1");
+  EXPECT_NE(lineOf(shown.value(), "Compared against").find("not signed, not checked here"), std::string::npos);
+  EXPECT_NE(lineOf(shown.value(), "Admin keys").find("(not compared)"), std::string::npos);
+
+  // Without it, the whole config, compared with nothing; on another kind, or not a config, the file is refused.
+  auto whole = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(whole);
+  EXPECT_TRUE(whole.value().configBefore.empty());
+  auto all = summarize(whole.value());
+  ASSERT_TRUE(all);
+  EXPECT_EQ(all.value().lines.size(), shown.value().lines.size() - 1) << "the same lines, less the count";
+  EXPECT_NE(lineOf(all.value(), "Compared against").find("nothing"), std::string::npos);
+  Operation transferWithIt = transfer(common(keys, 2, 1u << 30), (1u << 30) + 1, 1, 1).value();
+  transferWithIt.configBefore = update.value().configBefore;
+  EXPECT_FALSE(fromJson(toJson(transferWithIt))) << "only a config update names the config it replaces";
+  Operation notAConfig = update.value();
+  notAConfig.configBefore = "not a config";
+  EXPECT_FALSE(fromJson(toJson(notAConfig)));
+}
+
+// From review: a creator who changes a second setting and writes a configBefore already carrying it cannot hide it:
+// the signed value is listed (unmarked against the file's word), and a signer's own read marks it.
+TEST(OperationTest, AConfigBeforeThatHidesAChangeDoesNotHideTheSignedValue) {
+  Keys keys(3);
+  GenesisAccountMeta inForce;
+  inForce.config.networkId = "test-net";
+  inForce.config.heartbeatSlots = 60;
+  inForce.config.newAccountFee = 5;
+  inForce.genesis.wallet.publicKeys = keys.publicKeys();
+  inForce.genesis.wallet.minSignatures = 2;
+  inForce.genesis.meta = "attachment";
+  GenesisAccountMeta next = inForce;
+  next.config.heartbeatSlots = 43;
+  next.config.newAccountFee = 5'000'000; // the hidden change
+  BlockChainConfig claimed = next.config;
+  claimed.heartbeatSlots = 60; // the file's configBefore already carries the new fee
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, claimed);
+  ASSERT_TRUE(update) << update.error().message;
+
+  auto fileOnly = summarize(update.value());
+  ASSERT_TRUE(fileOnly);
+  EXPECT_EQ(lineOf(fileOnly.value(), "New account fee"), "5,000,000") << "the signed value, shown";
+  EXPECT_EQ(lineOf(fileOnly.value(), "Settings changed"), "1") << "against the file's word, which is said";
+
+  // The signer's own read of the config in force (op show --genesis-hash with a node): the fee is marked too, and
+  // the admin keys and attachment are compared.
+  next.genesis.wallet.minSignatures = 1;
+  next.genesis.meta = "another attachment";
+  auto rekeyed = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, claimed);
+  ASSERT_TRUE(rekeyed) << rekeyed.error().message;
+  auto checked = summarize(rekeyed.value(), ConfigBaseline{inForce, true, "read by this command"});
+  ASSERT_TRUE(checked) << checked.error().message;
+  EXPECT_EQ(lineOf(checked.value(), "New account fee"), "5 → 5,000,000  [changed]");
+  EXPECT_EQ(lineOf(checked.value(), "Heartbeat slots"), "60 → 43  [changed]");
+  EXPECT_EQ(lineOf(checked.value(), "Settings changed"), "2");
+  EXPECT_EQ(lineOf(checked.value(), "Compared against"), "read by this command") << "its own read, not the file's";
+  EXPECT_NE(lineOf(checked.value(), "Admin keys").find("[changed]"), std::string::npos);
+  EXPECT_NE(lineOf(checked.value(), "Genesis account attachment").find("[changed]"), std::string::npos);
+}
+
+/** Counts the fields a struct's serialize names (ar & a & b …), top level only. */
+struct FieldCount {
+  size_t n = 0;
+  template <typename T>
+  FieldCount& operator&(T&) {
+    ++n;
+    return *this;
+  }
+};
+
+// From review: "every signed setting" rests on describeConfig printing every config field. A field added to the
+// config (or dropped) fails here until describeConfig shows it and the count is updated.
+TEST(OperationTest, EveryConfigFieldIsShown) {
+  BlockChainConfig config;
+  FieldCount top, checkpoint, programs;
+  config.serialize(top);
+  config.checkpoint.serialize(checkpoint);
+  config.programs.serialize(programs);
+  const char* why = "a config field changed: show it in describeConfig (Operation.cpp), then update this count";
+  EXPECT_EQ(top.n, 21u) << why;
+  EXPECT_EQ(checkpoint.n, 2u) << why;
+  EXPECT_EQ(programs.n, 6u) << why;
+
+  // And the ones a config update can't change are shown too: the reader sees all of what is signed.
+  Keys keys(1);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.minerReregisterCooldownEpochs = 7;
+  next.config.programs.params.push_back({999, "opaque"});
+  auto update = configUpdate(common(keys, 1, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update) << update.error().message;
+  auto shown = summarize(update.value());
+  ASSERT_TRUE(shown);
+  EXPECT_EQ(lineOf(shown.value(), "Network"), "test-net");
+  EXPECT_FALSE(lineOf(shown.value(), "Genesis time (Unix seconds)").empty());
+  EXPECT_EQ(lineOf(shown.value(), "Miner re-registration cooldown (epochs)"), "7");
+  EXPECT_NE(lineOf(shown.value(), "Params, program 999").find("6 bytes, sha256 "), std::string::npos)
+      << "bytes no program here reads: a same-size change shows by its hash";
 }
 
 } // namespace

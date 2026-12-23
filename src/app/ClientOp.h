@@ -47,6 +47,7 @@ private:
   CLI::App* merge_{nullptr};
   CLI::App* submit_{nullptr};
   std::string file_;
+  std::string showGenesisHash_; ///< op show: compare a config update with the config in force, read under it
   std::vector<std::string> files_;
   std::string key_;
   std::string output_;
@@ -60,6 +61,8 @@ private:
   Create mint_;
   Create programsOn_;
   std::vector<std::string> programsOn_names_;
+  Create configSet_;
+  std::optional<uint64_t> configSet_heartbeatSlots_;
   Create newAccount_;
   uint64_t accountId_{0};
   std::vector<std::string> accountKeys_;

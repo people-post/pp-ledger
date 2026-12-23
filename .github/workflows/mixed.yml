@@ -1,0 +1,83 @@
+name: Mixed versions
+
+# L-SMOKE-MIXED (docs/ops/TEST_STRATEGY.md): nodes built from an older library tag beside this commit's in one
+# network, in both topologies. Nightly and on dispatch, not on every PR (two builds and two networks); a node release
+# into a running network waits for it to pass (docs/ops/RELEASE.md § Networks and formats).
+on:
+  schedule:
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+    inputs:
+      old_tag:
+        description: The older library tag whose nodes run beside this commit's
+        default: lib-v4.5.0
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mixed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      OLD_TAG: ${{ inputs.old_tag || 'lib-v4.5.0' }}
+    steps:
+      - name: Checkout this commit
+        uses: actions/checkout@v4
+
+      - name: Checkout the older tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.OLD_TAG }}
+          path: old
+
+      - name: Install Linux deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build
+
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: mixed
+          max-size: 2G
+
+      - name: Build this commit
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: BUILD_DIR="$GITHUB_WORKSPACE/build" ./scripts/ci-build.sh --build
+
+      - name: Build ${{ env.OLD_TAG }}
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: BUILD_DIR="$GITHUB_WORKSPACE/old-build" ./old/scripts/ci-build.sh --build
+
+      - name: Topology A (the old beacon and miner1)
+        env:
+          PP_LEDGER_BUILD_DIR: ${{ github.workspace }}/build
+          PP_LEDGER_SMOKE_DIR: ${{ github.workspace }}/smoke-A
+          PP_LEDGER_SMOKE_OLD_BUILD_DIR: ${{ github.workspace }}/old-build
+        run: ./scripts/test/pp_ledger_mixed_smoke.sh A
+
+      - name: Topology B (the old relay and miner1, the beacon upgraded first)
+        if: success() || failure()
+        env:
+          PP_LEDGER_BUILD_DIR: ${{ github.workspace }}/build
+          PP_LEDGER_SMOKE_DIR: ${{ github.workspace }}/smoke-B
+          PP_LEDGER_SMOKE_OLD_BUILD_DIR: ${{ github.workspace }}/old-build
+        run: ./scripts/test/pp_ledger_mixed_smoke.sh B
+
+      - name: Node logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mixed-smoke-logs
+          path: |
+            smoke-*/**/*.log
+            smoke-*/**/config.json
+          retention-days: 7

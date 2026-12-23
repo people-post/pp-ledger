@@ -177,6 +177,17 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   `git merge-base --is-ancestor lib-vX.Y.0 <commit>` says whether that commit carries library `X.Y`. A node built by
   another project reports that project's build; its pin of pp-ledger names the library. The switch waits until
   every node passes. With programs off, nodes of `lib-v4.5.0` and later majors run in one network.
+- **A mixed network is tested first.** Nodes of two libraries in one network is the state every node release on a
+  running network passes through. It is allowed only for a pair of libraries that L-SMOKE-MIXED
+  ([TEST_STRATEGY.md](TEST_STRATEGY.md)) has passed for, in both topologies, on the release's commit. Until it has
+  passed, no network stays mixed longer than the upgrade takes, none across a checkpoint or a genesis renewal (the
+  slot leader makes one at every checkpoint), and no `T_CONFIG` is sent on one.
+- **No node older than the build that made its network's genesis.** A genesis writes its build's default program
+  parameters (`defaultPrograms`), and an older library may not read them: a `lib-v4.5.0` node on a network a later
+  major made refuses the first `T_CONFIG` block ("the bond's parameters are of another version") and stalls. Updates
+  never rewrite them: `op config-set`, `op programs-on` and every genesis renewal carry the config in force byte for
+  byte, so a network keeps the parameters its genesis wrote whichever builds join it later. A re-genesis is a new
+  genesis ([RE_GENESIS.md](RE_GENESIS.md)): every node is upgraded to the build that makes it before, never after.
 - **Once a program is on, its formats change only as a consensus change:** the release reads both versions, and the
   new one is written from a signed epoch. Changed in place, a network's recorded calls would no longer verify on
   replay, its program accounts' storage would be misread, and statements signed in the old form refused.

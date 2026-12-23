@@ -40,6 +40,21 @@ CHECKPOINT_MIN_AGE_SECONDS="${PP_LEDGER_SMOKE_CHECKPOINT_MIN_AGE_SECONDS:-0}"
 : "${PP_LEDGER_SMOKE_DEBUG:=--debug}"
 DEBUG_FLAG="${PP_LEDGER_SMOKE_DEBUG}"
 
+# Mixed versions (L-SMOKE-MIXED): the nodes named in PP_LEDGER_SMOKE_OLD_NODES ("beacon", "relay", "miner1", …,
+# space-separated) run the binaries of another build, PP_LEDGER_SMOKE_OLD_BUILD_DIR; the rest, and pp-client, this one.
+OLD_BUILD_DIR="${PP_LEDGER_SMOKE_OLD_BUILD_DIR:-}"
+OLD_NODES="${PP_LEDGER_SMOKE_OLD_NODES:-}"
+
+# The binary $2 (pp-beacon, pp-relay, pp-miner) that node $1 runs.
+node_bin() {
+  local name=$1 exe=$2
+  if [[ -n "$OLD_BUILD_DIR" && " ${OLD_NODES} " == *" ${name} "* ]]; then
+    echo "$OLD_BUILD_DIR/app/$exe"
+  else
+    echo "$BUILD_DIR/app/$exe"
+  fi
+}
+
 # ---- Fixtures / artifacts / lab keys ----
 
 render_fixture() {
@@ -180,6 +195,8 @@ verify_build() {
   local exe
   for exe in pp-beacon pp-relay pp-miner pp-client; do
     [[ -x "$BUILD_DIR/app/$exe" ]] || die "$exe not found under $BUILD_DIR/app (build first)"
+    [[ -z "$OLD_NODES" || "$exe" == pp-client || -x "$OLD_BUILD_DIR/app/$exe" ]] ||
+      die "$exe not found under PP_LEDGER_SMOKE_OLD_BUILD_DIR/app (${OLD_BUILD_DIR:-unset})"
   done
   if ! command -v python3 &>/dev/null; then
     die "python3 required for key/hex helpers"
@@ -376,7 +393,7 @@ initialize_beacon_with_test_config() {
   local init_output
   if [[ -n "$import_state" ]]; then
     # A re-genesis is signed on the beacon host with the genesis keys.
-    init_output=$("$BUILD_DIR/app/pp-beacon" -d "$beacon_dir" --init "${genesis_args[@]}" \
+    init_output=$("$(node_bin beacon pp-beacon)" -d "$beacon_dir" --init "${genesis_args[@]}" \
       --import-state "$import_state" 2>&1) || {
       echo "$init_output" >&2
       die "beacon --init failed"
@@ -387,7 +404,7 @@ initialize_beacon_with_test_config() {
     local plan_dir="${TEST_DIR}/genesis-op" copies=()
     rm -rf "$plan_dir"
     mkdir -p "$plan_dir"
-    "$BUILD_DIR/app/pp-beacon" -d "$beacon_dir" --plan-genesis "$plan_dir/plan.json" >/dev/null 2>&1 ||
+    "$(node_bin beacon pp-beacon)" -d "$beacon_dir" --plan-genesis "$plan_dir/plan.json" >/dev/null 2>&1 ||
       die "beacon --plan-genesis failed"
     for i in 1 2 3; do
       cp "$plan_dir/plan.json" "$plan_dir/copy${i}.json"
@@ -397,7 +414,7 @@ initialize_beacon_with_test_config() {
     done
     "$BUILD_DIR/app/pp-client" op merge "${copies[@]}" -o "$plan_dir/signed.json" >/dev/null ||
       die "pp-client op merge (genesis) failed"
-    init_output=$("$BUILD_DIR/app/pp-beacon" -d "$beacon_dir" --init --genesis-op "$plan_dir/signed.json" 2>&1) || {
+    init_output=$("$(node_bin beacon pp-beacon)" -d "$beacon_dir" --init --genesis-op "$plan_dir/signed.json" 2>&1) || {
       echo "$init_output" >&2
       die "beacon --init --genesis-op failed"
     }
@@ -557,7 +574,7 @@ wait_until_ready() {
 
 start_beacon() {
   local beacon_dir="${TEST_DIR}/beacon"
-  run_bg_cmd "$beacon_dir/console.log" "$BUILD_DIR/app/pp-beacon" -d "$beacon_dir" ${DEBUG_FLAG}
+  run_bg_cmd "$beacon_dir/console.log" "$(node_bin beacon pp-beacon)" -d "$beacon_dir" ${DEBUG_FLAG}
   save_pid "beacon" $!
   wait_for_listen_multiaddr "$beacon_dir/console.log" "${MULTIADDR_DIR}/beacon" 45 || {
     stop_network
@@ -577,7 +594,7 @@ start_relay() {
   local name=${1:-relay} port=${2:-$RELAY_PORT} upstream=${3:-} more_upstreams=${4:-}
   create_relay_config "$name" "$port" "$upstream" "$more_upstreams"
   local relay_dir="${TEST_DIR}/${name}"
-  run_bg_cmd "$relay_dir/console.log" "$BUILD_DIR/app/pp-relay" -d "$relay_dir" ${DEBUG_FLAG}
+  run_bg_cmd "$relay_dir/console.log" "$(node_bin "$name" pp-relay)" -d "$relay_dir" ${DEBUG_FLAG}
   save_pid "$name" $!
   wait_for_listen_multiaddr "$relay_dir/console.log" "${MULTIADDR_DIR}/${name}" 45 || {
     stop_network
@@ -598,7 +615,7 @@ launch_miner() {
   mkdir -p "$miner_dir"
   [[ -f "$miner_dir/.signature" ]] || touch "$miner_dir/.signature"
   create_miner_config "$miner_id" "$miner_dir" "$miner_port"
-  run_bg_cmd "${miner_dir}/console.log" "$BUILD_DIR/app/pp-miner" -d "$miner_dir" ${DEBUG_FLAG}
+  run_bg_cmd "${miner_dir}/console.log" "$(node_bin "miner${miner_id}" pp-miner)" -d "$miner_dir" ${DEBUG_FLAG}
   save_pid "miner${miner_id}" $!
 }
 
@@ -1191,8 +1208,11 @@ run_programs_scenario() {
     transfer --from "$RESERVE_ACCOUNT_ID" --to "$bob" --amount 30000000 -f 1
 
   # The admin keys switch the five programs on, from the next epoch.
+  local genesis
+  genesis=$(genesis_hash_hex)
+  # The config in force is read under a tip checked from block 0, named here.
   operation_flow programs-on "${key_dir}/genesis1.key" "${key_dir}/genesis2.key" "${key_dir}/genesis3.key" -- \
-    programs-on --program series --program bond --program challenge --program distribution --program vault
+    programs-on --genesis-hash "${genesis#0x}" --program series --program bond --program challenge --program distribution --program vault
   local deadline=$((SECONDS + 90))
   until run_pp_client -b --host "$(relay_multiaddr)" config 2>/dev/null | grep "^Config in force" |
     grep -q "enabled: \[65537, 65538, 65539, 65540, 65541\]"; do
