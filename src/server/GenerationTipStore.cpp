@@ -1,6 +1,8 @@
 #include "server/GenerationTipStore.h"
 #include "server/NodeFile.h"
 
+#include <algorithm>
+
 namespace pp::ledger {
 
 GenerationTipStore::GenerationTipStore(Chain& chain, std::string path) : chain_(chain), path_(std::move(path)) {
@@ -54,10 +56,17 @@ void GenerationTipStore::offerStored(const Client::SignedTip& tip) {
 }
 
 bool GenerationTipStore::note(const Client::SignedTip& tip, const std::string& from) {
+  if (!chain_.getAuthority().has_value()) {
+    return false; // no block yet: nothing to verify it against
+  }
   auto offered = chain_.offerGenerationTip(tip);
   if (!offered) {
-    if (const std::string bytes = tip.ltsToString(); bytes != lastRefused_) {
-      lastRefused_ = bytes;
+    if (const std::string bytes = tip.ltsToString();
+        std::find(refused_.begin(), refused_.end(), bytes) == refused_.end()) {
+      refused_.push_back(bytes);
+      if (refused_.size() > kRefusedKept) {
+        refused_.pop_front();
+      }
       log().warning << "Generation tip from " << from << " not kept: " << offered.error().message;
     }
     return false;

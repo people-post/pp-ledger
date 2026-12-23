@@ -910,6 +910,8 @@ TEST(BeaconServerInitTest, GenerationTipStoreKeepsTheBoundAcrossARestart) {
     tips.retryPending();
     EXPECT_FALSE(empty.generationTip().has_value());
     EXPECT_TRUE(std::filesystem::exists(tipFile));
+    EXPECT_FALSE(tips.note(tipAt(2, 1, key2), "a test")) << "skipped: nothing to verify it against yet";
+    EXPECT_EQ(storedHeight(), std::optional<uint64_t>(5)) << "the stored one stays";
   }
   {
     Chain chain; // restart: the certificate, then the tip, both verified again
