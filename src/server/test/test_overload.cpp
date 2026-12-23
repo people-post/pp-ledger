@@ -217,7 +217,7 @@ struct ReplyProbe : Server {
 };
 
 // A relay checking a transaction itself names its refusal as the beacon does: a used idempotent id (done
-// already), a record never admitted as built, a record the rules refuse at this state. A window not
+// already), bytes it never admits, a record the rules refuse at this state. A window not
 // open yet and the node's own state stay unnamed.
 TEST(OverloadTest, AnAdmissionRefusalIsNamedAlikeOnEveryNode) {
   for (const auto& [code, wire] :

@@ -2442,6 +2442,13 @@ std::optional<std::string> Chain::getBeaconReveal(uint64_t epoch) const {
 }
 
 Chain::Roe<void> Chain::checkAdmission(const Ledger::Record& record, int64_t nowSec, bool verifySignatures) const {
+  // A node holding no chain yet (a relay before it read its genesis) judges no record: its own state,
+  // not the record's (no E_TX_* code, so a TX_ADD answers it unnamed). Past this, the window check's
+  // "config not initialized" (E_TX_VALIDATION) cannot come; a missing authority is E_STATE_INIT where
+  // the signatures are checked, and a certificate's own check is not reached from here.
+  if (!txContext_.optChainConfig.has_value()) {
+    return Error(E_STATE_INIT, "This node holds no chain yet");
+  }
   switch (record.type) {
     case Ledger::T_GENESIS:
     case Ledger::T_RENEWAL:

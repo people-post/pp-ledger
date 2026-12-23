@@ -155,9 +155,11 @@ public:
    */
   static constexpr const uint16_t E_DUPLICATE_ID = 21;
   /**
-   * TX_ADD: the record as built is never admitted, at any state of the chain: it is unreadable, of a
-   * type only a leader or a genesis writes, or its validity window has ended (by the node's clock).
-   * Build a new one; the same bytes are refused again.
+   * TX_ADD: this node never admits these bytes, at any state of the chain: they are unreadable to
+   * this node's build, of a type only a leader or a genesis writes, or the record's validity window
+   * has ended (by the node's clock). A window ended needs a new record. Unreadable is this build's
+   * word: a node of a newer library may read a record an older one cannot, so a record rebuilt alike
+   * is refused alike here (rebuilding at once loops); send it to another node, or check the encoding.
    *
    * The node's word, not a proof: decide on what you can check yourself (the window, the encoding).
    * A node of an older library answers E_SERVER_ERROR here.

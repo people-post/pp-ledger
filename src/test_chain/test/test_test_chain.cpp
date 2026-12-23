@@ -175,7 +175,7 @@ TEST(TestChainTest, ATransactionGoesByTheChainsClockAndItsNetworkIdOnly) {
   EXPECT_TRUE(taken) << taken.error().message;
 }
 
-// A TX_ADD refused by the beacon says why by its code: never admitted as built (E_TX_INVALID), refused
+// A TX_ADD refused by the beacon says why by its code: bytes the node never admits (E_TX_INVALID), refused
 // by the chain's rules at its state (E_TX_REFUSED), done already (E_DUPLICATE_ID). A window not open
 // yet keeps an unnamed refusal: it may open.
 TEST(TestChainTest, ARefusedTransactionIsNamedByWhatItMeans) {

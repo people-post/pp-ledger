@@ -126,8 +126,8 @@ Server::Error Server::admissionRefusal(int32_t code, const std::string& message)
     case chain_err::E_TX_MALFORMED:
     case chain_err::E_TX_TIME_OUTSIDE_WINDOW: // ended: time does not run back
       return Error(E_TX_INVALID, text);
-    case chain_err::E_TX_VALIDATION:
-    case chain_err::E_TX_SIGNATURE: // against the keys the chain holds now: a key change may still come
+    case chain_err::E_TX_VALIDATION: // the rules' catch-all; a node with no chain yet is E_STATE_INIT (checkAdmission)
+    case chain_err::E_TX_SIGNATURE:  // against the keys the chain holds now: a key change may still come
     case chain_err::E_TX_FEE:
     case chain_err::E_TX_AMOUNT:
     case chain_err::E_TX_TYPE:

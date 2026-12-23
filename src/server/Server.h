@@ -44,7 +44,7 @@ public:
   static constexpr int32_t E_ACCOUNT_NOT_FOUND = -5;
   /** A handler's answer: the transaction's idempotent id is used already. Sent as Client::E_DUPLICATE_ID. */
   static constexpr int32_t E_DUPLICATE_ID = -6;
-  /** A handler's answer: the record as built is never admitted. Sent as Client::E_TX_INVALID. */
+  /** A handler's answer: this node never admits these bytes. Sent as Client::E_TX_INVALID. */
   static constexpr int32_t E_TX_INVALID = -7;
   /** A handler's answer: the chain's rules refuse the record at this node's state. Sent as Client::E_TX_REFUSED. */
   static constexpr int32_t E_TX_REFUSED = -8;
@@ -171,8 +171,8 @@ protected:
 
   /**
    * A TX_ADD's admission refusal (chain code `code`), as every node answers it: a used idempotent id
-   * by name (E_DUPLICATE_ID: sent again, already done); a record never admitted as built (unreadable,
-   * not submitted, its window ended: E_TX_INVALID); a record the chain's rules refuse at this state
+   * by name (E_DUPLICATE_ID: sent again, already done); bytes this node never admits (unreadable to
+   * its build, not submitted, the window ended: E_TX_INVALID); a record the chain's rules refuse at this state
    * (signatures, fee, funds, accounts, a program: E_TX_REFUSED); anything else, a window not open
    * yet among them, E_REQUEST.
    */
