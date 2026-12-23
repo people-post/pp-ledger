@@ -64,6 +64,12 @@ pp::Roe<pp::ledger::GenesisAccountMeta> checkedConfigBase(pp::ledger::Client& cl
   if (proof.value().blockId > tip.height) {
     return pp::Error("the genesis account's proof is above the signed tip: ask again");
   }
+  // A node's proof is of its tip state; one far below the tip would have this command fetch every block between.
+  constexpr uint64_t kMostBlocksBelowTip = 64;
+  if (tip.height - proof.value().blockId > kMostBlocksBelowTip) {
+    return pp::Error("the genesis account's proof is of block " + std::to_string(proof.value().blockId) +
+                     ", more than " + std::to_string(kMostBlocksBelowTip) + " below the signed tip: ask again");
+  }
   std::vector<pp::ledger::Ledger::ChainNode> blocks; // the tip's block down to the proof's
   for (uint64_t id = tip.height + 1; id-- > proof.value().blockId;) {
     auto block = client.fetchBlock(id);
@@ -151,8 +157,8 @@ std::string shortHex(const std::string& raw) {
   return hex.size() > 16 ? hex.substr(0, 16) + "…" : hex;
 }
 
-void print(const op::Operation& operation) {
-  auto summary = op::summarize(operation);
+void print(const op::Operation& operation, const std::optional<op::ConfigBaseline>& against = std::nullopt) {
+  auto summary = op::summarize(operation, against);
   if (summary) {
     std::cout << summary.value().title << "\n";
     for (const auto& [label, value] : summary.value().lines) {
@@ -253,6 +259,9 @@ OpCommands::OpCommands(CLI::App& app) {
 
   show_ = op_->add_subcommand("show", "Show what an operation does, who signed it, and whether it is complete");
   show_->add_option("file", file_, "Operation file")->required();
+  show_->add_option("--genesis-hash", showGenesisHash_,
+                    "A config update: show it against the config in force, read from a node (-b/--host) under a tip "
+                    "checked from this block 0 hash (hex)");
 
   sign_ = op_->add_subcommand("sign", "Sign an operation (with one of its signers' keys)");
   sign_->add_option("file", file_, "Operation file")->required();
@@ -416,7 +425,7 @@ bool OpCommands::isSubmit() const {
 }
 
 bool OpCommands::needsNode() const {
-  if (submit_->parsed()) {
+  if (submit_->parsed() || (show_->parsed() && !showGenesisHash_.empty())) {
     return true;
   }
   const Create* create = parsedCreate();
@@ -432,7 +441,28 @@ int OpCommands::run(pp::ledger::Client* client) {
     if (!operation) {
       return fail(operation.error().message);
     }
-    print(operation.value());
+    if (showGenesisHash_.empty()) {
+      print(operation.value());
+      return 0;
+    }
+    // The signer's own check: the config in force as this command reads it, never the file's word.
+    if (operation.value().kind != op::Kind::ConfigUpdate) {
+      return fail("--genesis-hash compares a config update; this is " + op::kindName(operation.value().kind));
+    }
+    const std::string genesisHash = pp::ledger::utl::hexDecode(showGenesisHash_);
+    if (genesisHash.size() != 32) {
+      return fail("--genesis-hash: not a 32-byte hex hash");
+    }
+    if (!operation.value().genesisHash.empty() && operation.value().genesisHash != genesisHash) {
+      return fail("the operation names another genesis (" + shortHex(operation.value().genesisHash) + ")");
+    }
+    auto inForce = checkedConfigBase(*client, genesisHash);
+    if (!inForce) {
+      return fail("the config in force: " + inForce.error().message);
+    }
+    print(operation.value(), op::ConfigBaseline{inForce.value(), true,
+                                                "the config, admin keys and attachment in force, read by this command "
+                                                "under a tip checked from block 0"});
     return 0;
   }
 

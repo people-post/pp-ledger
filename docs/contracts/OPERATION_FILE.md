@@ -37,7 +37,7 @@ UTF-8 JSON, one object. Byte strings are base64 (RFC 4648, with padding), except
 | `signatures` | array | Base64 ML-DSA-65 signatures of `record` collected, in any order |
 | `moreRecords` | array | A `genesis`'s (§ Genesis): block 0's further records; a `batch`'s (§ Batch): its other transfers. Each `{type, data, signatures}` |
 | `program` | integer | A `program-call`'s only, optional: the program the creator says the account runs (§ Programs). Not signed |
-| `configBefore` | base64 | A `config-update`'s only, optional: the packed config it replaces, as its creator read it under a checked tip (§ Config updates). Not signed |
+| `configBefore` | base64 | A `config-update`'s only, optional: the packed config it replaces, as its creator says they read it (§ Config updates). Not signed, and not checked by `op show` |
 | `notes` | string | The creator's free text |
 | `createdAt` | integer | Unix seconds when the operation was made |
 
@@ -136,9 +136,17 @@ wallet does, never on a node's word:
   Its attachment is taken as the node has it, but only if it matches the proof's hash. The signers are the admin keys
   as checked, unless `--signer-key` names them.
 - **One at a time:** with an update pending, both refuse to make another (the chain would refuse it anyway).
-- **What signers see:** the file carries the config it replaces (`configBefore`), and `op show` lists only the
-  settings that change, old → new, then the count of the rest, as in force. `configBefore` is the creator's
-  reading, not signed: a signer who doubts it runs the same command against a node of their own and compares.
+- **What signers see:** `op show` lists every setting the update signs, always, and also the admin keys and the
+  genesis account's attachment that it replaces. A baseline only marks what differs, old → new `[changed]`, and the
+  output names it under "Compared against":
+  - **The file's `configBefore`:** the config its creator read, carried unsigned. It is the creator's word, not
+    checked by `op show`, and it holds no keys or attachment, so those show as "not compared".
+  - **The signer's own read:** `op show FILE --genesis-hash H` with a node (`-b`/`--host`) reads the config, admin
+    keys and attachment in force exactly as `op config-set` does (under a tip checked from block 0), and compares the
+    update with that instead of the file.
+
+  Sign after you have seen it against a node of your own. A change the creator left out of the file's comparison
+  still shows its signed value in the full list, and your own read marks it.
 
 ## Programs
 
@@ -232,7 +240,7 @@ account id or a public key, or `hold:PAYER:PAYEE:EXPIRY_SLOT`):
 | `op withdraw-recovery --account A -f FEE -o FILE` | A's recovery set withdraws the recovery announced: A's keys sign again | Same |
 | `op batch --from A --payments CSV [--meta TEXT] -f FEE -o FILE` | A batch from A: a transfer per CSV line `to,amount[,token]` (`#` comments), each paying FEE and carrying TEXT | When not given `--network-id` and `--signer-key` |
 | `op wrap TX-FILE -o FILE` | An operation of a record made by `mk-beacon-cert`, `mk-recovery`, `mk-tx`, … (its signatures dropped) | Same; a recovery always needs `--signer-key` |
-| `op show FILE` | What it does, its deadline, who signed (key fingerprints), whether complete | No |
+| `op show FILE [--genesis-hash H]` | What it does, its deadline, who signed (key fingerprints), whether complete; a config update against the config in force read from a node with `--genesis-hash` (§ Config updates) | Only with `--genesis-hash` |
 | `op sign FILE -k KEY [-o OUT]` | Add a signature (replaces FILE unless `-o`) | No |
 | `op merge FILE… -o OUT [--force]` | Merge signed copies (`--force` replaces OUT) | No |
 | `op programs-on --genesis-hash H --program NAME\|ID… -o FILE` | A config update switching programs on (`series`, `bond`, `challenge`, `distribution` or an id), the rest of the config as in force (§ Config updates), signed by the admin keys | Always |

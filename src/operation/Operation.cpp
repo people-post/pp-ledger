@@ -740,7 +740,7 @@ std::string groupDigits(uint64_t value) {
   return digits;
 }
 
-pp::Roe<Summary> summarize(const Operation& op) {
+pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseline>& against) {
   auto typed = op.record.decode();
   if (!typed) {
     return pp::Error("The record does not decode: " + typed.error().message);
@@ -941,34 +941,66 @@ pp::Roe<Summary> summarize(const Operation& op) {
       if (!meta.ltsFromString(tx.meta)) {
         return pp::Error("The config update does not decode");
       }
-      if (op.configBefore.empty()) {
-        describeConfig(meta.config, s);
-      } else {
-        // Only what changes, old → new, against the config its creator read under a checked tip.
+      // Every setting it signs, always: a baseline only marks what differs from it, so nothing signed can hide.
+      std::optional<ConfigBaseline> base = against;
+      if (!base && !op.configBefore.empty()) {
         auto before = utl::binaryUnpack<BlockChainConfig>(op.configBefore);
         if (!before) {
           return pp::Error("The config it replaces does not decode");
         }
-        Summary was, will;
-        describeConfig(before.value(), was);
-        describeConfig(meta.config, will);
-        size_t unchanged = 0, changed = 0;
+        base = ConfigBaseline{};
+        base->meta.config = before.value();
+        base->whose = "the config its creator gives in the file (configBefore): not signed, not checked here";
+      }
+      Summary will;
+      describeConfig(meta.config, will);
+      if (!base) {
+        s.lines = std::move(will.lines);
+        s.lines.emplace_back("Compared against",
+                             "nothing: run `op show FILE --genesis-hash H` with a node of your own "
+                             "to see it against the config in force");
+      } else {
+        Summary was;
+        describeConfig(base->meta.config, was);
+        size_t changed = 0;
+        auto mark = [&changed](const std::string& old, const std::string& now) {
+          ++changed;
+          return old + " → " + now + "  [changed]";
+        };
         for (const auto& [label, value] : will.lines) {
           auto old = std::find_if(was.lines.begin(), was.lines.end(), [&](const auto& l) { return l.first == label; });
-          if (old != was.lines.end() && old->second == value) {
-            ++unchanged;
+          if (old == was.lines.end()) {
+            s.lines.emplace_back(label, mark("(none)", value));
           } else {
-            s.lines.emplace_back(label, (old == was.lines.end() ? std::string("(none)") : old->second) + " → " + value);
-            ++changed;
+            s.lines.emplace_back(label, old->second == value ? value : mark(old->second, value));
           }
         }
-        if (changed == 0) {
-          s.lines.emplace_back("Changes", "none");
+        for (const auto& [label, value] : was.lines) {
+          if (std::none_of(will.lines.begin(), will.lines.end(), [&](const auto& l) { return l.first == label; })) {
+            s.lines.emplace_back(label, mark(value, "(none)"));
+          }
         }
-        s.lines.emplace_back("Every other setting", "as in force (" + std::to_string(unchanged) +
-                                                        ", read by its creator under a checked tip)");
+        s.lines.emplace_back("Compared against", base->whose);
+        s.lines.emplace_back("Settings changed", std::to_string(changed));
       }
-      s.lines.emplace_back("Admin keys", keysLine(meta.genesis.wallet.publicKeys, meta.genesis.wallet.minSignatures));
+      const auto& wallet = meta.genesis.wallet;
+      std::string keys = keysLine(wallet.publicKeys, wallet.minSignatures);
+      std::string attachment = std::to_string(meta.genesis.meta.size()) + " bytes";
+      if (base && base->full) {
+        const auto& oldWallet = base->meta.genesis.wallet;
+        if (oldWallet.publicKeys != wallet.publicKeys || oldWallet.minSignatures != wallet.minSignatures) {
+          keys = keysLine(oldWallet.publicKeys, oldWallet.minSignatures) + " → " + keys + "  [changed]";
+        }
+        attachment = base->meta.genesis.meta == meta.genesis.meta
+                         ? attachment + ", as in force"
+                         : std::to_string(base->meta.genesis.meta.size()) + " bytes → " + attachment + "  [changed]";
+      } else {
+        keys += " (not compared)";
+        attachment += " (not compared)";
+      }
+      // A config update replaces the admin keys and the genesis account's attachment too, not only the config.
+      s.lines.emplace_back("Admin keys", keys);
+      s.lines.emplace_back("Genesis account attachment", attachment);
       break;
     }
     case Kind::BeaconCertificate: {

@@ -162,7 +162,22 @@ struct Summary {
   int64_t validUntil{0};
 };
 
-pp::Roe<Summary> summarize(const Operation& op);
+/**
+ * What a config update is shown against: a genesis meta in force as someone read it, and whose reading that is.
+ * `full`: the admin keys and the genesis account's attachment were read too (a checked read); else the config only
+ * (a file's configBefore).
+ */
+struct ConfigBaseline {
+  GenesisAccountMeta meta;
+  bool full{false};
+  std::string whose;
+};
+
+/**
+ * A config update lists every setting it signs, always; against a baseline (`against`, else the file's configBefore)
+ * each line that differs shows old → new, and the summary says whose baseline it is.
+ */
+pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseline>& against = std::nullopt);
 
 /** An amount as people read it: digits grouped by thousands ("1,000,000"). */
 std::string groupDigits(uint64_t value);

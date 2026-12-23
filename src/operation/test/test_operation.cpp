@@ -630,8 +630,19 @@ TEST(OperationTest, AConfigUpdateIsTheGenesisAccounts) {
   EXPECT_FALSE(configUpdate(common(keys, 2, AccountIds::ID_RESERVE), next)) << "signed by the admin keys";
 }
 
-// The config an update replaces rides unsigned beside it: a signer sees each changed setting, old → new.
-TEST(OperationTest, AConfigUpdateShowsWhatChangesAgainstTheConfigItReplaces) {
+/** The value of the line labelled `label`; empty when there is none. */
+std::string lineOf(const Summary& summary, const std::string& label) {
+  for (const auto& [l, value] : summary.lines) {
+    if (l == label) {
+      return value;
+    }
+  }
+  return {};
+}
+
+// The config an update replaces rides unsigned beside it: every signed setting is listed, each changed one old → new,
+// and whose baseline it is said.
+TEST(OperationTest, AConfigUpdateShowsEverySettingAndWhatChangesAgainstTheConfigItReplaces) {
   Keys keys(3);
   GenesisAccountMeta next;
   next.config.networkId = "test-net";
@@ -649,33 +660,66 @@ TEST(OperationTest, AConfigUpdateShowsWhatChangesAgainstTheConfigItReplaces) {
 
   auto shown = summarize(back.value());
   ASSERT_TRUE(shown) << shown.error().message;
-  std::vector<std::string> labels;
-  for (const auto& [label, value] : shown.value().lines) {
-    labels.push_back(label);
-    if (label == "Heartbeat slots") {
-      EXPECT_EQ(value, "60 → 43");
-    }
-  }
-  auto at = std::find(labels.begin(), labels.end(), "Heartbeat slots");
-  ASSERT_NE(at, labels.end());
-  ASSERT_GE(labels.end() - at, 3);
-  EXPECT_EQ(*(at + 1), "Every other setting") << "only what changes, then the rest counted";
-  EXPECT_EQ(*(at + 2), "Admin keys");
-  EXPECT_EQ(std::count(labels.begin(), labels.end(), "Block bytes"), 0) << "unchanged: not listed";
+  EXPECT_EQ(lineOf(shown.value(), "Heartbeat slots"), "60 → 43  [changed]");
+  EXPECT_FALSE(lineOf(shown.value(), "Block bytes").empty()) << "unchanged and listed: every signed setting";
+  EXPECT_EQ(lineOf(shown.value(), "Settings changed"), "1");
+  EXPECT_NE(lineOf(shown.value(), "Compared against").find("not signed, not checked here"), std::string::npos);
+  EXPECT_NE(lineOf(shown.value(), "Admin keys").find("(not compared)"), std::string::npos);
 
-  // Without it, the whole config as before; on another kind, or not a config, the file is refused.
+  // Without it, the whole config, compared with nothing; on another kind, or not a config, the file is refused.
   auto whole = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
   ASSERT_TRUE(whole);
   EXPECT_TRUE(whole.value().configBefore.empty());
   auto all = summarize(whole.value());
   ASSERT_TRUE(all);
-  EXPECT_GT(all.value().lines.size(), 10u);
+  EXPECT_EQ(all.value().lines.size(), shown.value().lines.size() - 1) << "the same lines, less the count";
+  EXPECT_NE(lineOf(all.value(), "Compared against").find("nothing"), std::string::npos);
   Operation transferWithIt = transfer(common(keys, 2, 1u << 30), (1u << 30) + 1, 1, 1).value();
   transferWithIt.configBefore = update.value().configBefore;
   EXPECT_FALSE(fromJson(toJson(transferWithIt))) << "only a config update names the config it replaces";
   Operation notAConfig = update.value();
   notAConfig.configBefore = "not a config";
   EXPECT_FALSE(fromJson(toJson(notAConfig)));
+}
+
+// From review: a creator who changes a second setting and writes a configBefore already carrying it cannot hide it:
+// the signed value is listed (unmarked against the file's word), and a signer's own read marks it.
+TEST(OperationTest, AConfigBeforeThatHidesAChangeDoesNotHideTheSignedValue) {
+  Keys keys(3);
+  GenesisAccountMeta inForce;
+  inForce.config.networkId = "test-net";
+  inForce.config.heartbeatSlots = 60;
+  inForce.config.newAccountFee = 5;
+  inForce.genesis.wallet.publicKeys = keys.publicKeys();
+  inForce.genesis.wallet.minSignatures = 2;
+  inForce.genesis.meta = "attachment";
+  GenesisAccountMeta next = inForce;
+  next.config.heartbeatSlots = 43;
+  next.config.newAccountFee = 5'000'000; // the hidden change
+  BlockChainConfig claimed = next.config;
+  claimed.heartbeatSlots = 60; // the file's configBefore already carries the new fee
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, claimed);
+  ASSERT_TRUE(update) << update.error().message;
+
+  auto fileOnly = summarize(update.value());
+  ASSERT_TRUE(fileOnly);
+  EXPECT_EQ(lineOf(fileOnly.value(), "New account fee"), "5,000,000") << "the signed value, shown";
+  EXPECT_EQ(lineOf(fileOnly.value(), "Settings changed"), "1") << "against the file's word, which is said";
+
+  // The signer's own read of the config in force (op show --genesis-hash with a node): the fee is marked too, and
+  // the admin keys and attachment are compared.
+  next.genesis.wallet.minSignatures = 1;
+  next.genesis.meta = "another attachment";
+  auto rekeyed = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, claimed);
+  ASSERT_TRUE(rekeyed) << rekeyed.error().message;
+  auto checked = summarize(rekeyed.value(), ConfigBaseline{inForce, true, "read by this command"});
+  ASSERT_TRUE(checked) << checked.error().message;
+  EXPECT_EQ(lineOf(checked.value(), "New account fee"), "5 → 5,000,000  [changed]");
+  EXPECT_EQ(lineOf(checked.value(), "Heartbeat slots"), "60 → 43  [changed]");
+  EXPECT_EQ(lineOf(checked.value(), "Settings changed"), "2");
+  EXPECT_EQ(lineOf(checked.value(), "Compared against"), "read by this command") << "its own read, not the file's";
+  EXPECT_NE(lineOf(checked.value(), "Admin keys").find("[changed]"), std::string::npos);
+  EXPECT_NE(lineOf(checked.value(), "Genesis account attachment").find("[changed]"), std::string::npos);
 }
 
 } // namespace

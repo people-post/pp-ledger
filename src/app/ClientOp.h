@@ -47,6 +47,7 @@ private:
   CLI::App* merge_{nullptr};
   CLI::App* submit_{nullptr};
   std::string file_;
+  std::string showGenesisHash_; ///< op show: compare a config update with the config in force, read under it
   std::vector<std::string> files_;
   std::string key_;
   std::string output_;
