@@ -116,7 +116,8 @@ verified-account`: kept, for a one-off check from a node one does not run).
 **Status:** Proposed (2026-12-23); accepted on review, as it changes nothing the chain does.
 **Decision:** `verify::finalUnderTip(trail, tip, blocks)` (`ledger/chain/ClientVerify.h`) gives the highest of
 `blocks` that `tip` shows final. It checks first, itself, what it reads: the tip by the authority trail
-(`AuthorityTrail::verifyTip`), then the blocks under it (`checkBlocksUnderTip`). A block is final when its `finalAt`
+(`AuthorityTrail::verifyTip`), then the headers under it (their hashes and links; it reads no record, so a caller may
+clear them). A block is final when its `finalAt`
 (FN007) is at or before the start of the tip block's slot, `genesisTime + slot × slotDuration` (slot timing is fixed
 at genesis). The rule is a program's finalized slot (PROGRAMS § 9.3) with the tip's block in place of the one that
 includes the call. A service that does not take its relay at its word credits only at or below that block;
@@ -134,6 +135,10 @@ vouches for.
 epoch by default), or the next record a caller sends. The blocks must reach down to the final one, some 12,000
 headers at a day's bound with a block every slot: a one-shot check (`pp-client`) or a backstop, not something to
 rebuild at every step. A caller that steps often holds the links it checked and probes few blocks.
+With it, two client checks a block's hash alone did not give (from review): `checkBlocksUnderTip` checks each
+block's records against its `txRoot`, since the hash covers the header only and a relay could serve a true header
+with a record left out; and `verify::transfersTo`, the transfers to an account in a checked block, by the filter
+`TRANSFERS_TO` uses, so a client counts what the node lists.
 **Alternatives:** The client's clock against `finalAt` (no node's word, but the clock's); a distance in slots (wrong
 after a lowered bound); a type that marks checked blocks (a larger change to `Client`; the call checking for itself
 is the smallest step to the same end).

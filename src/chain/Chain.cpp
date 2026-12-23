@@ -1,5 +1,6 @@
 #include "chain/Chain.h"
 #include "ledger/chain/Domains.h"
+#include "ledger/chain/ClientVerify.h"
 #include "ledger/chain/AccountPolicy.h"
 #include "chain/BeaconCertTxHandler.h"
 #include "chain/BlockValidation.h"
@@ -582,40 +583,14 @@ Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::Transfe
     if (!read) {
       return Error(E_BLOCK_NOT_FOUND, "Block " + std::to_string(height) + " cannot be read: " + read.error().message);
     }
-    const auto& records = read.value().block.records;
-    std::vector<Client::TransferTo> found;
+    // The filter a client uses too (verify::transfersTo), so both count the same transfers.
+    std::vector<Client::TransferTo> found = verify::transfersTo(read.value(), request.accountId);
     size_t foundBytes = 0;
-    for (size_t i = 0; i < records.size(); ++i) {
-      const auto& record = records[i];
-      Client::TransferTo t;
-      if (record.type == Ledger::T_DEFAULT) {
-        auto tx = utl::binaryUnpack<Ledger::TxDefault>(record.data);
-        if (!tx || tx.value().toWalletId != request.accountId) {
-          continue;
-        }
-        t.tokenId = tx.value().tokenId;
-        t.fromAccountId = tx.value().fromWalletId;
-        t.amount = tx.value().amount;
-        t.fee = tx.value().fee;
-        t.meta = tx.value().meta;
-      } else if (record.type == Ledger::T_NEW_USER) {
-        auto tx = utl::binaryUnpack<Ledger::TxNewUser>(record.data);
-        if (!tx || tx.value().toWalletId != request.accountId) {
-          continue;
-        }
-        t.fromAccountId = tx.value().fromWalletId;
-        t.amount = tx.value().amount;
-        t.fee = tx.value().fee;
-        t.meta = tx.value().meta;
-      } else {
-        continue;
+    for (auto& t : found) {
+      if (out.version < 2) {
+        t.finalAt = 0;
       }
-      t.height = height;
-      t.index = i;
-      t.type = record.type;
-      t.finalAt = out.version >= 2 ? read.value().block.finalAt : 0;
       foundBytes += t.meta.size() + 64;
-      found.push_back(std::move(t));
     }
     if (!out.transfers.empty() && bytes + foundBytes > chain_tx::kMaxBlockBytesCeiling) {
       break;

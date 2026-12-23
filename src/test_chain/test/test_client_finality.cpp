@@ -161,4 +161,61 @@ TEST_F(ClientFinalityTest, ItReadsOnlyWhatItCheckedItself) {
   EXPECT_FALSE(verify::finalUnderTip(r->trail, r->tip, {})) << "no blocks";
 }
 
+TEST_F(ClientFinalityTest, ABlocksRecordsAreTheOnesItsHeaderCommits) {
+  const Ledger::ChainNode block = transferSealed();
+  ASSERT_FALSE(block.block.records.empty());
+  auto r = read();
+  ASSERT_TRUE(r);
+  ASSERT_TRUE(verify::checkBlocksUnderTip(r->tip, r->blocks));
+
+  // The header true, a record left out: the hash still holds, the body no longer does.
+  std::vector<Ledger::ChainNode> leftOut = r->blocks;
+  auto& served = leftOut.at(r->tip.height - block.block.index).block;
+  served.records.pop_back();
+  auto refused = verify::checkBlocksUnderTip(r->tip, leftOut);
+  ASSERT_FALSE(refused) << "a record left out";
+  EXPECT_NE(refused.error().message.find("txRoot"), std::string::npos) << refused.error().message;
+
+  // Every record left out: not taken for a block with none.
+  std::vector<Ledger::ChainNode> emptied = r->blocks;
+  emptied.at(r->tip.height - block.block.index).block.records.clear();
+  EXPECT_FALSE(verify::checkBlocksUnderTip(r->tip, emptied)) << "every record left out";
+
+  // Finality reads headers only: their records cleared, it still answers.
+  std::vector<Ledger::ChainNode> headers = r->blocks;
+  for (auto& node : headers) {
+    node.block.records.clear();
+  }
+  EXPECT_TRUE(verify::finalUnderTip(r->trail, r->tip, headers));
+}
+
+TEST_F(ClientFinalityTest, TheTransfersInACheckedBlockAreTheOnesTheNodeLists) {
+  const Ledger::ChainNode block = transferSealed();
+  const uint64_t to = chain->accounts().at(1).id;
+  auto r = read();
+  ASSERT_TRUE(r);
+  ASSERT_TRUE(verify::checkBlocksUnderTip(r->tip, r->blocks));
+  const auto mine = verify::transfersTo(r->blocks.at(r->tip.height - block.block.index), to);
+  ASSERT_EQ(mine.size(), 1u);
+  EXPECT_EQ(mine[0].amount, 500u);
+  EXPECT_EQ(mine[0].fromAccountId, chain->accounts().at(0).id);
+  EXPECT_EQ(mine[0].height, block.block.index);
+  EXPECT_EQ(mine[0].finalAt, block.block.finalAt);
+  EXPECT_TRUE(verify::transfersTo(r->blocks.at(r->tip.height - block.block.index), to + 12345).empty());
+
+  Client::TransfersToRequest request;
+  request.accountId = to;
+  request.fromHeight = block.block.index;
+  request.throughTip = true;
+  auto listed = client.fetchTransfersTo(request);
+  ASSERT_TRUE(listed) << listed.error().message;
+  ASSERT_EQ(listed.value().transfers.size(), 1u);
+  const auto& theirs = listed.value().transfers[0];
+  EXPECT_EQ(theirs.height, mine[0].height);
+  EXPECT_EQ(theirs.index, mine[0].index);
+  EXPECT_EQ(theirs.amount, mine[0].amount);
+  EXPECT_EQ(theirs.meta, mine[0].meta);
+  EXPECT_EQ(theirs.finalAt, mine[0].finalAt);
+}
+
 } // namespace
