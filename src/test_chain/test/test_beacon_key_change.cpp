@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -86,6 +87,62 @@ protected:
     return block ? block.value() : Ledger::ChainNode{};
   }
 };
+
+// An admin set change committed in a block: the admins in force sign it, the block replaces them at once, and a reader
+// whose proof reaches the block takes the new set there (the one below it, the old). The chain's admin-signed helpers
+// sign with the new keys from then on: a beacon key change goes through. A second change waits for the first's epoch.
+TEST_F(BeaconKeyChangeTest, AnAdminSetChangeMovesTheAdminsAndAReaderFollows) {
+  auto before = client.fetchGenesisMeta();
+  ASSERT_TRUE(before) << before.error().message;
+  const Client::Wallet oldSet = before.value().genesis.wallet;
+
+  auto changed = chain->changeAdminSet();
+  ASSERT_TRUE(changed) << changed.error().message;
+  const uint64_t at = changed.value().block.index;
+  auto after = client.fetchGenesisMeta();
+  ASSERT_TRUE(after) << after.error().message;
+  const Client::Wallet newSet = after.value().genesis.wallet;
+  EXPECT_EQ(newSet.publicKeys.size(), oldSet.publicKeys.size());
+  EXPECT_EQ(newSet.minSignatures, oldSet.minSignatures);
+  for (const auto& key : newSet.publicKeys) {
+    EXPECT_EQ(std::count(oldSet.publicKeys.begin(), oldSet.publicKeys.end(), key), 0) << "a fresh set";
+  }
+
+  auto reached = trailAt(at);
+  ASSERT_TRUE(reached);
+  EXPECT_EQ(reached->admin().publicKeys, newSet.publicKeys) << "the new set from the block that commits it";
+  auto below = trailAt(at - 1);
+  ASSERT_TRUE(below);
+  EXPECT_EQ(below->admin().publicKeys, oldSet.publicKeys);
+
+  EXPECT_FALSE(chain->changeAdminSet()) << "one config update at a time: the first applies from the next epoch";
+  auto rotated = chain->rotateBeacon();
+  ASSERT_TRUE(rotated) << rotated.error().message << " (the certificate signed by the new set)";
+  auto last = trailAt(rotated.value().block.index);
+  ASSERT_TRUE(last);
+  EXPECT_EQ(last->beacon().generation, 2u);
+}
+
+// A second tip at one height, naming another block: with the chain's own, an equivocation a reader halts on.
+TEST_F(BeaconKeyChangeTest, ATipNamingAnotherBlockMakesAnEquivocation) {
+  const TestChain::BeaconKey first = chain->beaconKeys().front();
+  const Client::SignedTip tip = signedTip();
+  auto other = chain->signTip(first, tip.height, std::string(tip.blockHash.size(), 'x'));
+  ASSERT_TRUE(other) << other.error().message;
+  EXPECT_EQ(other.value().height, tip.height);
+  EXPECT_NE(other.value().blockHash, tip.blockHash);
+  EXPECT_TRUE(other.value().verify(first.publicKey));
+  auto evidence = Client::Equivocation::of(tip, other.value());
+  ASSERT_TRUE(evidence.has_value());
+  EXPECT_TRUE(evidence->verify(first.publicKey));
+  auto beyond = chain->signTip(first, tip.height + 5, std::string(tip.blockHash.size(), 'y'));
+  ASSERT_TRUE(beyond) << "a height the chain does not hold";
+
+  auto trail = trailAt(tip.height);
+  ASSERT_TRUE(trail);
+  trail->setEquivocation(*evidence);
+  EXPECT_FALSE(trail->verifyTip(beyond.value())) << "above the equivocation";
+}
 
 // A rotation committed in a block: the beacon signs with the new key from that block on, and a reader whose proof
 // reaches it refuses the old key above it. A proof that stops below it shows generation 1 still in force, so the old

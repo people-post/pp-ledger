@@ -145,9 +145,20 @@ public:
   pp::Roe<Ledger::ChainNode> rotateBeacon();
   /**
    * Block `height`'s tip signed by `key` for its generation, whatever is in force: as a superseded or stolen key signs
-   * one. Nothing checks it; a reader must (AuthorityTrail::verifyTip).
+   * one. Nothing checks it; a reader must (AuthorityTrail::verifyTip). With `blockHash` (raw bytes), that hash at
+   * `height` in place of the chain's block, which need not exist: a second tip at one height, as an equivocation is
+   * made of (Client::Equivocation::of).
    */
-  pp::Roe<Client::SignedTip> signTip(const BeaconKey& key, uint64_t height) const;
+  pp::Roe<Client::SignedTip> signTip(const BeaconKey& key, uint64_t height,
+                                     const std::optional<std::string>& blockHash = std::nullopt) const;
+  /**
+   * An admin set change committed in a block, as the admins replace their keys: a config update signed by the set in
+   * force, naming a fresh set of as many keys with the same threshold. The next block commits it; from there the
+   * helpers that sign as the admins (certifyNextBeacon, rotateBeacon, sendConfigUpdate) sign with the new keys, and a
+   * reader takes the new set from that block (AuthorityTrail, AUTHORITY_PROOF). Refused while another config update
+   * is pending (one at a time). Returns the block.
+   */
+  pp::Roe<Ledger::ChainNode> changeAdminSet();
   /**
    * A config update the admin set signs, sent to the beacon as is: `change` edits the config in force. Nothing here
    * checks what it changes, so the test sees the chain's own answer; step() seals it.

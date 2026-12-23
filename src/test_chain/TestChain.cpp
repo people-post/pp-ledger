@@ -533,16 +533,21 @@ struct TestChain::Impl {
     return block;
   }
 
-  pp::Roe<Client::SignedTip> signTip(const BeaconKey& key, uint64_t height) const {
-    auto block = miner->readBlock(height);
-    if (!block) {
-      return failed("block " + std::to_string(height), block.error().message);
-    }
+  pp::Roe<Client::SignedTip> signTip(const BeaconKey& key, uint64_t height,
+                                     const std::optional<std::string>& blockHash) const {
     Client::SignedTip tip;
+    if (blockHash) {
+      tip.blockHash = *blockHash;
+    } else {
+      auto block = miner->readBlock(height);
+      if (!block) {
+        return failed("block " + std::to_string(height), block.error().message);
+      }
+      tip.blockHash = block.value().hash;
+    }
     tip.networkId = options.networkId;
     tip.generation = key.generation;
     tip.height = height;
-    tip.blockHash = block.value().hash;
     auto signature = utl::mlDsaSign(key.privateKey, tip.signingMessage());
     if (!signature) {
       return failed("the tip", signature.error().message);
@@ -581,6 +586,37 @@ struct TestChain::Impl {
       record.signatures.push_back(signature.value());
     }
     return send("the config", record);
+  }
+
+  pp::Roe<Ledger::ChainNode> changeAdminSet() {
+    std::vector<utl::MlDsaKeyPair> next;
+    for (size_t i = 0; i < adminKeys.size(); ++i) {
+      auto key = newKey();
+      if (!key) {
+        return key.error();
+      }
+      next.push_back(key.value());
+    }
+    auto sent = sendConfigUpdate([&next](GenesisAccountMeta& meta) {
+      meta.genesis.wallet.publicKeys.clear();
+      for (const auto& key : next) {
+        meta.genesis.wallet.publicKeys.push_back(key.publicKey);
+      }
+    });
+    if (!sent) {
+      return sent.error();
+    }
+    auto block = step();
+    if (!block) {
+      return block.error();
+    }
+    const auto& records = block.value().block.records;
+    if (std::none_of(records.begin(), records.end(),
+                     [](const Ledger::Record& r) { return r.type == Ledger::T_CONFIG; })) {
+      return failed("block " + std::to_string(block.value().block.index), "does not commit the admin set change");
+    }
+    adminKeys = std::move(next);
+    return block;
   }
 
   /** Every built-in program on from the next epoch, by a config update the admin key signs. */
@@ -687,8 +723,13 @@ pp::Roe<void> TestChain::sendConfigUpdate(const std::function<void(GenesisAccoun
   return impl_->sendConfigUpdate(change);
 }
 
-pp::Roe<Client::SignedTip> TestChain::signTip(const BeaconKey& key, uint64_t height) const {
-  return impl_->signTip(key, height);
+pp::Roe<Client::SignedTip> TestChain::signTip(const BeaconKey& key, uint64_t height,
+                                              const std::optional<std::string>& blockHash) const {
+  return impl_->signTip(key, height, blockHash);
+}
+
+pp::Roe<Ledger::ChainNode> TestChain::changeAdminSet() {
+  return impl_->changeAdminSet();
 }
 
 pp::Roe<Client::SignedFinal> TestChain::signFinal(const BeaconKey& key, Client::SignedFinal statement) const {
