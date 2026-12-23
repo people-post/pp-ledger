@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ledger/client/Client.h"
 #include "ledger/client/ILedgerTransport.h"
 #include "ledger/ledger/Ledger.h"
 #include "common/ResultOrError.hpp"
@@ -64,6 +65,20 @@ public:
     std::string privateKey;
   };
 
+  /** A beacon generation's signing key (raw ML-DSA-65), as its certificate names it. */
+  struct BeaconKey {
+    uint64_t generation{0};
+    std::string publicKey;
+    std::string privateKey;
+  };
+
+  /** A certificate for a later beacon generation, the admin set's signatures on it, and the key it names. */
+  struct NextBeacon {
+    BeaconKey key;
+    /** The signed `T_BEACON_CERT` record, as a node hands it on (`STATUS.certificate` carries it packed). */
+    Ledger::Record certificate;
+  };
+
   /** step()'s error code when the miner has nothing to seal; every other error is a failure (code -1). */
   static constexpr int32_t E_NOTHING_TO_SEAL = 1;
 
@@ -106,6 +121,32 @@ public:
   pp::Roe<Ledger::ChainNode> step();
   /** Every block so far final: the clock moved to the newest block's finalAt (its header, FN007). */
   pp::Roe<void> finalize();
+
+  /**
+   * The beacon generations the chain has committed, each with its key: generation 1 (genesis) first, the one in force
+   * last (BEACON_AUTHORITY § Later generations).
+   */
+  const std::vector<BeaconKey>& beaconKeys() const;
+  /**
+   * A certificate for the generation after the one in force, with a fresh key, signed by the admin set; sent nowhere.
+   * The test holds it out of band (BEACON_AUTHORITY § Certificates out of band): it hands it to a reader, or keeps it
+   * from one. Without `cutoverHeight`, a rotation's (no cutover); with it, a takeover's, vouching for that block (one
+   * the chain holds): the generation in force signs nothing above it once a node holds the certificate, while this
+   * chain's beacon, which never sees it, goes on signing.
+   */
+  pp::Roe<NextBeacon> certifyNextBeacon(std::optional<uint64_t> cutoverHeight = std::nullopt);
+  /**
+   * A beacon key change committed in a block, as an operator rotates the key: the next generation's certificate (no
+   * cutover), its key staged at the beacon (which restarts with it, dropping what it pooled), the certificate sent,
+   * and the next block, which commits it, made. From that block on the beacon signs with the new key. Returns the
+   * block.
+   */
+  pp::Roe<Ledger::ChainNode> rotateBeacon();
+  /**
+   * Block `height`'s tip signed by `key` for its generation, whatever is in force: as a superseded or stolen key signs
+   * one. Nothing checks it; a reader must (AuthorityTrail::verifyTip).
+   */
+  pp::Roe<Client::SignedTip> signTip(const BeaconKey& key, uint64_t height) const;
 
 private:
   struct Impl;

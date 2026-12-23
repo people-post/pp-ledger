@@ -23,6 +23,12 @@ target `pp::ledger_test_chain`, option `PP_LEDGER_BUILD_TEST_CHAIN`):
 - **The clock.** `now()`, `advance(seconds)`, `step()` (the next block) and `finalize()` (every block so far
   final). Nothing else makes a block or moves time
   ([TK003](DECISIONS.md#tk003--nothing-runs-by-itself)).
+- **A beacon key change** (BEACON_AUTHORITY § Later generations, § Certificates out of band). `rotateBeacon()`
+  commits the next generation's certificate in a block, as an operator rotates the key: the new key staged at the
+  beacon, which restarts with it, and signs from that block on. `certifyNextBeacon(cutover)` makes one the admin set
+  signs and sends nowhere: the test holds it out of band, hands it to a reader or keeps it from one; the chain's
+  beacon never sees it and goes on signing. `beaconKeys()` and `signTip(key, height)` give a tip any generation's
+  key signs, as a superseded or stolen key would, for a reader to refuse.
 
 ## Using it
 
@@ -41,7 +47,7 @@ target `pp::ledger_test_chain`, option `PP_LEDGER_BUILD_TEST_CHAIN`):
 ## What it shows, and what it does not
 
 It shows what one beacon and one miner do with a client's requests: transactions taken or refused, blocks, signed
-tips, proofs, finality and the programs. It does not show the transport, overload at the door, several miners,
+tips, proofs, finality, the programs and a beacon key change. It does not show the transport, overload at the door, several miners,
 sync, relays or rewinds: a network run covers those
 ([TK006](DECISIONS.md#tk006--what-it-shows-and-what-stays-with-a-network-run)). A consumer moves here the tests of
 its own logic against the chain's answers (what it sends, what it reads, how it waits for final); its tests of the

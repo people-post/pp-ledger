@@ -7,6 +7,7 @@
 #include "ledger/client/InProcessLedgerTransport.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Crypto.h"
+#include "ledger/chain/Types.h"
 #include "ledger/common/Utilities.h"
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/operation/Operation.h"
@@ -106,6 +107,8 @@ struct TestChain::Impl {
   Client client;
   std::string genesisHash;
   std::vector<Account> accounts;
+  /** The generations the chain committed, generation 1 first. */
+  std::vector<BeaconKey> beaconKeys;
   int64_t clock{0};
 
   ~Impl() {
@@ -331,6 +334,11 @@ struct TestChain::Impl {
     if (!beaconInit) {
       return failed("genesis", beaconInit.error().message);
     }
+    auto first = readBeaconKey(BeaconServer::FILE_BEACON_SIGNING_KEY, BeaconServer::FILE_BEACON_SIGNING_PUB);
+    if (!first) {
+      return first.error();
+    }
+    beaconKeys.push_back(BeaconKey{1, first.value().publicKey, first.value().privateKey});
     clock = utl::getCurrentTime();
     if (auto opened = beacon->openForTest((root / "beacon").string(), clock); !opened) {
       return failed("the beacon", opened.error().message);
@@ -399,6 +407,123 @@ struct TestChain::Impl {
       }
     }
     return {};
+  }
+
+  /** A beacon key file pair in the beacon's directory (hex, as --init writes them). */
+  pp::Roe<utl::MlDsaKeyPair> readBeaconKey(const char* keyFile, const char* pubFile) const {
+    utl::MlDsaKeyPair pair;
+    for (auto [file, into] : {std::pair{keyFile, &pair.privateKey}, std::pair{pubFile, &pair.publicKey}}) {
+      std::ifstream in(root / "beacon" / file);
+      std::string hex;
+      if (!(in >> hex)) {
+        return failed(file, "not read");
+      }
+      *into = utl::hexDecode(hex);
+    }
+    return pair;
+  }
+
+  pp::Roe<void> writeBeaconKey(const char* keyFile, const char* pubFile, const BeaconKey& key) const {
+    for (auto [file, bytes] : {std::pair{keyFile, &key.privateKey}, std::pair{pubFile, &key.publicKey}}) {
+      std::ofstream out(root / "beacon" / file, std::ios::trunc);
+      out << utl::hexEncode(*bytes) << "\n";
+      out.close();
+      if (!out) {
+        return failed(file, "not written");
+      }
+    }
+    return {};
+  }
+
+  pp::Roe<NextBeacon> certifyNextBeacon(std::optional<uint64_t> cutoverHeight) {
+    auto key = newKey();
+    if (!key) {
+      return key.error();
+    }
+    BeaconCertificate cert;
+    cert.networkId = options.networkId;
+    cert.generation = beaconKeys.back().generation + 1;
+    cert.publicKey = key.value().publicKey;
+    cert.cutoverHeight = BeaconCertificate::kNoCutover;
+    if (cutoverHeight) {
+      auto block = miner->readBlock(*cutoverHeight);
+      if (!block) {
+        return failed("the cutover block " + std::to_string(*cutoverHeight), block.error().message);
+      }
+      cert.cutoverHeight = *cutoverHeight;
+      cert.cutoverHash = block.value().hash;
+    }
+    Ledger::TxBeaconCert tx;
+    tx.fee = 0;
+    tx.meta = cert.ltsToString();
+    NextBeacon out;
+    out.key = BeaconKey{cert.generation, key.value().publicKey, key.value().privateKey};
+    out.certificate.type = Ledger::T_BEACON_CERT;
+    out.certificate.data = utl::binaryPack(tx);
+    // The admin set: 2 of its 3 keys.
+    for (size_t i = 0; i < 2; ++i) {
+      auto signature = utl::mlDsaSign(adminKeys[i].privateKey, out.certificate.signingMessage(options.networkId));
+      if (!signature) {
+        return failed("the certificate", signature.error().message);
+      }
+      out.certificate.signatures.push_back(signature.value());
+    }
+    return out;
+  }
+
+  pp::Roe<Ledger::ChainNode> rotateBeacon() {
+    auto next = certifyNextBeacon(std::nullopt);
+    if (!next) {
+      return next.error();
+    }
+    // Staged as an operator stages it: the key in force and the next one, then a restart.
+    if (auto written = writeBeaconKey(BeaconServer::FILE_BEACON_SIGNING_KEY, BeaconServer::FILE_BEACON_SIGNING_PUB,
+                                      beaconKeys.back());
+        !written) {
+      return written.error();
+    }
+    if (auto written = writeBeaconKey(BeaconServer::FILE_BEACON_SIGNING_NEXT_KEY,
+                                      BeaconServer::FILE_BEACON_SIGNING_NEXT_PUB, next.value().key);
+        !written) {
+      return written.error();
+    }
+    beacon.reset();
+    beacon = std::make_unique<BeaconServer>();
+    if (auto opened = beacon->openForTest((root / "beacon").string(), clock); !opened) {
+      return failed("the beacon with the next key", opened.error().message);
+    }
+    if (auto sent = send("the certificate", next.value().certificate); !sent) {
+      return sent.error();
+    }
+    auto block = step();
+    if (!block) {
+      return block.error();
+    }
+    const auto& records = block.value().block.records;
+    if (std::none_of(records.begin(), records.end(),
+                     [](const Ledger::Record& r) { return r.type == Ledger::T_BEACON_CERT; })) {
+      return failed("block " + std::to_string(block.value().block.index), "does not commit the certificate");
+    }
+    beaconKeys.push_back(next.value().key);
+    return block;
+  }
+
+  pp::Roe<Client::SignedTip> signTip(const BeaconKey& key, uint64_t height) const {
+    auto block = miner->readBlock(height);
+    if (!block) {
+      return failed("block " + std::to_string(height), block.error().message);
+    }
+    Client::SignedTip tip;
+    tip.networkId = options.networkId;
+    tip.generation = key.generation;
+    tip.height = height;
+    tip.blockHash = block.value().hash;
+    auto signature = utl::mlDsaSign(key.privateKey, tip.signingMessage());
+    if (!signature) {
+      return failed("the tip", signature.error().message);
+    }
+    tip.signature = signature.value();
+    return tip;
   }
 
   /** Every built-in program on from the next epoch, by a config update the admin key signs. */
@@ -487,6 +612,22 @@ pp::Roe<void> TestChain::finalize() {
   // a block final by its clock, so no later block is needed.
   const int64_t finalAt = tip.value().block.finalAt;
   return advance(static_cast<uint64_t>(std::max<int64_t>(0, finalAt - impl_->clock)));
+}
+
+const std::vector<TestChain::BeaconKey>& TestChain::beaconKeys() const {
+  return impl_->beaconKeys;
+}
+
+pp::Roe<TestChain::NextBeacon> TestChain::certifyNextBeacon(std::optional<uint64_t> cutoverHeight) {
+  return impl_->certifyNextBeacon(cutoverHeight);
+}
+
+pp::Roe<Ledger::ChainNode> TestChain::rotateBeacon() {
+  return impl_->rotateBeacon();
+}
+
+pp::Roe<Client::SignedTip> TestChain::signTip(const BeaconKey& key, uint64_t height) const {
+  return impl_->signTip(key, height);
 }
 
 } // namespace pp::ledger
