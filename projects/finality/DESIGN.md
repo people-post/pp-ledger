@@ -137,7 +137,14 @@ built so that a wrong relay can stop it but not move its money.
   statement names exactly that tip (network, generation, height, hash), and its signature by that generation's key,
   then gives the final block it names. Constant cost at any bound, no run and no state. A block at or below it is
   read as a follower reads one: linked up to its hash, its records checked against its `txRoot`
-  (`checkBlocksUnderTip`). FN009's call stays, as the check behind it and the fallback.
+  (`checkBlocksUnderTip`). FN009's call stays, as the check behind it and the fallback. The statement carries no
+  `finalAt`: a client that wants a time past it reads F's header, one block whose hash is `finalHash`.
+- **A service that follows the chain needs none.** It links the run from the tip down anyway, since it reads final
+  blocks and their records under the tip. With a statement, its search for the final block becomes: verify it, link
+  down to F, check that `finalHash` is the run's hash at F. The probes go; the walk stays. The one gain is a mark a
+  relay cannot lower: a follower that searches below a relay's `finalizedHeight` can be stalled by a relay that
+  reports it low. A follower with no statement steps down from the tip instead, for the same walk and O(log gap)
+  probes. The statement is for clients that keep no run: phones and small nodes.
 
 **Two statements for one tip: a final equivocation.** The statement is a function of the tip, so one tip has one.
 Two statements, both validly signed by the generation's key, naming the same tip (network, generation, height,
@@ -150,12 +157,19 @@ statements as the evidence.
 **A statement that does not match a relay's headers.** Only the generation's key signs it, and an honest beacon
 computes it from the headers it signed, so a mismatch shows the key misused or the beacon broken. Proposed: refuse
 and report, not halt. The relay does not pass it on, logs an error-level alert, keeps the statement and the tip in
-`data/final-fault.dat`, and passes no `signedFinal` of that generation afterwards, so its clients fall back (below). In its place
-`STATUS` carries `finalFault`: the generation whose statements it withdrew. A client tells the two cases apart by it:
+`data/final-fault.dat`, and passes no `signedFinal` of that generation afterwards, so its clients fall back (below).
+The chain need not stop: every node checks `finalAt` in each header itself, so blocks are unaffected; only the
+shortcut is withdrawn. The other way is to treat it as an equivocation, halting above it: heavier, for a fault that
+moves no block. Spreading the evidence to other nodes, as `EQUIVOCATION_ADD` does, can follow. A service that
+follows the chain and holds a validly signed statement that does not match its own checked headers does as a relay
+does: it goes by its headers, keeps the statement as evidence, raises an alarm, and does not stop.
+
+In its place `STATUS` carries `finalFault`: the generation whose statements it withdrew. A client tells the two cases apart by it:
 no `signedFinal` and no `finalFault` is a relay that does not serve statements (an old relay, or a beacon that does
 not sign one yet); `finalFault` is a withdrawal after a fault, which the client reports as such. The flag is a
 reason to show, not a check: a relay that wants to can omit both, so both cases lead to the same fallback, and a
-client never counts more final because of the flag.
+client never counts more final because of the flag. A service that follows the chain treats it the same way: it shows
+the alarm and goes on by its own headers.
 
 Operators see it where they look, not only in the log: `HEALTH` gains `finalFault` (the generation, beside
 `halted`) and pp-http exports it as a gauge, `pp_ledger_final_fault` (docs/contracts/NODE_METRICS.md), with the
@@ -163,9 +177,6 @@ Operators see it where they look, not only in the log: `HEALTH` gains `finalFaul
 key, and report it to whoever holds the key; there is nothing to clear and nothing to restart. Blocks keep flowing.
 Statements pass again from the next generation (a new key, by the beacon authority's rotation), as a halt on
 equivocation ends; the flag stays until then.
-The chain need not stop: every node checks `finalAt` in each header itself, so blocks are unaffected; only the
-shortcut is withdrawn. The other way is to treat it as an equivocation, halting above it: heavier, for a fault that
-moves no block. Spreading the evidence to other nodes, as `EQUIVOCATION_ADD` does, can follow.
 
 **A relay that serves no statement** (an old relay, or a beacon that does not sign one yet). A client that can falls
 back to FN009, from the headers. One that can't, such as a phone, counts nothing final and says why ("no signed final
