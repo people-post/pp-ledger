@@ -100,6 +100,124 @@ node's authority proof cannot move it.
 | `GET /v1/events?after={seq}` | `{events: [{seq, kind, …}]}` — `rewind` (`keptUpTo`, `droppedUpTo`, `generation`, `crossedFinality`), `equivocation` (the halted height), `certificate` (a new generation) |
 | `POST /v1/tx/submit` | A transaction signed elsewhere, passed on (later: withdrawals; the gateway holds no key) |
 
+## Finality a client checks (FN009, FN010)
+
+**FN009 (built): from the headers under a signed tip.** `verify::finalUnderTip(trail, tip, blocks)` checks the tip and
+the headers under it, and gives the highest block whose `finalAt` is at or before the start of the tip block's slot: a
+program's finalized slot (PROGRAMS § 9.3) with the tip's block in place of the call's. The caller hands the run from
+the tip down to the final block: some 12,300 headers at a day's bound with 7 s slots and a block in every slot, some
+370,000 at the 30-day bound. A service that follows the chain keeps the links it checked and probes a few blocks. A
+phone or a small node can do neither, and a node that counts payments from ledger nodes it does not run takes their
+`finalizedHeight` on their word today. Nothing signed names the final block, so a client must rebuild it.
+
+FN008 stands: a service may read `finalizedHeight` from its own relay, which it runs and trusts. The rule below,
+never a relay's `finalizedHeight`, is for a client that checks: one reading a relay it does not run, or a service
+built so that a wrong relay can stop it but not move its money.
+
+**FN010 (accepted): the beacon names the final block with each tip.**
+
+- **The statement** (`Client::SignedFinal`, version 1): `networkId`, `generation`, `tipHeight`, `tipHash`, `hasFinal`,
+  `finalHeight`, `finalHash`, `finalSlot`, and an ML-DSA-65 `signature` by the generation's key over
+  `"pp-ledger/signed-final/v1"` ‖ pack(each field). The final block is FN009's: the highest whose `finalAt` is at or
+  before the tip block's slot start; none when no block is yet. It is a function of the headers the tip already
+  signs, so it adds no trust to a client that takes the beacon's signature for the chain.
+- **Signed with each tip.** Right after it signs a tip (`TipSigner`), the beacon finds the final block in its own
+  headers by bisection on `finalAt`, as `finalizedSlotBelow` does for a program (O(log n) block reads), signs the
+  statement, and writes it to `data/signed-final.dat` after `signed-tip.dat`. At start it signs one for the stored tip
+  if there is none (it names the same block every time: nothing to equivocate). A rewind that drops the tip drops it.
+- **How it travels.** `STATUS` gains a key, `signedFinal`, served only beside the `signedTip` it names. Old readers
+  ignore it: `BeaconState` reads named keys. The tip itself does not change: a second `SignedTip` version is out,
+  since every reader refuses another version (`Client::SignedTip::ltsFromString`), and the same bytes sit in the
+  beacon's tip file and inside equivocation evidence. `TipReply` (`BLOCK_WAIT`, `BLOCK_ADD`) does not carry it.
+- **Relays check it.** A relay keeps the statement with the tip it names, recomputes the final block from its own
+  headers (it holds every block up to a tip it adopted), and passes it on unchanged only when they agree. A
+  statement for a tip the relay has not adopted yet waits with that tip: lag is not a mismatch. The check runs
+  when the tip is adopted; a statement whose tip is never adopted (dropped by a rewind) is dropped with it.
+- **A client reads it.** `verify::finalOfTip(trail, tip, signedFinal)` verifies the tip (`verifyTip`), that the
+  statement names exactly that tip (network, generation, height, hash), and its signature by that generation's key,
+  then gives the final block it names. Constant cost at any bound, no run and no state. A block at or below it is
+  read as a follower reads one: linked up to its hash, its records checked against its `txRoot`
+  (`checkBlocksUnderTip`). FN009's call stays, as the check behind it and the fallback. The statement carries no
+  `finalAt`: a client that wants a time past it reads F's header, one block whose hash is `finalHash`.
+- **A service that follows the chain needs none.** It links the run from the tip down anyway, since it reads final
+  blocks and their records under the tip. With a statement, its search for the final block becomes: verify it, link
+  down to F, check that `finalHash` is the run's hash at F. The probes go; the walk stays. The one gain is a mark a
+  relay cannot lower. Without one, a relay's `finalizedHeight` is neither an upper nor a lower bound for a follower,
+  only a place to start probing: a follower that searches only below it can be held down by a relay that reports
+  it low. It searches from there up toward the tip and down, each probe checking `finalAt` itself (so a number set
+  high costs probes, not finality), for the same walk and O(log gap) probes. The statement is for clients that keep no run: phones and small nodes.
+
+**Two statements for one tip: a final equivocation.** The statement is a function of the tip, so one tip has one.
+Two statements, both validly signed by the generation's key, naming the same tip (network, generation, height,
+hash) and different final blocks (`hasFinal`, `finalHeight`, `finalHash` or `finalSlot`) prove the key misused, with
+no header needed to check it: a provable fault of the key, as two tips at one height are (`Equivocation`). Two
+statements with the same fields and different signature bytes are not one: ML-DSA signs with fresh randomness, and
+the beacon re-signs at start. A relay or client that holds both handles it as a mismatch (below), keeping both
+statements as the evidence.
+
+**A statement that does not match a relay's headers.** Only the generation's key signs it, and an honest beacon
+computes it from the headers it signed, so a mismatch shows the key misused or the beacon broken. The rule: refuse
+and report, not halt. The relay does not pass it on, logs an error-level alert, keeps the statement and the tip in
+`data/final-fault.dat`, and passes no `signedFinal` of that generation afterwards, so its clients fall back (below).
+The chain need not stop: every node checks `finalAt` in each header itself, so blocks are unaffected; only the
+shortcut is withdrawn. The other way is to treat it as an equivocation, halting above it: heavier, for a fault that
+moves no block. Spreading the evidence to other nodes, as `EQUIVOCATION_ADD` does, can follow. A service that
+follows the chain and holds a validly signed statement that does not match its own checked headers does as a relay
+does: it goes by its headers, keeps the statement as evidence, raises an alarm, and does not stop.
+
+In its place `STATUS` carries `finalFault`: the generation whose statements it withdrew. A client tells the two cases apart by it:
+no `signedFinal` and no `finalFault` is a relay that does not serve statements (an old relay, or a beacon that does
+not sign one yet); `finalFault` is a withdrawal after a fault, which the client reports as such. The flag is a
+reason to show, not a check: a relay that wants to can omit both, so both cases lead to the same fallback, and a
+client never counts more final because of the flag. A service that follows the chain treats it the same way: it shows
+the alarm and goes on by its own headers.
+
+Operators see it where they look, not only in the log: `HEALTH` gains `finalFault` (the generation, beside
+`halted`) and pp-http exports it as a gauge, `pp_ledger_final_fault` (docs/contracts/NODE_METRICS.md), with the
+`STATUS` key above for clients. What the operator does: keep `data/final-fault.dat`, which is evidence against the
+key, and report it to whoever holds the key; there is nothing to clear and nothing to restart. Blocks keep flowing.
+Statements pass again from the next generation (a new key, by the beacon authority's rotation), as a halt on
+equivocation ends; the flag stays until then.
+
+**A relay that serves no statement** (an old relay, or a beacon that does not sign one yet). A client that can falls
+back to FN009, from the headers. One that can't, such as a phone, counts nothing final and says why ("no signed final
+block from this relay"). Neither falls back to the relay's `finalizedHeight`.
+
+**The payments at or below the final block: no format change.** The statement names a block F. A payment counted
+final must still be shown in a block at or below F, and a node that counts payments from ledger nodes it does not
+run takes the transfer list on their word today. It needs nothing new in a format: the blocks linked from the tip
+down to the payment's block, each checked against its `txRoot` (`checkBlocksUnderTip`), and the payment read from a
+checked block by the filter the node's `TRANSFERS_TO` uses (`verify::transfersTo`). Both are in the library now
+(FN009's review). Its cost is the run of blocks again, from the tip down to the payment, which a follower already
+holds and a client fetches once per payment. A cheaper proof for a busy network, an account proof at F or a
+commitment in the account leaf to what it received, is a later decision: a format change and a major
+release, not a precondition of FN010. F's height, hash and slot compose with either way, since each shows a
+payment at or below F.
+
+**A quiet network (FN009 and FN010 alike).** Finality by the tip advances only when a tip lands past a block's
+`finalAt`. On a quiet chain the next block is the next heartbeat (`heartbeatSlots`, an epoch by default) or a due
+miner's empty block (`minerDueAfterSlots`, a day by default), so a payment can wait about a day past its `finalAt` to
+be final for a client that checks, while a node's own `finalizedHeight`, which reads the node's clock, moves on.
+"The newest tip is too old" cannot be told from "the network is quiet" for as long. The two readings differ on a quiet
+chain by up to one heartbeat, or about a day where a due miner makes the block: a reader should not take the
+difference for a fault.
+
+**FN011 (accepted): new networks start with a heartbeat of about 5 minutes** (`heartbeatSlots` 43 at 7 s slots,
+from an epoch). The rule behind the number: well under the shortest finality bound (an hour, `kMinFinalitySeconds`)
+and under an hour, since a service may admit a payer for an hour past a payment's `finalAt` and finality by the tip
+must arrive within it. No new mechanism: the default in `defaultConfig` and in the beacon's `--init`. An empty block
+is 3,647 bytes, measured on the test chain (a sealed block with its records removed: header, hash and one producer
+signature): some 287 blocks and 1.05 MB a day, some 380 MB a year, on a chain with nothing else to seal; a busy
+chain makes no extra block. A running network changes by a `T_CONFIG` signed by the genesis quorum, in force from the
+next epoch boundary: an operations matter. A client then reads a tip older than a few heartbeats as stale. The other way, the beacon signing a statement as of a later slot
+on the same tip, makes the statement a function of (tip, slot): a relay must check the slot against its own clock,
+which no block's checks cover, "two statements for one tip" becomes per slot, and it serves FN010 clients only,
+not FN009's. Which heartbeat each network runs is an operations choice.
+
+**Rollout and cost.** A pp-ledger minor release, then a node release on each network (beacon and relays). Until a
+network's beacon signs statements, clients fall back as above. One more signature per committed block (about 3.3 KB in
+`STATUS`) and O(log n) reads to sign it. Once released, the statement's format is frozen.
+
 ## Wire
 
 - `BlockChainConfig` gains `finalitySeconds`; the genesis meta's version rises: networks start from a

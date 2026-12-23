@@ -113,7 +113,7 @@ verified-account`: kept, for a one-off check from a node one does not run).
 ## FN009 — A client that takes no node's word reads finality under a signed tip, at the tip's slot start
 
 **Date:** 2026-12-23
-**Status:** Proposed (2026-12-23); accepted on review, as it changes nothing the chain does.
+**Status:** Accepted on review (2026-12-23, built in lib-v7.2.0), as it changes nothing the chain does.
 **Decision:** `verify::finalUnderTip(trail, tip, blocks)` (`ledger/chain/ClientVerify.h`) gives the highest of
 `blocks` that `tip` shows final. It checks first, itself, what it reads: the tip by the authority trail
 (`AuthorityTrail::verifyTip`), then the headers under it (their hashes and links; it reads no record, so a caller may
@@ -142,3 +142,50 @@ with a record left out; and `verify::transfersTo`, the transfers to an account i
 **Alternatives:** The client's clock against `finalAt` (no node's word, but the clock's); a distance in slots (wrong
 after a lowered bound); a type that marks checked blocks (a larger change to `Client`; the call checking for itself
 is the smallest step to the same end).
+
+## FN010 — The beacon names the final block with each tip
+
+**Date:** 2026-12-23
+**Status:** Accepted (Hongwei, 2026-12-23). It adds a signed format, frozen once released, and needs a node release on
+each network.
+**Decision:** With each tip it signs, the beacon signs a statement naming the final block as of the tip block's slot
+start (FN009's rule): `Client::SignedFinal` v1 over `"pp-ledger/signed-final/v1"`, served beside the tip under a new
+`STATUS` key `signedFinal`. Relays check it against their own headers and pass it on unchanged. A mismatch is
+refused and reported, not a halt; so are two validly signed statements for one tip that name different final blocks
+(a final equivocation, a provable fault of the key). A relay that withdrew statements after a fault serves
+`STATUS.finalFault` (the generation), so a client tells it from a relay that serves none; the flag changes the
+reason shown, never what counts final. A client verifies a statement with the tip (`verify::finalOfTip`); with none
+served, it falls back to FN009, or counts nothing final, never to a relay's `finalizedHeight`. That rule is for a
+client that checks; FN008 stands for a service reading its own relay. The payments at or below the final block need
+no format change: blocks checked against their `txRoot` and `verify::transfersTo` (FN009); a cheaper proof is a later
+decision, not a precondition. A refusal shows in `HEALTH.finalFault` and the gauge `pp_ledger_final_fault`; a statement whose
+tip the relay has not adopted waits (lag is not a mismatch). A node's own `finalizedHeight` moves by its clock, a checking
+client's by blocks, so on a quiet chain the two differ by up to one heartbeat (or about a day where a due miner makes
+the block): not a fault. A short heartbeat (FN011) keeps the difference small. [DESIGN.md](DESIGN.md) § Finality a
+client checks.
+**Rationale:** FN009 makes the client rebuild the final block from up to 370,000 headers at the 30-day bound. A
+statement makes it one verified read at any bound, with no state in the client. The beacon computes it from headers it
+already signs, every relay can recompute it, and a client that takes the beacon's signature for the chain trusts
+nothing new.
+**Alternatives:** A run of headers the client holds and extends (state in every client, its own rewind rules, close to
+what FN008 removed); a second `SignedTip` version carrying the final block (every reader refuses another version, and
+the tip sits in the tip file and in equivocation evidence); a relay's `finalizedHeight` (the relay's word).
+
+## FN011 — New networks start with a heartbeat of about 5 minutes
+
+**Date:** 2026-12-23
+**Status:** Accepted (Hongwei, 2026-12-23); separate from FN010, so each is accepted alone.
+**Decision:** The default `heartbeatSlots` for a new network (`defaultConfig`, the beacon's `--init`) is about 5
+minutes of slots (43 at 7 s), not an epoch. A running network changes by a `T_CONFIG` signed by the genesis quorum, in
+force from the next epoch boundary: operations.
+**Rationale:** Finality by the tip (FN009, FN010) moves only when a block lands, so on a quiet chain the heartbeat is
+how late a payment turns final for a client that checks. The rule behind the number: well under the shortest finality
+bound (an hour) and under an hour, since a service may admit a payer for an hour past a payment's `finalAt`. Cost: an
+empty block is 3,647 bytes (measured on the test chain), some 1.05 MB a day at 5 minutes on a chain with nothing else
+to seal. It also lets a client read a tip older than a few heartbeats as stale. [DESIGN.md](DESIGN.md) § Finality a
+client checks (A quiet network).
+**Alternatives:** The beacon signs a statement as of a later slot on the same tip (finality moves with time and no
+block): the slot carries only the beacon's clock, where a block's slot is checked by every node; the statement
+becomes a function of (tip, slot); and it serves FN010 clients only, not FN009's. A shorter heartbeat, a minute
+(about 5 MB a day): more bytes for little the hour does not already give. The epoch (today): up to a day of wait where
+miners are due, a week where none is.
