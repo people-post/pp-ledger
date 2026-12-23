@@ -2612,6 +2612,81 @@ TEST_F(ChainComposeTest, Finality_ABlockKeepsTheBoundItWasCommittedUnder) {
   producer.setClockOverride(std::nullopt);
 }
 
+// A client learns the config in force from the authority proof (WIRE_SCHEMA § Config updates): each
+// T_CONFIG it carries is pending until the next epoch, then in force, as the chain has it at every
+// block. One more update while one is pending does not replay.
+TEST_F(ChainComposeTest, AuthorityProof_GivesTheConfigInForce) {
+  auto& producer = harness_.producer;
+  const auto& cfg = harness_.chainConfig; // 10 slots an epoch, finality an hour
+  const std::vector<utl::MlDsaKeyPair> rotated = {makeKeyPair(), makeKeyPair(), makeKeyPair()};
+  auto configRecord = [&](uint64_t finality, uint64_t idem, bool byRotated) {
+    Chain::GenesisAccountMeta gm;
+    gm.config = cfg;
+    gm.config.finalitySeconds = finality;
+    gm.genesis.wallet = producer.getAccount(AccountBuffer::ID_GENESIS).value().wallet;
+    gm.genesis.wallet.publicKeys = {rotated[0].publicKey, rotated[1].publicKey, rotated[2].publicKey};
+    gm.genesis.wallet.minSignatures = 2;
+    gm.genesis.meta = AccountAttachment::emptySerialized();
+    gm.authority = producer.getAuthority().value();
+    Ledger::TxConfig tx;
+    tx.meta = gm.ltsToString();
+    tx.idempotentId = idem;
+    tx.validationTsMin = cfg.genesisTime;
+    tx.validationTsMax = cfg.genesisTime + 3600;
+    if (!byRotated) {
+      return makeRecord(Ledger::T_CONFIG, tx, harness_.genesisKey, producer.getNetworkId());
+    }
+    Ledger::Record record;
+    record.type = Ledger::T_CONFIG;
+    record.data = utl::binaryPack(tx);
+    for (size_t i = 0; i < 2; ++i) {
+      record.signatures.push_back(signMessage(rotated[i], record.signingMessage(producer.getNetworkId())));
+    }
+    return record;
+  };
+  // The trail a client replays to `block`, beside what the chain holds there.
+  auto trailAt = [&](const Ledger::ChainNode& block, uint64_t epoch) {
+    auto proof = producer.authorityProof(block.block.index);
+    EXPECT_TRUE(proof.isOk()) << (proof.isOk() ? "" : proof.error().message);
+    auto trail = verify::authorityAt(harness_.genesis, harness_.genesis.hash, proof.value(), block.block.index, epoch);
+    EXPECT_TRUE(trail.isOk()) << (trail.isOk() ? "" : trail.error().message);
+    return trail.value();
+  };
+
+  // Epoch 0: an update to two hours, pending until epoch 1.
+  const auto first = configRecord(7200, 1, false);
+  Ledger::ChainNode block1 = makeNextBlockAtSlot(producer, harness_.genesis, 1, {first});
+  ASSERT_TRUE(producer.addBlock(block1).isOk());
+  auto at1 = trailAt(block1, 0);
+  EXPECT_EQ(at1.config().finalitySeconds, 3600u);
+  ASSERT_TRUE(at1.pending().has_value());
+  EXPECT_EQ(at1.pending()->activationEpoch, 1u);
+  EXPECT_EQ(at1.pending()->config.finalitySeconds, 7200u);
+  EXPECT_EQ(producer.getChainConfig()->finalitySeconds, 3600u) << "the chain agrees";
+
+  // Epoch 1: the first in force; a second update, back to an hour, pending until epoch 2.
+  Ledger::ChainNode block2 = makeNextBlockAtSlot(producer, block1, cfg.slotsPerEpoch, {configRecord(3600, 2, true)});
+  ASSERT_TRUE(producer.addBlock(block2).isOk());
+  auto at2 = trailAt(block2, 1);
+  EXPECT_EQ(at2.config().finalitySeconds, 7200u);
+  EXPECT_EQ(producer.getChainConfig()->finalitySeconds, 7200u) << "the chain agrees";
+  ASSERT_TRUE(at2.pending().has_value());
+  EXPECT_EQ(at2.pending()->activationEpoch, 2u);
+  EXPECT_EQ(at2.pending()->config.finalitySeconds, 3600u);
+
+  // Read at a later epoch with no block of its own: the pending update is in force there.
+  auto later = trailAt(block2, 2);
+  EXPECT_EQ(later.config().finalitySeconds, 3600u);
+  EXPECT_FALSE(later.pending().has_value());
+
+  // Two updates in one epoch don't replay: the chain refuses the second while the first is pending.
+  Client::AuthorityProof twice;
+  twice.steps = {{1, 0, first}, {2, 0, configRecord(3600, 3, true)}};
+  auto refused = AuthorityTrail::replayProof(harness_.genesis.block, twice, 2, 0);
+  ASSERT_FALSE(refused.isOk());
+  EXPECT_NE(refused.error().message.find("already pending"), std::string::npos) << refused.error().message;
+}
+
 // account-watch AW001: transfers to one account, read from final blocks only, page by page, with the
 // chain's identity and a check that the reader's last block is still this chain's.
 TEST_F(ChainComposeTest, TransfersToAnAccountComeFromFinalBlocks) {

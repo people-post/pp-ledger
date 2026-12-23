@@ -2307,7 +2307,11 @@ Chain::Roe<AuthorityTrail> Chain::authorityTrail() const {
   if (!admin) {
     return Error(E_ACCOUNT_NOT_FOUND, "Genesis account not found");
   }
-  AuthorityTrail trail(getNetworkId(), txContext_.optAuthority.value(), admin.value().wallet);
+  if (!txContext_.optChainConfig.has_value()) {
+    return Error(E_STATE_INIT, "Chain config not initialized");
+  }
+  AuthorityTrail trail(txContext_.optAuthority.value(), admin.value().wallet, txContext_.optChainConfig.value(),
+                       txContext_.pendingChainConfig);
   trail.setSeenCertificate(seenCert_);
   trail.setEquivocation(equivocation_);
   return trail;
