@@ -142,9 +142,10 @@ built so that a wrong relay can stop it but not move its money.
 - **A service that follows the chain needs none.** It links the run from the tip down anyway, since it reads final
   blocks and their records under the tip. With a statement, its search for the final block becomes: verify it, link
   down to F, check that `finalHash` is the run's hash at F. The probes go; the walk stays. The one gain is a mark a
-  relay cannot lower: a follower that searches below a relay's `finalizedHeight` can be stalled by a relay that
-  reports it low. A follower with no statement steps down from the tip instead, for the same walk and O(log gap)
-  probes. The statement is for clients that keep no run: phones and small nodes.
+  relay cannot lower. Without one, a relay's `finalizedHeight` is neither an upper nor a lower bound for a follower,
+  only a place to start probing: a follower that searches only below it can be held down by a relay that reports
+  it low. It searches from there up toward the tip and down, each probe checking `finalAt` itself (so a number set
+  high costs probes, not finality), for the same walk and O(log gap) probes. The statement is for clients that keep no run: phones and small nodes.
 
 **Two statements for one tip: a final equivocation.** The statement is a function of the tip, so one tip has one.
 Two statements, both validly signed by the generation's key, naming the same tip (network, generation, height,
