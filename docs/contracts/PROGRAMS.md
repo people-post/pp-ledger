@@ -90,13 +90,16 @@ stay as they are; nothing moves into programs ([PG002](../../projects/programs/D
   it runs on, which the signer can't know; the leader runs it on its draft of the block and records what it did. The
   signature covers everything the signer chose, so a leader can change none of it.
 - **The fee is paid in advance** and is the signer's own, taken before the call runs. A creation pays at least the
-  account's first rent and the network's new-account fee. A call pays at least the size fee on its `args` and
-  `effects`, the cost of every method it runs ([chained calls](#chained-calls)), and, for each account it creates,
-  that account's first rent and the new-account fee.
+  account's first rent and the network's new-account fee. A call pays at least the size fee on its `args`, its
+  `effects` and 8 bytes for each id it names for a new account, the cost of every method it runs ([chained
+  calls](#chained-calls)), and, for each account it creates, that account's first rent and the new-account fee.
 
 - **The new ids are the signer's choice**, as `T_NEW_USER`'s is today: the creating transaction names them, in the
-  order its calls create accounts, and an id that exists refuses the transaction, as does a call that creates fewer
-  or more accounts than it names. No allocator, nothing to guess.
+  order its calls create accounts, and an id that exists refuses the transaction when the call creates an account at
+  it, as does a call that creates more accounts than it names. A call may create fewer: what it makes can depend on
+  the state it runs on, so its signer names the most it may make, and the ids left over stay free, never checked
+  ([PG051](../../projects/programs/DECISIONS.md#pg051--a-call-may-make-fewer-accounts-than-it-names)). What a call
+  made is in its `effects`. No allocator, nothing to guess.
 - **`outcome`** is `ok` today: a leader runs a call before including it, and leaves out one that fails. The field is
   there so that contracts later can be included as `failed(code)` with the fee as their only effect, without a format
   change ([PG006](../../projects/programs/DECISIONS.md#pg006--a-missing-program-refuses-the-transaction)).

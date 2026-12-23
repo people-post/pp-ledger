@@ -1216,3 +1216,32 @@ from the node; `--keep` names it).
 **Alternatives rejected:** Relying on the idempotency key alone: it refuses the same key only inside the sender's
 validity window, and a resend after that window is a new record. A no-op in place of a refusal when nothing is left
 to return: it would put a record that changes nothing in a block, and PG049 refuses the same way.
+
+## PG051 — A call may make fewer accounts than it names
+
+**Date:** 2026-12-23  
+**Status:** Accepted (Hongwei, 2026-12-23)  
+**Decision:** A program call may create fewer accounts than its transaction names ids for. The accounts it creates
+take the named ids in order; the ids left over stay free and are never checked, so one may even name an account that
+exists, harmlessly. A call that creates more accounts than it names is still refused. The size fee counts the named
+ids: a call's minimum fee is the size fee on its `args`, its `effects` and 8 bytes for each named id (bytes that, as
+any billed, stay within `maxCustomMetaSize`), plus what its
+chain of calls owes, which counts a new account's rent and the new-account fee only for each account it made. The fee
+is taken as stated, before the call runs: what it holds beyond that minimum (the charges of accounts not made among
+it) is not given back, as for any fee above the minimum.  
+**Rationale:** What a call creates can depend on the state it runs on, which its signer cannot know (PG022): a vault's
+`close` and a bond's `settle` make no distribution when nothing is left for one, when the final tree's total is 0, or
+when the shards' rents would take all that is left, which goes to the recycle account. An exact count made such a call
+fail on every send while that state held: a vault never closed, so its deposits were never refunded and its bond never
+released, the normal case for a vault whose holders all withdrew before it closed. Named at most, a sender names the
+most the call may make and prices it at its largest. Counting the ids in the size fee keeps the ids a call does not use
+from riding in a block unpaid; no new parameter is needed for it.  
+**Costs accepted:** The count of ids named is no longer a guard that the call made that many accounts: a signer or a
+reader that needs to know what was made reads it from the call's `effects` in its block (the accounts with a `created`
+record, the first ones named). Every call that names ids pays 8 bytes of size fee for each. A rule of which calls are
+valid changes: a call refused before may now be in a block, so every node runs the same rule; the programs are not
+switched on on any network, and their rules are not frozen (pg8).  
+**Alternatives rejected:** Keeping the exact count, with each sender working out how many accounts the call will make:
+that repeats the vault's and the bond's arithmetic (what a drain leaves, each shard's rent) in every client, and a
+client whose copy is behind sends a call refused for good. A cap on the ids a call may name: a new chain parameter,
+where a settlement may rightly name up to 2^(depth − shardDepth) of them.

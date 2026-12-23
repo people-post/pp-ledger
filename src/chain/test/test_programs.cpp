@@ -720,6 +720,49 @@ TEST(ProgramsTest, AProgramMovesOnlyWhatItsAccountDoesNotHold) {
   EXPECT_EQ(net.balance(kBob), 100);
 }
 
+// PG051: a call may create fewer accounts than it names. Its size fee counts every id it names, 8 bytes each; its
+// charges only the accounts it made. An id left over is free for a later account.
+TEST(ProgramsTest, ACallMayMakeFewerAccountsThanItNamesAndPaysForEachIdItNames) {
+  Net net([](Chain::BlockChainConfig& config) {
+    config.freeCustomMetaSize = 0;
+    config.minFeeCoefficients = {0, 1, 0}; // a size fee of 1 a KiB begun
+    config.maxCustomMetaSize = 64 * 1024;  // the billed bytes, ids included, stay within it
+  });
+  net.addUser(kAlice, 1000);
+  net.create(kAlice, kP, 50);
+  const uint64_t child = kP + 10;
+  SpawnArgs spawn;
+  spawn.terms = "child";
+  spawn.onEnd = kAlice;
+  spawn.amount = 10;
+  const std::string spawnArgs = utl::binaryPack(spawn);
+  auto spawning = [&](uint64_t fee, size_t ids) {
+    auto tx = net.calling(kAlice, kP, M_SPAWN, spawnArgs);
+    tx.fee = fee;
+    for (size_t i = 0; i < ids; ++i) {
+      tx.newAccountIds.push_back(child + i);
+    }
+    return net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, tx);
+  };
+
+  // One id: its args, effects and 8 bytes fit a KiB. 130 ids add 1,040 bytes: a second KiB, the same account made.
+  const std::string one = net.refusal(spawning(0, 1));
+  const std::string many = net.refusal(spawning(0, 130));
+  EXPECT_TRUE(contains(one, "size fee 1 ")) << one;
+  EXPECT_TRUE(contains(many, "size fee 2 ")) << many;
+  const auto chargesIn = [](const std::string& refusal) { return refusal.substr(refusal.find("charges ")); };
+  EXPECT_EQ(chargesIn(one), chargesIn(many)) << "one account's charges either way";
+
+  ASSERT_EQ(net.run(spawning(50, 130)), "");
+  EXPECT_EQ(net.balance(child), 10);
+  EXPECT_FALSE(net.exists(child + 1)) << "an id left over makes nothing";
+  auto again = net.calling(kAlice, kP, M_SPAWN, spawnArgs);
+  again.fee = 50;
+  again.newAccountIds = {child + 1};
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, again)), "") << "and stays free";
+  EXPECT_EQ(net.balance(child + 1), 10);
+}
+
 TEST(ProgramsTest, ACallPaysInAdvanceForEverythingItRuns) {
   Net net([](Chain::BlockChainConfig& config) { config.programs.costs = {{kProbe, M_PUT, 7}}; });
   net.addUser(kAlice, 1000);
@@ -751,9 +794,11 @@ TEST(ProgramsTest, ACallPaysInAdvanceForEverythingItRuns) {
   const std::string spawnArgs = utl::binaryPack(spawn);
   EXPECT_TRUE(contains(net.refusal(withFee(6, M_SPAWN, spawnArgs, {child})), "below minimum 7"));
   EXPECT_TRUE(contains(net.refusal(withFee(50, M_SPAWN, spawnArgs)), "more accounts than"));
-  EXPECT_TRUE(contains(net.refusal(withFee(50, M_SPAWN, spawnArgs, {child, child + 1})), "created 1"));
-  EXPECT_TRUE(contains(net.refusal(withFee(50, M_WHO, {}, {child})), "created 0")) << "an id named and not used";
-  EXPECT_NE(net.refusal(withFee(50, M_SPAWN, spawnArgs, {kAlice})), "") << "an id that is taken";
+  // Fewer than it names (PG051): the ids left over stay free, unchecked.
+  EXPECT_EQ(net.refusal(withFee(50, M_SPAWN, spawnArgs, {child, child + 1})), "") << "one id left over";
+  EXPECT_EQ(net.refusal(withFee(50, M_WHO, {}, {child})), "") << "an id named and not used";
+  EXPECT_EQ(net.refusal(withFee(50, M_WHO, {}, {kAlice})), "") << "an unused id may name an account that exists";
+  EXPECT_NE(net.refusal(withFee(50, M_SPAWN, spawnArgs, {kAlice})), "") << "an id that is taken, used";
   ASSERT_EQ(net.run(withFee(7, M_SPAWN, spawnArgs, {child})), "");
   EXPECT_EQ(net.balance(child), 10) << "funded by the account that made it";
   EXPECT_EQ(net.balance(kP), 40);
@@ -1324,10 +1369,13 @@ TEST(SeriesOnChainTest, AMissedCommitmentIsSlashedOnceABlockPastItsGraceIsFinal)
   ASSERT_EQ(net.run(slashing()), "");
   EXPECT_EQ(net.balance(kBob), bob - 20 + 10'000);
   const int64_t recycled = net.balance(AccountIds::ID_RECYCLE);
-  ASSERT_EQ(
-      net.run(callIn(net, net.nextSlot(), net.calling(kBob, bondId, bond::M_SETTLE, bond::Settlement{}.encode()))), "")
-      << "nothing committed: no window to wait for";
+  // Named for the distribution it may make (PG051): with no tree it makes none, and the call stands.
+  const uint64_t potId = kP + 7;
+  Ledger::TxProgramCall settling = net.calling(kBob, bondId, bond::M_SETTLE, bond::Settlement{}.encode());
+  settling.newAccountIds = {potId};
+  ASSERT_EQ(net.run(callIn(net, net.nextSlot(), settling)), "") << "nothing committed: no window to wait for";
   EXPECT_EQ(net.balance(AccountIds::ID_RECYCLE), recycled + 90'000) << "no tree: the rest recycled";
+  EXPECT_FALSE(net.exists(potId)) << "no distribution made";
 }
 
 TEST(SeriesOnChainTest, ASeriesAndItsBondMayShareABlockSeriesFirst) {

@@ -374,10 +374,6 @@ TxRoe<CallOutput> Engine::run() {
   if (failure_) {
     return *failure_; // a program went on after a change that failed
   }
-  if (nextNewId_ != input_.newAccountIds.size()) {
-    return failed("The call created " + std::to_string(nextNewId_) + " account(s); its transaction named " +
-                  std::to_string(input_.newAccountIds.size()));
-  }
   // One write of each changed account: its attachment hash is computed once.
   for (uint64_t id : dirty_) {
     if (auto set = fromBuffer(scope_.bank.setProgramState(id, states_.at(id)), "Program state"); !set) {
