@@ -47,7 +47,7 @@ A service follows blocks in order and credits what it sees once it is final:
    (`STATUS.signedFinal`, `verify::finalOfTip`, FN010): one verified read at any bound. A relay may show a
    tip briefly without its statement (until its next sync), so none served never means none final: it
    falls back to `finalUnderTip`, or counts nothing final, never to the relay's number. A service that
-   follows the chain needs none: it links the run anyway, and checks a statement against it when one comes.
+   follows the chain needs none: it links the run anyway, and may check a statement against it when one comes.
 3. **Stop** crediting, for a person to look, when:
    - a rewind drops a block at or below the `finalizedHeight` the service last read;
    - the status shows `equivocation` (the beacon key signed two blocks at one height; the relay halts
