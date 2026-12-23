@@ -167,7 +167,10 @@ not installed in `RecordHandler`.
 - **The genesis account (keys, rotation) is replaced at once.**
 - Fields that may not move: `genesisTime`, `slotDuration` and `slotsPerEpoch` — slot timing
   is fixed at genesis (the slot schedule is set once from it; slot and epoch numbering stay
-  continuous for every node).
+  continuous for every node). `networkId` is fixed at genesis too: records and producer signatures are checked under
+  the config's id, the beacon authority's under the genesis id, so the two stay one
+  ([B040](../../projects/beacon-authority/DECISIONS.md#b040--a-config-update-cannot-change-the-network-id); a
+  library rule from `lib-v7.8.0`, [RELEASE § Networks and formats](../ops/RELEASE.md#networks-and-formats)).
 - **Liveness limits** (beacon `--init` and every `T_CONFIG`): `heartbeatSlots ≤ slotsPerEpoch`
   (`0` = no heartbeats), so an idle chain still gets a block every epoch; `minerDueAfterSlots`
   is `0` (never due) or at least 12 hours of slots (`⌈43200 / slotDuration⌉`), so miners do not

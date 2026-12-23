@@ -1053,3 +1053,6 @@ time, the slot duration and slots per epoch (`validateConfigChange`). A network 
 **Alternatives:** The authority trail follows the config's id (the id becomes a mutable name every signature depends
 on, and a published card's `networkId` dates); the clients alone refuse it (a quorum with its own tool goes around
 them).
+**Narrowed 2026-12-23:** the upgrade window holds back one update only. While a network mixes builds with and without
+the rule, the one update they judge differently is one that changes the network id, which the tools refuse; every other
+update follows the pair's mixed run ([RELEASE § Networks and formats](../../docs/ops/RELEASE.md#networks-and-formats)).
