@@ -1038,16 +1038,18 @@ time, the slot duration and slots per epoch (`validateConfigChange`). A network 
 - **Activation: two options.**
   1. **At every height, in a node release** (recommended). Costs a running network the release it takes anyway and
      one check before it (below); no epoch to schedule, no new mechanism. While a network is mixed, old and new nodes
-     differ on one record only the admin quorum signs; the interim gate covers that window.
+     differ on one record only the admin quorum signs; no `T_CONFIG` is sent in that window (below).
   2. **As the first rule switched on by rule activation** (release R3, not started), or with the next consensus
      change a network takes. No mixed window at all and no history check, as the rule holds from its epoch; costs
-     the wait for R3, with the interim gate in force until then.
+     the wait for R3.
 - **Replay is safe** under option 1 when no block of the network holds such an update: replaying every height under
   the new rule gives the same chain. **Each network checks it** before the release: a relay of the new build joining
   fresh from genesis reaches the tip (a block against the rule would stop it there, named), or, cheaper, every
   `T_CONFIG` along the chain names the genesis id.
-- **Interim gate, either way:** no `T_CONFIG` on a mixed network. The clients refuse such an update already: `op show`
-  marks it `REFUSED` above everything, `op sign` refuses it and `op submit` does not send it (`checkConfigNetwork`).
+- **The upgrade window.** Under option 1, while a network mixes builds with this rule and builds without it, no
+  `T_CONFIG` is sent on it; under option 2 there is no such window. Before a build with the rule exists, every build
+  treats a network-id change alike, and the clients refuse one: `op show` marks it `REFUSED` above everything,
+  `op sign` refuses it and `op submit` does not send it (`checkConfigNetwork`).
 **Alternatives:** The authority trail follows the config's id (the id becomes a mutable name every signature depends
 on, and a published card's `networkId` dates); the clients alone refuse it (a quorum with its own tool goes around
 them).
