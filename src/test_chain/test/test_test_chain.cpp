@@ -133,6 +133,15 @@ TEST(TestChainTest, NothingMovesByItself) {
   later = client.fetchBeaconState();
   ASSERT_TRUE(later);
   EXPECT_EQ(later.value().nextBlockId, tip.value().nextBlockId) << "a short move makes no block";
+
+  // What the chain owes itself sealed (the beacon's seed reveal once due), then nothing: an error told apart from a
+  // failure by its code.
+  auto none = chain->step();
+  for (int i = 0; none && i < 3; ++i) {
+    none = chain->step();
+  }
+  ASSERT_FALSE(none) << "nothing pooled, no heartbeat due";
+  EXPECT_EQ(none.error().code, TestChain::E_NOTHING_TO_SEAL) << none.error().message;
 }
 
 TEST(TestChainTest, ATransactionGoesByTheChainsClockAndItsNetworkIdOnly) {

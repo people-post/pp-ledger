@@ -212,7 +212,8 @@ struct TestChain::Impl {
       return sealed.error();
     }
     if (!sealed.value()) {
-      return failed("a block", "nothing to seal: no transaction pooled and no heartbeat due");
+      return pp::Error(TestChain::E_NOTHING_TO_SEAL,
+                       "TestChain: a block: nothing to seal: no transaction pooled and no heartbeat due");
     }
     return std::move(*sealed.value());
   }

@@ -58,6 +58,9 @@ public:
     std::string privateKey;
   };
 
+  /** step()'s error code when the miner has nothing to seal; every other error is a failure (code -1). */
+  static constexpr int32_t E_NOTHING_TO_SEAL = 1;
+
   /** A chain from genesis, its accounts made and its programs in force. */
   static pp::Roe<std::unique_ptr<TestChain>> create(const Options& options);
   static pp::Roe<std::unique_ptr<TestChain>> create() { return create(Options{}); }
@@ -91,7 +94,8 @@ public:
   /**
    * The next block, in the next slot the miner leads: what the beacon holds pooled (and its seed reveal,
    * when due). The clock ends at that slot's end. An error when there is nothing to seal: as on a
-   * network, no empty block before a heartbeat is due.
+   * network, no empty block before a heartbeat is due. That error alone carries E_NOTHING_TO_SEAL; any
+   * other is a failure.
    */
   pp::Roe<Ledger::ChainNode> step();
   /** Every block so far final: the clock moved to the newest block's finalAt (its header, FN007). */

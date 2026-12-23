@@ -5,6 +5,7 @@
 #include "ledger/chain/AccountStateTree.h"
 #include "chain/BlockValidation.h"
 #include "ledger/chain/ErrorCodes.h"
+#include "ledger/common/BinaryPack.hpp"
 
 namespace pp::ledger::verify {
 
@@ -35,7 +36,13 @@ chain_tx::Roe<AuthorityTrail> authorityAt(const Ledger::ChainNode& genesis, cons
   return AuthorityTrail::replayProof(genesis.block, proof, upToBlockId, upToEpoch);
 }
 
-chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std::vector<Ledger::ChainNode>& blocks) {
+namespace {
+
+/**
+ * `blocks`' headers are the chain the tip signs: each hashes to its hash, links to the one below, the first is the
+ * tip's. Bodies unchecked: for what reads headers only (finalUnderTip), never for what reads records.
+ */
+chain_tx::Roe<void> checkHeadersUnderTip(const Client::SignedTip& tip, const std::vector<Ledger::ChainNode>& blocks) {
   if (blocks.empty()) {
     return refused("No blocks to check");
   }
@@ -56,6 +63,77 @@ chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std:
     }
   }
   return {};
+}
+
+} // namespace
+
+chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std::vector<Ledger::ChainNode>& blocks) {
+  if (auto headers = checkHeadersUnderTip(tip, blocks); !headers) {
+    return headers;
+  }
+  for (const auto& node : blocks) {
+    if (chain_block::calculateTxRoot(node.block.records) != node.block.txRoot) {
+      return refused("Block " + std::to_string(node.block.index) +
+                     "'s records are not the ones its header commits (txRoot): one left out, added or changed");
+    }
+  }
+  return {};
+}
+
+std::vector<Client::TransferTo> transfersTo(const Ledger::ChainNode& block, uint64_t accountId) {
+  std::vector<Client::TransferTo> out;
+  const auto& records = block.block.records;
+  for (size_t i = 0; i < records.size(); ++i) {
+    const auto& record = records[i];
+    Client::TransferTo t;
+    if (record.type == Ledger::T_DEFAULT) {
+      auto tx = utl::binaryUnpack<Ledger::TxDefault>(record.data);
+      if (!tx || tx.value().toWalletId != accountId) {
+        continue;
+      }
+      t.tokenId = tx.value().tokenId;
+      t.fromAccountId = tx.value().fromWalletId;
+      t.amount = tx.value().amount;
+      t.fee = tx.value().fee;
+      t.meta = tx.value().meta;
+    } else if (record.type == Ledger::T_NEW_USER) {
+      auto tx = utl::binaryUnpack<Ledger::TxNewUser>(record.data);
+      if (!tx || tx.value().toWalletId != accountId) {
+        continue;
+      }
+      t.fromAccountId = tx.value().fromWalletId;
+      t.amount = tx.value().amount;
+      t.fee = tx.value().fee;
+      t.meta = tx.value().meta;
+    } else {
+      continue;
+    }
+    t.height = block.block.index;
+    t.index = i;
+    t.type = record.type;
+    t.finalAt = block.block.finalAt;
+    out.push_back(std::move(t));
+  }
+  return out;
+}
+
+chain_tx::Roe<std::optional<FinalBlock>> finalUnderTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                       const std::vector<Ledger::ChainNode>& blocks) {
+  if (auto signedTip = trail.verifyTip(tip); !signedTip) {
+    return signedTip.error();
+  }
+  // Headers only: this reads `finalAt` and no record, so a caller may hand headers with their records cleared.
+  if (auto under = checkHeadersUnderTip(tip, blocks); !under) {
+    return under.error();
+  }
+  const BlockChainConfig& config = trail.config();
+  const int64_t tipTime = config.genesisTime + static_cast<int64_t>(blocks.front().block.slot * config.slotDuration);
+  for (const auto& node : blocks) {
+    if (node.block.finalAt <= tipTime) {
+      return std::optional<FinalBlock>(FinalBlock{node.block.index, node.block.slot, node.hash, node.block.finalAt});
+    }
+  }
+  return std::optional<FinalBlock>();
 }
 
 namespace {

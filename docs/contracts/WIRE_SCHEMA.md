@@ -181,7 +181,8 @@ not installed in `RecordHandler`.
   prefix-closed, so a lowered one never makes a block final before the ones under it. The producer
   sets it at seal; every node checks it with `stateRoot` and refuses a block with another value. A
   node's **finalized height** is the highest block whose `finalAt` has passed by its calibrated clock;
-  a client reads the same from headers a signed tip vouches for. Nodes never undo a final block on
+  a client reads the same from headers a signed tip vouches for, by the tip block's slot start
+  (`verify::finalUnderTip`, projects/finality FN009). Nodes never undo a final block on
   their own ([BEACON_AUTHORITY.md § Rewind](BEACON_AUTHORITY.md#rewind)). Code:
   `chain_tx::validateFinality`, `Chain::expectedFinalAt`, `Chain::checkFinalAt`, `Chain::finalizedHeight`.
 - **A genesis renewal carries the config state.** Genesis meta (`GenesisAccountMeta`, version
@@ -1228,8 +1229,12 @@ A client can know an account without believing the node that tells it (a wallet'
    root commits the config, and the genesis account's attachment is its own, not the config. A node
    leaving out the latest `T_CONFIG` gives an older config, as it gives an older authority.
 3. **The signed tip** (`STATUS.signedTip`), checked with that key (`AuthorityTrail::verifyTip`).
-4. **The blocks under it**: each hash recomputed, each linked by `previousHash`, the first the tip's
-   (`verify::checkBlocksUnderTip`).
+4. **The blocks under it**: each hash recomputed, each linked by `previousHash`, the first the tip's, and
+   each block's records the ones its header commits (`txRoot`, § Commitments): a block's hash covers its
+   header only, so a node could otherwise serve a true header with a record left out
+   (`verify::checkBlocksUnderTip`). Neither `committee` nor `producerSignatures` is covered: a client
+   reads neither from a node's block. The transfers to an account in a checked block are
+   `verify::transfersTo`, the filter `TRANSFERS_TO` uses.
 5. **The account**: `ACCOUNT_PROOF` (request 2003, payload `uint64 accountId`) answers with the account
    in the state root of the node's tip block — `blockId`, `stateRoot`, whether present, the leaf's fields
    (`wallet`, the last write's `blockId`, `attachmentHash`) and the path's siblings, the empty subtree's

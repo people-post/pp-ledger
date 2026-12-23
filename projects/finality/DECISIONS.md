@@ -109,3 +109,36 @@ servers — stateful and security-critical. One verifier, in the node, is less t
 **Alternatives:** Keep the gateway (two implementations to keep in lockstep); move it into a binary of
 its own (less exposure in pp-http, the same duplication); per-request proofs only (`pp-client
 verified-account`: kept, for a one-off check from a node one does not run).
+
+## FN009 — A client that takes no node's word reads finality under a signed tip, at the tip's slot start
+
+**Date:** 2026-12-23
+**Status:** Proposed (2026-12-23); accepted on review, as it changes nothing the chain does.
+**Decision:** `verify::finalUnderTip(trail, tip, blocks)` (`ledger/chain/ClientVerify.h`) gives the highest of
+`blocks` that `tip` shows final. It checks first, itself, what it reads: the tip by the authority trail
+(`AuthorityTrail::verifyTip`), then the headers under it (their hashes and links; it reads no record, so a caller may
+clear them). A block is final when its `finalAt`
+(FN007) is at or before the start of the tip block's slot, `genesisTime + slot × slotDuration` (slot timing is fixed
+at genesis). The rule is a program's finalized slot (PROGRAMS § 9.3) with the tip's block in place of the one that
+includes the call. A service that does not take its relay at its word credits only at or below that block;
+SERVICE_API names it.
+**Rationale:** FN008 lets a service take its own relay's `finalizedHeight`. A service whose design says a wrong
+relay may stop it but not move its money needs finality it checks itself, as it checks accounts. Its own clock would
+let a skewed clock decide early. A distance in slots from the bound in force would be wrong once a lowered bound is in
+force, since `finalAt` is a running maximum that carries a larger bound forward, and it is the history-based reading
+FN007 removed. The tip's slot start is in a header the beacon's signature covers, so a relay can neither move it nor
+`finalAt`; a stale tip only makes less final. The call takes the trail and the tip and checks them itself, so a
+caller can't get "final" out of an unchecked answer by mistake. It is a pure function, not a second verifier that
+follows the chain (FN008's concern with the gateway): the same comparison the node makes, with a time a signed tip
+vouches for.
+**Cost:** a block turns final only once a tip lands past its `finalAt`: on a quiet network the next heartbeat (an
+epoch by default), or the next record a caller sends. The blocks must reach down to the final one, some 12,000
+headers at a day's bound with a block every slot: a one-shot check (`pp-client`) or a backstop, not something to
+rebuild at every step. A caller that steps often holds the links it checked and probes few blocks.
+With it, two client checks a block's hash alone did not give (from review): `checkBlocksUnderTip` checks each
+block's records against its `txRoot`, since the hash covers the header only and a relay could serve a true header
+with a record left out; and `verify::transfersTo`, the transfers to an account in a checked block, by the filter
+`TRANSFERS_TO` uses, so a client counts what the node lists.
+**Alternatives:** The client's clock against `finalAt` (no node's word, but the clock's); a distance in slots (wrong
+after a lowered bound); a type that marks checked blocks (a larger change to `Client`; the call checking for itself
+is the smallest step to the same end).

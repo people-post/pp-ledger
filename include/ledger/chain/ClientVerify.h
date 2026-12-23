@@ -32,10 +32,55 @@ chain_tx::Roe<AuthorityTrail> authorityAt(const Ledger::ChainNode& genesis, cons
 
 /**
  * `blocks`, from the signed tip's block down (consecutive, the tip's first), are the chain the tip
- * signs: each hash recomputed from its contents, each linked to the next by `previousHash`, the first
- * the tip's height and hash. The tip's signature is the trail's to check (AuthorityTrail::verifyTip).
+ * signs: each hash recomputed from its header, each linked to the next by `previousHash`, the first
+ * the tip's height and hash, and each block's `records` the ones its header commits (`txRoot`): a
+ * relay can't leave one out, add one or change one. The tip's signature is the trail's to check
+ * (AuthorityTrail::verifyTip).
+ *
+ * A block's hash covers its header only, so this is the check to pass before reading `records`. It
+ * does not cover `committee` (committed by `stakeSnapshotHash`, in an epoch's first block only) or
+ * `producerSignatures` (they sign the hash): read neither from a block a relay served.
  */
 chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std::vector<Ledger::ChainNode>& blocks);
+
+/**
+ * The transfers to `accountId` in `block`: its `T_DEFAULT` records paying the account and its `T_NEW_USER` records
+ * funding it, in record order, each with the block's height and `finalAt` and its record's index. The same filter
+ * the node's TRANSFERS_TO request uses (WIRE_SCHEMA § Transfers to an account), so a client counts what the chain
+ * means. Read it only from a block checkBlocksUnderTip passed, or a node's own: a relay's block whose body is
+ * unchecked may have a record left out.
+ */
+std::vector<Client::TransferTo> transfersTo(const Ledger::ChainNode& block, uint64_t accountId);
+
+/** A block a signed tip shows final. */
+struct FinalBlock {
+  uint64_t height{0};
+  uint64_t slot{0};
+  std::string hash;
+  int64_t finalAt{0};
+};
+
+/**
+ * The highest of `blocks` that `tip` shows final (projects/finality FN009). It checks first, itself, what it reads:
+ * `tip` by `trail` (AuthorityTrail::verifyTip: the generation in force, this network, below any cutover or
+ * equivocation the trail holds), then `blocks` under it (checkBlocksUnderTip: the tip's block first, each the one
+ * below the one before). A block is final when its `finalAt` is at or before the start of the tip block's slot
+ * (`genesisTime + slot × slotDuration`; slot timing is fixed at genesis). `finalAt` never falls up the chain (FN007),
+ * so every block below the one returned is final too, and one above it is not yet. None when none of `blocks` is:
+ * the final ones lie further down, or none is yet.
+ *
+ * The chain's own rule (a program's finalized slot, PROGRAMS § 9.3), the tip's block in place of the one that
+ * includes the call: no clock of the client's and no node's word. A stale tip only makes less final. A service that
+ * does not take its relay at its word credits only at or below this block.
+ *
+ * So a block turns final only once a tip lands past its `finalAt`, not when the time comes. On a quiet network the
+ * next block may be the next heartbeat (`heartbeatSlots`, an epoch by default); a record the caller sends makes one.
+ * The caller hands the whole run, from the tip down to the final block: with a day's bound and a block every slot,
+ * some 12,000 headers (only headers are hashed, so records may be cleared). A one-shot check; a service that follows
+ * the chain keeps the links it checked and probes a few blocks instead.
+ */
+chain_tx::Roe<std::optional<FinalBlock>> finalUnderTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                       const std::vector<Ledger::ChainNode>& blocks);
 
 /** An account as a proof shows it, once checked: none when the account does not exist. */
 struct ProvenAccount {

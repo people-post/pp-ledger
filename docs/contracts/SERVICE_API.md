@@ -33,7 +33,13 @@ A service follows blocks in order and credits what it sees once it is final:
 2. **Final**: a block at or below the relay's `finalizedHeight` is final. Above it, blocks may still
    rewind (rarely: a beacon takeover's cutover); below it they rewind only by an operator's emergency
    ([BEACON_AUTHORITY § Rewind](BEACON_AUTHORITY.md#rewind)). Credit what may still rewind only as far
-   as the service can take it back.
+   as the service can take it back. A service that does not take its relay at its word (it reads
+   blocks and accounts by their proofs, as `pp-client` does) reads finality the same way:
+   `verify::finalUnderTip` (`ledger/chain/ClientVerify.h`) checks the signed tip and the blocks under
+   it, and gives the highest block whose `finalAt` is at or before the start of the tip block's slot
+   ([projects/finality](../../projects/finality/DECISIONS.md) FN009). Not its own clock, and not a
+   distance in slots: `finalAt` is a running maximum, which carries a larger bound forward after a
+   lowered one.
 3. **Stop** crediting, for a person to look, when:
    - a rewind drops a block at or below the `finalizedHeight` the service last read;
    - the status shows `equivocation` (the beacon key signed two blocks at one height; the relay halts
