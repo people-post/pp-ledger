@@ -154,6 +154,12 @@ protected:
     };
   }
 
+  /**
+   * A TX_ADD's admission refusal (chain code `code`), as every node answers it: a used idempotent id
+   * by name (E_DUPLICATE_ID: sent again, already done), anything else E_REQUEST.
+   */
+  static Error admissionRefusal(int32_t code, const std::string& message);
+
   /** Pack a handler result (Roe<std::string>) into a response and send it. */
   template <typename R>
   static void replyWith(const RequestQueue::Reply& reply, const R& result) {

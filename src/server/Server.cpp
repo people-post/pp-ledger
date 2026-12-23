@@ -118,6 +118,11 @@ uint64_t elapsedMs(RequestQueue::Clock::time_point from, RequestQueue::Clock::ti
 
 Server::Server() : requests_(std::make_unique<RequestQueue>(requestCapacity_)) {}
 
+Server::Error Server::admissionRefusal(int32_t code, const std::string& message) {
+  // Its idempotent id used already: named, so a sender of the same transaction again knows it was done.
+  return Error(code == chain_err::E_TX_DUPLICATE_ID ? E_DUPLICATE_ID : E_REQUEST, "Transaction refused: " + message);
+}
+
 Server::~Server() {
   stopAmpServer();
 }

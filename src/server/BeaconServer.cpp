@@ -1448,9 +1448,7 @@ BeaconServer::Roe<TxPool::Add> BeaconServer::admitToPool(const Ledger::Record& r
   // Only what could apply takes a place in the pool (load-resilience lr4): a badly signed or unfunded
   // record would be pulled by every leader and refused by each, ahead of valid ones, until it expires.
   if (auto admitted = beacon_.checkAdmission(record, now, /*verifySignatures=*/true); !admitted) {
-    // Its idempotent id used already: named, so a sender of the same transaction again knows it was done.
-    const bool duplicate = admitted.error().code == Chain::E_TX_DUPLICATE_ID;
-    return Error(duplicate ? E_DUPLICATE_ID : E_REQUEST, "Transaction refused: " + admitted.error().message);
+    return admissionRefusal(admitted.error().code, admitted.error().message);
   }
   txPool_.expire(now);
   const auto key = beacon_.idempotencyKeyOf(record);
