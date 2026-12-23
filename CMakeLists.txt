@@ -31,6 +31,10 @@ include(PpLedgerDeps)
 
 if(PP_LEDGER_BUILD_TESTS)
   enable_testing()
+  # Tests are listed when ctest starts, one binary after another, not after each link: CMake 4.4.0's
+  # post-build listing gives every test binary of a directory one JSON file, and a parallel build
+  # races on it (an empty file: "Syntax error: value, object or array expected").
+  set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
   # googletest is pp-cpp-third-party's (CS020); a build that already has one keeps it (CS015).
   # Its googletest module alone (pp-cpp-third-party v1.1.0+): another module may have fetched the repository already.
   if(NOT TARGET GTest::gtest)
