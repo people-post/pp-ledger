@@ -39,7 +39,10 @@ A service follows blocks in order and credits what it sees once it is final:
    it, and gives the highest block whose `finalAt` is at or before the start of the tip block's slot
    ([projects/finality](../../projects/finality/DECISIONS.md) FN009). Not its own clock, and not a
    distance in slots: `finalAt` is a running maximum, which carries a larger bound forward after a
-   lowered one.
+   lowered one. For such a service the relay's `finalizedHeight` is neither an upper nor a lower bound,
+   only a place to start probing: searching only below it lets a relay that reports it low hold the
+   service's final block down. An account proof shows the account as of the block the relay chose: take
+   one at the checked tip, and read "now" from that tip.
 3. **Stop** crediting, for a person to look, when:
    - a rewind drops a block at or below the `finalizedHeight` the service last read;
    - the status shows `equivocation` (the beacon key signed two blocks at one height; the relay halts
