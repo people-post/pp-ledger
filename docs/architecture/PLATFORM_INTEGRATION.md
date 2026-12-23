@@ -42,12 +42,14 @@ checks it). `cmake/PpLedgerDeps.cmake` adds them in order:
 
 **Targets** (`cmake/PpLedgerTargets.cmake`): `pp::ledger_common`, `pp::consensus`,
 `pp::network`, `pp::ledger`, `pp::client`, `pp::chain_types`, `pp::chain`, `pp::operation`,
-`pp::server`. `pp::operation` (operation files) needs only `pp::chain_types`, `pp::ledger` and
+`pp::server`, and `pp::ledger_test_chain` (a ledger in the caller's process for tests, built with
+`PP_LEDGER_BUILD_TEST_CHAIN`: [projects/test-chain](../../projects/test-chain/DESIGN.md)). `pp::operation` (operation files) needs only `pp::chain_types`, `pp::ledger` and
 `pp::ledger_common`: an app that must not reach the network links it alone. `pp_ledger_amp` (static,
 no alias) holds the Amp binding and is linked by `pp_client` and `pp_server`.
 
 **Options:** `PP_LEDGER_BUILD_APPS` and `PP_LEDGER_BUILD_TESTS` (ON at top level, OFF when
-embedded), `PP_LEDGER_BUILD_HTTP` (OFF), `PP_LEDGER_WARNINGS_AS_ERRORS` (ON at top level; when
+embedded), `PP_LEDGER_BUILD_HTTP` (OFF), `PP_LEDGER_BUILD_TEST_CHAIN` (as `PP_LEDGER_BUILD_TESTS`: a consumer's tests
+turn it on; never a product), `PP_LEDGER_WARNINGS_AS_ERRORS` (ON at top level; when
 embedded, the parent's `PP_WARNINGS_AS_ERRORS`, else OFF).
 
 **Embedding** (pp-specs cpp-source-layout § 8): another project takes pp-ledger with `FetchContent` or

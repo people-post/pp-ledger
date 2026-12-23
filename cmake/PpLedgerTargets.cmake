@@ -11,7 +11,8 @@ function(pp_ledger_define_aliases)
       pp_chain:chain
       pp_chain_types:chain_types
       pp_operation:operation
-      pp_server:server)
+      pp_server:server
+      pp_ledger_test_chain:ledger_test_chain)
   foreach(pair IN LISTS _pairs)
     string(REPLACE ":" ";" _parts "${pair}")
     list(GET _parts 0 _target)

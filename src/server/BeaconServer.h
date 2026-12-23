@@ -87,10 +87,15 @@ public:
   void submitBeaconSeedIfDue();
 
   /**
-   * Tests: open `workDir` as a start does (the chain, the signing keys, the seed secrets) with no
-   * config or network, the chain reading `clockSeconds` (none: the real clock).
+   * Tests: open `workDir` as a start does (the chain, the signing keys, the seed secrets, the request
+   * handlers) with no config or network, the chain reading `clockSeconds` (none: the real clock).
    */
   Roe<void> openForTest(const std::string& workDir, std::optional<int64_t> clockSeconds);
+  /** Tests: move the clock an openForTest chain reads (none: the real clock), and refresh as the loop does. */
+  void setClockForTest(std::optional<int64_t> clockSeconds) {
+    beacon_.setClockOverride(clockSeconds);
+    beacon_.refresh();
+  }
   /** Tests: what the pool holds for the slot leader. */
   std::vector<Ledger::Record> pooledForTest() const { return txPool_.pending(SIZE_MAX); }
 
@@ -251,6 +256,11 @@ private:
    * version changes only when the list does, so renewals cost nothing.
    */
   void registerServer(const Client::MinerInfo& minerInfo);
+  /**
+   * The beacon's clock in seconds, the one its slots run on: what admission, the pool and the miner
+   * registry go by. The wall clock (its offset is 0), or the test clock once one is set.
+   */
+  int64_t nowSeconds() const;
   /** Drop miners that have not renewed within MINER_RECORD_TTL. */
   void expireMinerRecords();
   Client::BeaconState buildStateResponse() const;

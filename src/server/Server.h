@@ -85,6 +85,17 @@ public:
    */
   void setLogFile(std::string logFile) { logFile_ = std::move(logFile); }
 
+  /**
+   * Serve one packed request now, on the caller's thread, and return the packed reply: for a node the
+   * caller's own process drives (pp::ledger::TestChain). It is a request from the wire without the
+   * transport and the queue: no connection limits or refusals at the door, no queue capacity, wait or
+   * expiry there, no lanes (projects/load-resilience); the request's own deadline, the admission and
+   * the handlers (the pool's limits among them) are as on the wire. A handler that would reply later
+   * (BLOCK_WAIT) and has not by its return gives "". A server that was run (run()) serves its queue on
+   * its own thread: there it refuses, with an error reply.
+   */
+  std::string serveNow(const std::string& body);
+
 protected:
   virtual bool useSignatureFile() const { return true; }
 
@@ -416,6 +427,8 @@ private:
   std::optional<Client::NodeHealth> health_;
   std::chrono::steady_clock::time_point healthPublishedAt_{};
   bool serving_{false};
+  /** Set by run(): from then on the server's thread serves requests, and serveNow refuses. */
+  std::atomic<bool> ranOnce_{false};
   /** Server thread: publish the health snapshot, at most once a second. */
   void publishHealth();
   /** io lane: the HEALTH reply, from the last snapshot. */

@@ -1,0 +1,491 @@
+#include "ledger/test_chain/TestChain.h"
+
+#include "server/BeaconServer.h"
+#include "server/Miner.h"
+#include "ledger/client/AccountAttachment.h"
+#include "ledger/client/Client.h"
+#include "ledger/client/InProcessLedgerTransport.h"
+#include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Crypto.h"
+#include "ledger/common/Utilities.h"
+#include "ledger/ledger/AccountIds.h"
+#include "ledger/operation/Operation.h"
+#include "ledger/program/Program.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <random>
+
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace pp::ledger {
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace op = operation;
+
+constexpr uint64_t kMinerId = AccountIds::ID_FIRST_ISSUED;
+/** What the test chain pays for each record it sends: above any minimum its own config asks. */
+constexpr uint64_t kFee = 100'000;
+/** Slots tried for one the miner leads before step() gives up. */
+constexpr uint64_t kMaxSlotsToLead = 1000;
+
+pp::Error failed(const std::string& what, const std::string& why) {
+  return pp::Error("TestChain: " + what + ": " + why);
+}
+
+fs::path freshDirectory() {
+  static std::atomic<uint64_t> next{0};
+#ifdef _WIN32
+  const auto pid = _getpid();
+#else
+  const auto pid = getpid();
+#endif
+  std::random_device random;
+  return fs::temp_directory_path() / ("pp-ledger-test-chain-" + std::to_string(pid) + "-" + std::to_string(next++) +
+                                      "-" + std::to_string(random()));
+}
+
+pp::Roe<utl::MlDsaKeyPair> newKey() {
+  auto key = utl::mlDsaGenerate();
+  if (!key) {
+    return failed("a key", key.error().message);
+  }
+  return key.value();
+}
+
+/** Init-config's key set: `keys`, `minSignatures` of them to sign. */
+std::string keySet(const std::vector<utl::MlDsaKeyPair>& keys, uint32_t minSignatures = 1) {
+  std::string out = R"({"publicKeys": [)";
+  for (size_t i = 0; i < keys.size(); ++i) {
+    out += (i ? R"(, ")" : R"(")") + utl::hexEncode(keys[i].publicKey) + R"(")";
+  }
+  return out + R"(], "minSignatures": )" + std::to_string(minSignatures) + "}";
+}
+
+std::string request(uint32_t type, const std::string& payload) {
+  Client::Request r;
+  r.type = type;
+  r.payload = payload;
+  return utl::binaryPack(r);
+}
+
+/** The payload of a packed reply, or its error. */
+pp::Roe<std::string> payloadOf(const std::string& what, const std::string& reply) {
+  auto response = utl::binaryUnpack<Client::Response>(reply);
+  if (!response) {
+    return failed(what, "no reply (" + response.error().message + ")");
+  }
+  if (response.value().errorCode != 0) {
+    return failed(what, response.value().payload);
+  }
+  return response.value().payload;
+}
+
+} // namespace
+
+struct TestChain::Impl {
+  Options options;
+  fs::path root;
+  bool ownRoot{false};
+  /** The admin (genesis) account: 3 keys, 2 to sign, the least a network has (AccountPolicy). */
+  std::vector<utl::MlDsaKeyPair> adminKeys;
+  utl::MlDsaKeyPair reserveKey, minerKey;
+  std::unique_ptr<BeaconServer> beacon;
+  std::unique_ptr<Miner> miner;
+  /** The chain's own reads (block 0, the config), through the beacon's handlers. */
+  Client client;
+  std::string genesisHash;
+  std::vector<Account> accounts;
+  int64_t clock{0};
+
+  ~Impl() {
+    miner.reset();
+    beacon.reset();
+    if (ownRoot) {
+      std::error_code ec;
+      fs::remove_all(root, ec);
+    }
+  }
+
+  void setClock(int64_t seconds) {
+    clock = seconds;
+    beacon->setClockForTest(seconds);
+    miner->setClockOverride(seconds);
+  }
+
+  std::string serve(const std::string& body) { return beacon->serveNow(body); }
+
+  int64_t slotStart(uint64_t slot) const { return miner->getSlotStartTime(slot); }
+
+  /** The slot `clock` is in. */
+  uint64_t slotAt(int64_t seconds) const {
+    const int64_t first = slotStart(0);
+    return seconds <= first ? 0 : static_cast<uint64_t>(seconds - first) / options.slotDuration;
+  }
+
+  pp::Roe<Ledger::ChainNode> tip() const {
+    auto block = miner->readBlock(miner->getNextBlockId() - 1);
+    if (!block) {
+      return failed("the tip", block.error().message);
+    }
+    return block.value();
+  }
+
+  /**
+   * The next slot the miner leads, as it runs it: the beacon's reveal if due, what the pool holds, then
+   * the seal at the slot's end. None when the miner has nothing to seal (an empty pool and no heartbeat
+   * due), as on a network.
+   */
+  pp::Roe<std::optional<Ledger::ChainNode>> seal() {
+    auto last = tip();
+    if (!last) {
+      return last.error();
+    }
+    uint64_t slot = std::max(slotAt(clock), last.value().block.slot + 1);
+    // The middle of the slot: past the delivery window of the one before (at most a third of a slot),
+    // so the miner collects for this one.
+    auto collecting = [&](uint64_t s) {
+      return std::max(clock, slotStart(s) + static_cast<int64_t>(options.slotDuration) / 2);
+    };
+    for (uint64_t tried = 0;; ++slot, ++tried) {
+      if (tried == kMaxSlotsToLead) {
+        return failed("a block", "the miner led none of " + std::to_string(kMaxSlotsToLead) + " slots");
+      }
+      setClock(collecting(slot));
+      miner->refresh();
+      if (miner->isSlotLeaderForSlot(slot)) {
+        break;
+      }
+    }
+    beacon->submitBeaconSeedIfDue();
+
+    // As a leader does: what the beacon holds, from its pool (TX_PULL).
+    auto pulled = payloadOf("the pool", serve(request(Client::T_REQ_TX_PULL, "")));
+    if (!pulled) {
+      return pulled.error();
+    }
+    auto records = utl::binaryUnpack<std::vector<Ledger::Record>>(pulled.value());
+    if (!records) {
+      return failed("the pool", records.error().message);
+    }
+    for (const auto& record : records.value()) {
+      // One the leader refuses stays out of the block, as on a network; the beacon drops it later.
+      (void)miner->addTransaction(record);
+    }
+
+    // Sealed at the slot's end, then delivered to the beacon (BLOCK_ADD), which commits and signs it.
+    setClock(slotStart(slot + 1));
+    Ledger::ChainNode block;
+    auto produced = miner->produceBlock(block);
+    if (!produced) {
+      return failed("a block", produced.error().message);
+    }
+    if (!produced.value()) {
+      return std::optional<Ledger::ChainNode>{};
+    }
+    if (auto added = payloadOf("block " + std::to_string(block.block.index),
+                               serve(request(Client::T_REQ_BLOCK_ADD, block.ltsToString())));
+        !added) {
+      miner->abandonBlock(block);
+      return added.error();
+    }
+    miner->markBlockProduction(block);
+    if (auto kept = miner->addBlock(block); !kept) {
+      return failed("the miner's copy of block " + std::to_string(block.block.index), kept.error().message);
+    }
+    return std::optional<Ledger::ChainNode>{std::move(block)};
+  }
+
+  pp::Roe<Ledger::ChainNode> step() {
+    auto sealed = seal();
+    if (!sealed) {
+      return sealed.error();
+    }
+    if (!sealed.value()) {
+      return failed("a block", "nothing to seal: no transaction pooled and no heartbeat due");
+    }
+    return std::move(*sealed.value());
+  }
+
+  pp::Roe<void> advance(uint64_t seconds) {
+    const int64_t until = clock + static_cast<int64_t>(seconds);
+    // The miner's turn every half epoch on the way, as a live chain has it: each epoch gets the beacon's
+    // seed reveal, and a heartbeat when one is due.
+    const int64_t hop = static_cast<int64_t>(options.slotDuration * std::max<uint64_t>(1, options.slotsPerEpoch / 2));
+    while (until - clock > hop) {
+      setClock(clock + hop);
+      if (auto sealed = seal(); !sealed) {
+        return sealed.error();
+      }
+    }
+    setClock(std::max(clock, until));
+    return {};
+  }
+
+  /** `record` to the beacon (TX_ADD), as a client sends it. */
+  pp::Roe<void> send(const std::string& what, const Ledger::Record& record) {
+    auto taken = payloadOf(what, serve(request(Client::T_REQ_TX_ADD, utl::binaryPack(record))));
+    if (!taken) {
+      return taken.error();
+    }
+    return {};
+  }
+
+  op::Common common(const std::vector<utl::MlDsaKeyPair>& keys, uint32_t minSignatures, uint64_t account) const {
+    op::Common c;
+    c.networkId = options.networkId;
+    c.genesisHash = genesisHash;
+    c.signers.account = account;
+    c.signers.minSignatures = minSignatures;
+    for (const auto& key : keys) {
+      c.signers.publicKeys.push_back(key.publicKey);
+    }
+    c.window = op::windowFrom(clock, 3600);
+    c.createdAt = clock;
+    return c;
+  }
+
+  /** `built`, signed by the first `minSignatures` of `keys`. */
+  pp::Roe<Ledger::Record> signed_(pp::Roe<op::Operation> built, const std::vector<utl::MlDsaKeyPair>& keys,
+                                  uint32_t minSignatures) const {
+    if (!built) {
+      return built.error();
+    }
+    for (uint32_t i = 0; i < minSignatures && i < keys.size(); ++i) {
+      if (auto signature = op::sign(built.value(), keys[i].privateKey); !signature) {
+        return signature.error();
+      }
+    }
+    return op::signedRecord(built.value());
+  }
+
+  pp::Roe<void> writeInitConfig() const {
+    auto fee = newKey();
+    auto registrar = newKey();
+    auto recycle = newKey();
+    auto recovery = newKey();
+    for (const auto* key : {&fee, &registrar, &recycle, &recovery}) {
+      if (!*key) {
+        return key->error();
+      }
+    }
+    std::ofstream out(root / "beacon" / "init-config.json");
+    out << R"({"networkId": ")" << options.networkId << R"(", "systemAccounts": {)"
+        << R"("genesis": )" << keySet(adminKeys, 2) << R"(, "fee": )" << keySet({fee.value()}) << R"(, "reserve": )"
+        << keySet({reserveKey}) << R"(, "registrar": )" << keySet({registrar.value()}) << R"(, "recycle": )"
+        << keySet({recycle.value()}) << "}"
+        << R"(, "recovery": )" << keySet({recovery.value()}) << R"(, "slotDuration": )" << options.slotDuration
+        << R"(, "slotsPerEpoch": )" << options.slotsPerEpoch << R"(, "heartbeatSlots": )" << options.slotsPerEpoch
+        << R"(, "finalitySeconds": )"
+        << options.finalitySeconds
+        // Never due: a test's jumps in time are no missed slots.
+        << R"(, "minerDueAfterSlots": 0)"
+        << R"(, "genesisMiners": [{"id": )" << kMinerId << R"(, "publicKeys": [")" << utl::hexEncode(minerKey.publicKey)
+        << R"("]}]})";
+    out.close();
+    if (!out) {
+      return failed("init-config.json", "not written");
+    }
+    return {};
+  }
+
+  pp::Roe<void> start() {
+    for (int i = 0; i < 5; ++i) {
+      auto made = newKey();
+      if (!made) {
+        return made.error();
+      }
+      (i < 3 ? adminKeys.emplace_back() : i == 3 ? reserveKey : minerKey) = made.value();
+    }
+    std::error_code ec;
+    fs::create_directories(root / "beacon", ec);
+    if (ec) {
+      return failed(root.string(), ec.message());
+    }
+    if (auto written = writeInitConfig(); !written) {
+      return written.error();
+    }
+    // Genesis as an operator makes it (pp-beacon --init, two admin keys), then the beacon opened on the
+    // test clock.
+    std::vector<std::string> adminKeyFiles;
+    for (size_t i = 0; i < 2; ++i) {
+      adminKeyFiles.push_back((root / ("admin" + std::to_string(i) + ".key")).string());
+      std::ofstream(adminKeyFiles.back()) << utl::hexEncode(adminKeys[i].privateKey) << "\n";
+    }
+    beacon = std::make_unique<BeaconServer>();
+    auto beaconInit = beacon->init((root / "beacon").string(), adminKeyFiles);
+    for (const auto& file : adminKeyFiles) {
+      fs::remove(file, ec);
+    }
+    if (!beaconInit) {
+      return failed("genesis", beaconInit.error().message);
+    }
+    clock = utl::getCurrentTime();
+    if (auto opened = beacon->openForTest((root / "beacon").string(), clock); !opened) {
+      return failed("the beacon", opened.error().message);
+    }
+    client.setTransport(
+        std::make_unique<InProcessLedgerTransport>([this](const std::string& body) { return serve(body); }));
+    auto genesis = client.fetchBlock(0);
+    if (!genesis) {
+      return failed("block 0", genesis.error().message);
+    }
+    const Ledger::ChainNode& block0 = genesis.value();
+    genesisHash = block0.hash;
+
+    miner = std::make_unique<Miner>();
+    Miner::InitConfig config;
+    config.workDir = (root / "miner").string();
+    config.minerId = kMinerId;
+    config.privateKeys.push_back(minerKey.privateKey);
+    if (auto minerInit = miner->init(config); !minerInit) {
+      return failed("the miner", minerInit.error().message);
+    }
+    if (auto added = miner->addBlock(block0); !added) {
+      return failed("the miner's block 0", added.error().message);
+    }
+    // From genesis exactly: heights, slots and epochs then count the same on every run (TK003).
+    setClock(slotStart(0));
+
+    if (auto made = makeAccounts(); !made) {
+      return made.error();
+    }
+    if (options.programsOn) {
+      if (auto on = programsOn(); !on) {
+        return on.error();
+      }
+    }
+    return {};
+  }
+
+  pp::Roe<void> makeAccounts() {
+    for (size_t i = 0; i < options.accounts; ++i) {
+      auto key = newKey();
+      if (!key) {
+        return key.error();
+      }
+      Account account{AccountIds::ID_FIRST_USER + i, key.value().publicKey, key.value().privateKey};
+      UserAccount user;
+      user.wallet.publicKeys = {account.publicKey};
+      user.wallet.minSignatures = 1;
+      user.wallet.keyType = Crypto::TK_ML_DSA_65;
+      user.wallet.mBalances[AccountIds::ID_GENESIS] = static_cast<int64_t>(options.balance);
+      user.meta = AccountAttachment::emptySerialized();
+      auto record = signed_(
+          op::newAccount(common({reserveKey}, 1, AccountIds::ID_RESERVE), account.id, user, options.balance, kFee),
+          {reserveKey}, 1);
+      if (!record) {
+        return failed("account " + std::to_string(account.id), record.error().message);
+      }
+      if (auto sent = send("account " + std::to_string(account.id), record.value()); !sent) {
+        return sent.error();
+      }
+      accounts.push_back(std::move(account));
+    }
+    if (options.accounts > 0) {
+      if (auto made = step(); !made) {
+        return made.error();
+      }
+    }
+    return {};
+  }
+
+  /** Every built-in program on from the next epoch, by a config update the admin key signs. */
+  pp::Roe<void> programsOn() {
+    auto current = client.fetchGenesisMeta();
+    if (!current) {
+      return failed("the config", current.error().message);
+    }
+    GenesisAccountMeta next = current.value();
+    next.config.programs.enabled.clear();
+    for (const uint64_t id : program::Registry::builtIn().ids()) {
+      next.config.programs.enabled.push_back(id);
+    }
+    std::sort(next.config.programs.enabled.begin(), next.config.programs.enabled.end());
+    auto record = signed_(op::configUpdate(common(adminKeys, 2, AccountIds::ID_GENESIS), next), adminKeys, 2);
+    if (!record) {
+      return failed("the programs", record.error().message);
+    }
+    if (auto sent = send("the programs", record.value()); !sent) {
+      return sent.error();
+    }
+    auto made = step();
+    if (!made) {
+      return made.error();
+    }
+    // In force from the next epoch: a block there.
+    const uint64_t epochSlots = options.slotsPerEpoch;
+    const uint64_t nextEpochSlot = (made.value().block.slot / epochSlots + 1) * epochSlots;
+    if (auto moved = advance(static_cast<uint64_t>(std::max<int64_t>(0, slotStart(nextEpochSlot) - clock))); !moved) {
+      return moved.error();
+    }
+    return {};
+  }
+};
+
+TestChain::TestChain(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+TestChain::~TestChain() = default;
+
+pp::Roe<std::unique_ptr<TestChain>> TestChain::create(const Options& options) {
+  auto impl = std::make_unique<Impl>();
+  impl->options = options;
+  impl->ownRoot = options.workDir.empty();
+  impl->root = impl->ownRoot ? freshDirectory() : fs::path(options.workDir);
+  if (auto started = impl->start(); !started) {
+    return started.error();
+  }
+  return std::unique_ptr<TestChain>(new TestChain(std::move(impl)));
+}
+
+std::unique_ptr<ILedgerTransport> TestChain::transport() {
+  Impl* impl = impl_.get();
+  return std::make_unique<InProcessLedgerTransport>([impl](const std::string& body) { return impl->serve(body); });
+}
+
+const std::string& TestChain::networkId() const {
+  return impl_->options.networkId;
+}
+
+const std::string& TestChain::genesisHash() const {
+  return impl_->genesisHash;
+}
+
+const std::vector<TestChain::Account>& TestChain::accounts() const {
+  return impl_->accounts;
+}
+
+int64_t TestChain::now() const {
+  return impl_->clock;
+}
+
+pp::Roe<void> TestChain::advance(uint64_t seconds) {
+  return impl_->advance(seconds);
+}
+
+pp::Roe<Ledger::ChainNode> TestChain::step() {
+  return impl_->step();
+}
+
+pp::Roe<void> TestChain::finalize() {
+  auto tip = impl_->tip();
+  if (!tip) {
+    return tip.error();
+  }
+  // The newest block's header says when it, and every block below it, is final (FN007); a node counts
+  // a block final by its clock, so no later block is needed.
+  const int64_t finalAt = tip.value().block.finalAt;
+  return advance(static_cast<uint64_t>(std::max<int64_t>(0, finalAt - impl_->clock)));
+}
+
+} // namespace pp::ledger

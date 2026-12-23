@@ -68,10 +68,6 @@ size_t Miner::getPendingTransactionCount() const {
   return pendingTxes_.size();
 }
 
-int64_t Miner::getConsensusTimestamp() const {
-  return chain_.getConsensusTimestamp();
-}
-
 int64_t Miner::getSlotStartTime(uint64_t slot) const {
   return chain_.getSlotStartTime(slot);
 }

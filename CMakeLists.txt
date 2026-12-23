@@ -14,6 +14,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(PP_LEDGER_BUILD_APPS "Build pp-beacon, pp-miner, pp-client, pp-relay" ${PROJECT_IS_TOP_LEVEL})
 option(PP_LEDGER_BUILD_HTTP "Build HTTP API server (pp-http)" OFF)
 option(PP_LEDGER_BUILD_TESTS "Build the testing tree" ${PROJECT_IS_TOP_LEVEL})
+# The in-process test chain (pp::ledger_test_chain, projects/test-chain): a test helper for this repository's tests
+# and a consumer's, never for a product. On with this repository's own tests.
+option(PP_LEDGER_BUILD_TEST_CHAIN "Build the in-process test chain (pp::ledger_test_chain)" ${PP_LEDGER_BUILD_TESTS})
 # Compiler warnings fail the build at the top level (CI), and inside another project only when its root asks for it
 # with the shared PP_WARNINGS_AS_ERRORS. An older compiler with false positives (GCC 12 on Debian 12, for one) turns it
 # off.
