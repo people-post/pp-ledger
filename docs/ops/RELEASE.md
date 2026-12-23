@@ -224,6 +224,65 @@ listed.)
 | testnet | | | | Not yet: on the `lib-v4` line, programs off ([§ Networks and formats](#networks-and-formats); [projects/release PHASES § R4](../../projects/release/PHASES.md#r4--testnet-launch)) |
 | mainnet | | | | Not yet: after the testnet's run ([§ R6](../../projects/release/PHASES.md#r6--soak-then-mainnet)) |
 
+## Upgrading a network
+
+Each node's operator upgrades their own nodes, one at a time, in the order the release notes give. Only a release
+whose change is code only or a new readable form ([§ What a release may change](#what-a-release-may-change)) is rolled
+out this way; a consensus change waits for rule activation.
+
+**Before**
+
+1. Read the release notes: the order, any step between nodes, any activation epoch.
+2. Check the pair: the oldest library running on the network beside the new one is in
+   [§ Networks and formats](#networks-and-formats) "Pairs passed". If it is not, the whole network moves in one
+   sitting: not mixed across a checkpoint or a genesis renewal, and no `T_CONFIG` sent until every node runs the new
+   build. If it is, the only config update sent while the network is mixed is the one the pair's run covers; any
+   other, a `programs` change included, waits until every node runs the new build, and programs stay off while any
+   `lib-v4` node is in the network ([§ Networks and formats](#networks-and-formats)).
+3. Before the first node takes a release from `lib-v7.8.0` on, check the network's history for B040: a relay of the
+   new build, started fresh from genesis, reaches the tip, or every `T_CONFIG` along the chain names the genesis id
+   ([§ Networks and formats](#networks-and-formats), "A config update keeps the network id").
+4. Note what each node runs now: `pp-client --host-file <work dir>/listen.multiaddr health` (its `version`, `commit`
+   and `tag`; [NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)).
+5. Keep the previous binary or image. Going back is the same steps with it, on the same work directory: a release
+   still writes the old form of anything it can read in a new one until every supported release reads the new.
+6. Run every node under a supervisor that starts it again when it exits (systemd `Restart=on-failure`, or
+   `restart: unless-stopped` as in [`deploy/compose.yml`](../../deploy/compose.yml)). A relay or a miner whose
+   upstream is not back within its startup window (5 minutes) exits non-zero, its log saying why ("onStart() failed:
+   …"); the supervisor brings it back once the upstream is.
+
+**Each node**, with no order in the notes: the beacon, then the relays, then the miners (the order L-SMOKE-MIXED's
+topology B runs). For each:
+
+1. Stop it with `SIGTERM` (as `docker stop` does) and wait for it to exit: a clean stop writes its ledger. Never start
+   the new build while the old one runs on the same work directory, and never run two beacons with one key, even for
+   a moment ([MOVING_THE_BEACON.md § Never](MOVING_THE_BEACON.md#never)).
+2. Start the new build on the same work directory, config and keys.
+3. Wait for `health --ready` to pass, then check that `health` shows the new build and that `nextBlockId` is within a
+   few blocks of the beacon's before the next node.
+
+What each stop does to the network:
+
+- **The beacon:** writes stop for as long as it is down. Transfers through a relay are answered "busy" or "the
+  upstream did not answer in time" at once (L-LOAD-UPSTREAM), reads go on, and no block is made. It replays its
+  ledger from genesis before it serves, so the pause grows with the chain: time a restart on a copy of the work
+  directory first. Once it is back, relays sync again within seconds (a dial that failed waits 1 s, then longer, up
+  to 30 s), miners register again within a minute, and the first block skips the slots it missed. Only a miner
+  already due (no block for `minerDueAfterSlots`, a day by default) and elected in those slots is charged for them,
+  so a restart of minutes charges nobody in practice ([MOVING_THE_BEACON.md](MOVING_THE_BEACON.md)).
+- **A relay:** its miners move to their next `beacons[]` entry, or wait for it and register again once it is back.
+  Clients reading through it are not answered until it is back.
+- **A miner:** its slots go empty while it is down; the chain goes on. Wait until it produces again (`health`
+  `blocksCommitted` above 0) before stopping the next one, and do not restart every miner in the epoch a checkpoint
+  rotation opens ([SETUP.md § Troubleshooting](SETUP.md#troubleshooting)).
+
+**After:** every node's `health` shows the new build; the release issue records when each network finished.
+
+**After an outage of the whole network** (every node down at once, a host restart, a power loss), start the nodes in
+any order. A relay or a miner whose upstream is down waits for it; once the beacon is back the network goes on with
+the history every node held, as L-SMOKE-COLD-RESTART checks with the beacon started last. If the beacon stays down
+past the startup window, the others exit and their supervisor starts them again.
+
 ## Release branches and backports
 
 The rules and bots for `release/X.Y`:

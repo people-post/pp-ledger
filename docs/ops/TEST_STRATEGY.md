@@ -38,6 +38,7 @@ Preferred entry point:
 ./scripts/test/pp_ledger_local_test.sh run --suite upstream       # a relay whose beacon is frozen, then gone
 ./scripts/test/pp_ledger_local_test.sh run --suite scale          # the data axis, in-process (~1 min)
 ./scripts/test/pp_ledger_local_test.sh run --suite topology       # fan-out, load into slots, churn (~4 min)
+./scripts/test/pp_ledger_local_test.sh run --suite coldrestart    # every node killed at once, the beacon back last (~10 min)
 ./scripts/test/pp_ledger_local_test.sh stop   # or clear | status
 ```
 
@@ -82,7 +83,7 @@ leaders: registered miners, the delivery window and heartbeats keep the tip movi
 |------|----------|--------|
 | **PR** | `ctest` (unit + Amp RPC compose) | Wired today via `scripts/ci-build.sh --with-tests` |
 | **Nightly / manual** | `--suite l0` / `l1` / `latejoin` via `pp_ledger_local_test.sh` | L0 / L1 / LATEJOIN green locally (`--suite smoke`, 10/10); **not CI-gated** yet |
-| **Weekly / manual** | Chaos restart, soak, capacity curves | Planned (`cost/flake` until green) |
+| **Weekly / manual** | Chaos restart (`--suite coldrestart`), soak, capacity curves | Cold restart green locally; soak and capacity curves planned (`cost/flake` until green) |
 | **Image** | `deploy/compose.yml` + `deploy/init.sh` via `--suite image` | Needs docker; builds the image unless `PP_LEDGER_IMAGE` is set |
 
 Do **not** PR-block on probabilistic empty-slot waits. Use clock/leader inject in
@@ -133,6 +134,7 @@ unit/integration; keep multi-process smoke for process isolation and sync.
 | **L-LOAD-SCALE** | The data axis: what grows with the chain — sync from genesis, a restart's replay, wallet history — stays linear and cheap | In-process (`test_ledger_scale`, `--suite scale`; skipped unless `PP_LEDGER_SCALE=1`) | A chain of real signed transfers built on virtual time (`PP_LEDGER_SCALE_ACCOUNTS` 1,000, `_BLOCKS` 1,000, `_TXS` 100 a block); reports tx/s synced and replayed and what fits in `startupSyncTimeout`; checks a restart replays at least half as fast as a sync and a wallet-history request stays under 50 ms; JSON in `build/ledger-scale.json`; about a minute. Beside it, unit tests: a replay reads the ledger in linear time (`ReplayReadsTheLedgerInLinearTime`), a startup sync that progresses is not cut off (`ALongSyncThatProgressesIsNotCutOff`), the renewal echo is as long as the burst (`RenewalEchoTest`, an in-process miner, ~20 s); green |
 | **L-LOAD-TOPOLOGY** | What only shows between nodes holds: start-up, fan-out, load into slots, churn | Smoke (`scripts/test/pp_ledger_topology_smoke.sh`, `--suite topology`) | Own network. Transfers from the first slots: none refused late, none lost. Relays added behind the beacon (1, 5, 9): every relay within 3 blocks, the beacon's run-loop turns under 1 s. Transfers through the relay at 20/s, then 40/s with 4,000 reads/s: taken, included within 3 blocks, at least 0.8 of the slots with their block, no block lost. The miners' relay stopped 10 s: every miner registers again, transfers go through; each miner stopped 8 s in turn: the chain goes on, every transfer included; about 3–4 minutes; green |
 | **L-SMOKE-CHAOS** | Restart relay/miner; recover or fail clean | Smoke | Covered by L-LOAD-TOPOLOGY (churn: the miners' relay restarted, each miner restarted in turn) |
+| **L-SMOKE-COLD-RESTART** | The whole network down at once comes back on its own | Smoke (`scripts/test/pp_ledger_cold_restart_smoke.sh`, `--suite coldrestart`) | Own network; transfers taken and included, then every node killed at once (SIGKILL), started again miners first, then the relay, the beacon 60 s later (`PP_LEDGER_COLD_RESTART_BEACON_LATE`): none exits while it waits, every node ready again and holding the same block it held, the chain grows, every miner registers again, transfers taken and included, every node within 3 blocks. Then past the startup window (5 min; `PP_LEDGER_COLD_RESTART_PAST_WINDOW=0` skips it): the relay and the miners give up and exit non-zero, each log saying why, and once started again, as a supervisor does, the same checks pass. The operator's side: [RELEASE.md § Upgrading a network](RELEASE.md#upgrading-a-network); about 10 minutes; green |
 | **L-ADV-INGRESS** | Malformed / oversize / replay at RPC ingress | Integration (`ClientRejectsOversizeRequest`, `TruncatedClientRequestReturnsErrorResponse`, `EmptyRequestBodyReturnsErrorResponse`, `UnknownRequestTypeReturnsErrorResponse`, `RoundTripSurvivesDatagramDuplication`, `IdenticalRequestReplayIsIdempotentEcho`); fuzz targets of the request, its payloads, records, blocks and transaction meta ([FUZZ.md](FUZZ.md)) | |
 | **L-FORK-CHOICE** | Competing slot blocks / reorg | — | `non-goal` until fork choice ships |
 | **L-MULTI-BEACON** | Inter-beacon sync / BFT | — | `non-goal` (see [SERVER.md](../architecture/SERVER.md) future) |
@@ -159,6 +161,7 @@ unit/integration; keep multi-process smoke for process isolation and sync.
 | `scripts/test/pp_ledger_overload_smoke.sh` | L-LOAD-OVERLOAD |
 | `scripts/test/pp_ledger_upstream_smoke.sh` | L-LOAD-UPSTREAM |
 | `scripts/test/pp_ledger_topology_smoke.sh` | L-LOAD-TOPOLOGY |
+| `scripts/test/pp_ledger_cold_restart_smoke.sh` | L-SMOKE-COLD-RESTART |
 | `test-network.sh` / `test-checkpoint-cycles.sh` | Thin root wrappers |
 | `deploy/compose.yml`, `deploy/init.sh` | Sample stack; the image smoke (`--suite image`) runs it |
 
