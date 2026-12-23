@@ -16,13 +16,13 @@ namespace pp::ledger {
 
 /**
  * The beacon authority along a run of blocks that are not committed yet (beacon-authority ba5),
- * starting from what a node holds: its network, the certificate in force and the admin set
- * (genesis account wallet).
+ * starting from what a node holds: its network, the certificate in force, the admin set (genesis
+ * account wallet) and the config state.
  *
  * observe() follows each block's authority changes — a config update replacing the admin set (and
- * its config pending to the next epoch), a beacon certificate raising the generation — and takes one
- * only if the admin set in force at
- * that point signed it; a genesis renewal must agree with what it followed. The chain of signatures starts at the node's own state, so blocks from an
+ * its config pending to the next epoch), a beacon certificate raising the generation — and takes
+ * one only if the admin set in force at that point signed it; a genesis renewal must agree with
+ * what it followed. The chain of signatures starts at the node's own state, so blocks from an
  * untrusted upstream cannot move the trail to a key the admin set did not certify. verifyTip()
  * then checks a signed tip against the generation in force at the trail's end: the tip's own
  * generation, its key; an older generation is superseded.
