@@ -6,6 +6,7 @@
 #include "common/ResultOrError.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -147,6 +148,11 @@ public:
    * one. Nothing checks it; a reader must (AuthorityTrail::verifyTip).
    */
   pp::Roe<Client::SignedTip> signTip(const BeaconKey& key, uint64_t height) const;
+  /**
+   * A config update the admin set signs, sent to the beacon as is: `change` edits the config in force. Nothing here
+   * checks what it changes, so the test sees the chain's own answer; step() seals it.
+   */
+  pp::Roe<void> sendConfigUpdate(const std::function<void(GenesisAccountMeta&)>& change);
   /**
    * `statement` signed by `key` (its signature replaced), whatever it names: as a beacon that signs wrongly would sign
    * one (BEACON_AUTHORITY § Signed final block), for a reader to refuse. Its fields are the test's to set.

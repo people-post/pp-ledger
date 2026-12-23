@@ -2680,10 +2680,13 @@ TEST_F(ChainComposeTest, AuthorityProof_GivesTheConfigInForce) {
   auto& producer = harness_.producer;
   const auto& cfg = harness_.chainConfig; // 10 slots an epoch, finality an hour
   const std::vector<utl::MlDsaKeyPair> rotated = {makeKeyPair(), makeKeyPair(), makeKeyPair()};
-  auto configRecord = [&](uint64_t finality, uint64_t idem, bool byRotated) {
+  auto configRecord = [&](uint64_t finality, uint64_t idem, bool byRotated, const std::string& networkId = "") {
     Chain::GenesisAccountMeta gm;
     gm.config = cfg;
     gm.config.finalitySeconds = finality;
+    if (!networkId.empty()) {
+      gm.config.networkId = networkId;
+    }
     gm.genesis.wallet = producer.getAccount(AccountBuffer::ID_GENESIS).value().wallet;
     gm.genesis.wallet.publicKeys = {rotated[0].publicKey, rotated[1].publicKey, rotated[2].publicKey};
     gm.genesis.wallet.minSignatures = 2;
@@ -2746,6 +2749,13 @@ TEST_F(ChainComposeTest, AuthorityProof_GivesTheConfigInForce) {
   auto refused = AuthorityTrail::replayProof(harness_.genesis.block, twice, 2, 0);
   ASSERT_FALSE(refused.isOk());
   EXPECT_NE(refused.error().message.find("already pending"), std::string::npos) << refused.error().message;
+
+  // Nor does one naming another network id, signed by the admin set in force (beacon-authority B040).
+  Client::AuthorityProof renamed;
+  renamed.steps = {{1, 0, configRecord(7200, 4, false, cfg.networkId + "-other")}};
+  auto refusedId = AuthorityTrail::replayProof(harness_.genesis.block, renamed, 1, 0);
+  ASSERT_FALSE(refusedId.isOk());
+  EXPECT_NE(refusedId.error().message.find("network id is fixed"), std::string::npos) << refusedId.error().message;
 }
 
 // account-watch AW001: transfers to one account, read from final blocks only, page by page, with the
@@ -3036,7 +3046,7 @@ struct ConfigUpdateProbe {
 
 // Slot timing is fixed at genesis (BLOCK_PIPELINE open item D): the slot schedule is set once
 // from it, so a config update may not change slotDuration or slotsPerEpoch either way.
-TEST_F(ChainComposeTest, ConfigUpdate_RefusesSlotTimingChanges) {
+TEST_F(ChainComposeTest, ConfigUpdate_RefusesSlotTimingChanges) { // and the network id (beacon-authority B040)
   auto& producer = harness_.producer;
   producer.setClockOverride(producer.getSlotStartTime(1));
   ConfigUpdateProbe probe(harness_);
@@ -3050,6 +3060,7 @@ TEST_F(ChainComposeTest, ConfigUpdate_RefusesSlotTimingChanges) {
   refused([](auto& c) { c.slotDuration += 1; }, "Slot duration is fixed at genesis");
   refused([](auto& c) { c.slotsPerEpoch += 1; }, "Slots per epoch is fixed at genesis");
   refused([](auto& c) { c.slotsPerEpoch -= 1; }, "Slots per epoch is fixed at genesis");
+  refused([](auto& c) { c.networkId += "-other"; }, "The network id is fixed at genesis"); // B040
   auto other = tryConfig([](auto& c) { c.maxTransactionsPerBlock += 1; });
   EXPECT_TRUE(other.isOk()) << other.error().message;
 }

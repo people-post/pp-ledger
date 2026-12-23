@@ -161,6 +161,9 @@ chain_tx::Roe<void> AuthorityTrail::observeConfig(const Ledger::Record& record, 
   if (!tx || !gm.ltsFromString(tx.value().meta)) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Unreadable config update");
   }
+  if (gm.config.networkId != networkId_) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "The network id is fixed at genesis"); // B040
+  }
   if (pending_.has_value() && epoch < pending_->activationEpoch) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION, "A config update is already pending (applies from epoch " +
                                                              std::to_string(pending_->activationEpoch) + ")");

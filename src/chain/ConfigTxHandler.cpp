@@ -52,6 +52,11 @@ chain_tx::Roe<void> validateConfigChange(const BlockChainConfig& next, const std
   if (next.genesisTime != current->genesisTime) {
     return chain_tx::TxError(chain_err::E_TX_VALIDATION, "Genesis time mismatch");
   }
+  // The network id is fixed at genesis too: the authority trail checks admin records, certificates and tips under the
+  // genesis id, the chain records and producer signatures under the config's (beacon-authority B040).
+  if (next.networkId != current->networkId) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "The network id is fixed at genesis");
+  }
   // Slot timing is fixed at genesis: the slot schedule (SlotCommittee) is set once from it, and
   // slot / epoch numbering must stay continuous for every node, replay and late join included.
   if (next.slotDuration != current->slotDuration) {

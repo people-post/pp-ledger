@@ -215,6 +215,24 @@ TEST(TestChainTest, ARefusedTransactionIsNamedByWhatItMeans) {
   EXPECT_EQ(codeOf(once), Client::E_DUPLICATE_ID) << "the beacon names it, as a relay does";
 }
 
+TEST(TestChainTest, AConfigUpdateKeepsTheNetworkId) {
+  TestChain::Options options;
+  options.programsOn = false; // no update pending: one at a time
+  auto chain = makeChain(options);
+  ASSERT_TRUE(chain);
+  auto renamed = chain->sendConfigUpdate([](GenesisAccountMeta& meta) { meta.config.networkId += "-other"; });
+  ASSERT_FALSE(renamed) << "a config update naming another network is taken";
+  EXPECT_NE(renamed.error().message.find("The network id is fixed at genesis"), std::string::npos)
+      << renamed.error().message;
+
+  auto kept = chain->sendConfigUpdate([](GenesisAccountMeta& meta) { meta.config.heartbeatSlots -= 1; });
+  ASSERT_TRUE(kept) << kept.error().message;
+  auto made = chain->step();
+  ASSERT_TRUE(made) << made.error().message;
+  EXPECT_TRUE(std::any_of(made.value().block.records.begin(), made.value().block.records.end(),
+                          [](const Ledger::Record& record) { return record.type == Ledger::T_CONFIG; }));
+}
+
 /** What a run counts from genesis: each block's height and slot, the clock's slot. */
 std::vector<std::pair<uint64_t, uint64_t>> countedFromGenesis(TestChain& chain, Client& client) {
   std::vector<std::pair<uint64_t, uint64_t>> out;
