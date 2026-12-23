@@ -65,7 +65,10 @@ jobs:
             kind="dev"
             # Named by the newest library tag the commit holds (main's releases are lib-v* tags), so the image says
             # which library line it runs; 0.0.0 only if it holds none.
-            lib="$(git describe --tags --abbrev=0 --match 'lib-v[0-9]*' HEAD 2>/dev/null || echo lib-v0.0.0)"
+            if ! lib="$(git describe --tags --abbrev=0 --match 'lib-v[0-9]*' HEAD 2>/dev/null)"; then
+              echo "::warning::${commit} holds no lib-v* tag (or the tags were not fetched): the dev image is named 0.0.0-dev.<sha>."
+              lib="lib-v0.0.0"
+            fi
             version="${lib#lib-v}-dev.$(git rev-parse --short=8 HEAD)"
             image_version="${version}"
             echo "Dev image of ${INPUT_REF} (${commit})"

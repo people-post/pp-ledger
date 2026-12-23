@@ -33,6 +33,11 @@ over the ledger RPC, in parallel, and renders the answers (`client/HealthMetrics
 The image build has no `.git`: release.yml passes them (`PP_LEDGER_RELEASE_VERSION`, `PP_BUILD_COMMIT`,
 `PP_BUILD_TAG`, Dockerfile build arguments). A release reports its candidate's tag: it is that candidate's image.
 
+A dev image's `version` is on the library line (`lib-v*`); the other rows are on the product line (`vX.Y.Z`, the
+project version). It is a commit at or after that library tag, not the tagged library: the "Pairs passed" rows in
+[RELEASE.md § Networks and formats](../ops/RELEASE.md#networks-and-formats) cover only the tagged commit, so
+`7.9.0-dev.<commit>` is covered by lib-v7.9.0's row only when `<commit>` is lib-v7.9.0's.
+
 ## Per-host exporter
 
 `pp-http --metrics-only --metrics-target NAME=MULTIADDR …` (or `PP_HTTP_METRICS_ONLY=1`) serves only `/metrics`, for
