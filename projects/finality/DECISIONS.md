@@ -142,3 +142,22 @@ with a record left out; and `verify::transfersTo`, the transfers to an account i
 **Alternatives:** The client's clock against `finalAt` (no node's word, but the clock's); a distance in slots (wrong
 after a lowered bound); a type that marks checked blocks (a larger change to `Client`; the call checking for itself
 is the smallest step to the same end).
+
+## FN010 — The beacon names the final block with each tip
+
+**Date:** 2026-12-23
+**Status:** Proposed (2026-12-23): for review, then the owner's go. It adds a signed format, frozen once released, and
+needs a node release on each network.
+**Decision:** With each tip it signs, the beacon signs a statement naming the final block as of the tip block's slot
+start (FN009's rule): `Client::SignedFinal` v1 over `"pp-ledger/signed-final/v1"`, served beside the tip under a new
+`STATUS` key `signedFinal`. Relays check it against their own headers and pass it on unchanged. A mismatch is
+refused and reported, not a halt. A client verifies it with the tip (`verify::finalOfTip`); with none served, it falls
+back to FN009, or counts nothing final, never to a relay's `finalizedHeight`. [DESIGN.md](DESIGN.md) § Finality a
+client checks.
+**Rationale:** FN009 makes the client rebuild the final block from up to 370,000 headers at the 30-day bound. A
+statement makes it one verified read at any bound, with no state in the client. The beacon computes it from headers it
+already signs, every relay can recompute it, and a client that takes the beacon's signature for the chain trusts
+nothing new.
+**Alternatives:** A run of headers the client holds and extends (state in every client, its own rewind rules, close to
+what FN008 removed); a second `SignedTip` version carrying the final block (every reader refuses another version, and
+the tip sits in the tip file and in equivocation evidence); a relay's `finalizedHeight` (the relay's word).

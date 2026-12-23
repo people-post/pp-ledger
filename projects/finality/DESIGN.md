@@ -100,6 +100,63 @@ node's authority proof cannot move it.
 | `GET /v1/events?after={seq}` | `{events: [{seq, kind, …}]}` — `rewind` (`keptUpTo`, `droppedUpTo`, `generation`, `crossedFinality`), `equivocation` (the halted height), `certificate` (a new generation) |
 | `POST /v1/tx/submit` | A transaction signed elsewhere, passed on (later: withdrawals; the gateway holds no key) |
 
+## Finality a client checks (FN009, FN010)
+
+**FN009 (built): from the headers under a signed tip.** `verify::finalUnderTip(trail, tip, blocks)` checks the tip and
+the blocks under it, and gives the highest block whose `finalAt` is at or before the start of the tip block's slot: a
+program's finalized slot (PROGRAMS § 9.3) with the tip's block in place of the call's. The caller hands the run from
+the tip down to the final block: some 12,300 headers at a day's bound with 7 s slots and a block in every slot, some
+370,000 at the 30-day bound. A service that follows the chain keeps the links it checked and probes a few blocks. A
+phone or a small node can do neither, and a node that counts payments from ledger nodes it does not run takes their
+`finalizedHeight` on their word today. Nothing signed names the final block, so a client must rebuild it.
+
+**FN010 (proposed): the beacon names the final block with each tip.**
+
+- **The statement** (`Client::SignedFinal`, version 1): `networkId`, `generation`, `tipHeight`, `tipHash`, `hasFinal`,
+  `finalHeight`, `finalHash`, `finalSlot`, and an ML-DSA-65 `signature` by the generation's key over
+  `"pp-ledger/signed-final/v1"` ‖ pack(each field). The final block is FN009's: the highest whose `finalAt` is at or
+  before the tip block's slot start; none when no block is yet. It is a function of the headers the tip already
+  signs, so it adds no trust to a client that takes the beacon's signature for the chain.
+- **Signed with each tip.** Right after it signs a tip (`TipSigner`), the beacon finds the final block in its own
+  headers by bisection on `finalAt`, as `finalizedSlotBelow` does for a program (O(log n) block reads), signs the
+  statement, and writes it to `data/signed-final.dat` after `signed-tip.dat`. At start it signs one for the stored tip
+  if there is none (it names the same block every time: nothing to equivocate). A rewind that drops the tip drops it.
+- **How it travels.** `STATUS` gains a key, `signedFinal`, served only beside the `signedTip` it names. Old readers
+  ignore it: `BeaconState` reads named keys. The tip itself does not change: a second `SignedTip` version is out,
+  since every reader refuses another version (`Client::SignedTip::ltsFromString`), and the same bytes sit in the
+  beacon's tip file and inside equivocation evidence. `TipReply` (`BLOCK_WAIT`, `BLOCK_ADD`) does not carry it.
+- **Relays check it.** A relay keeps the statement with the tip it names, recomputes the final block from its own
+  headers (it holds every block up to a tip it adopted), and passes it on unchanged only when they agree.
+- **A client reads it.** `verify::finalOfTip(trail, tip, signedFinal)` verifies the tip (`verifyTip`), that the
+  statement names exactly that tip (network, generation, height, hash), and its signature by that generation's key,
+  then gives the final block it names. Constant cost at any bound, no run and no state. A block at or below it is
+  read as a follower reads one: linked up to its hash. FN009's call stays, as the check behind it and the fallback.
+
+**A statement that does not match a relay's headers.** Only the generation's key signs it, and an honest beacon
+computes it from the headers it signed, so a mismatch shows the key misused or the beacon broken. Proposed: refuse
+and report, not halt. The relay does not pass it on, logs an error-level alert, keeps the statement and the tip in
+`data/final-fault.dat`, and passes no `signedFinal` of that generation afterwards, so its clients fall back (below).
+The chain need not stop: every node checks `finalAt` in each header itself, so blocks are unaffected; only the
+shortcut is withdrawn. The other way is to treat it as an equivocation, halting above it: heavier, for a fault that
+moves no block. Spreading the evidence to other nodes, as `EQUIVOCATION_ADD` does, can follow.
+
+**A relay that serves no statement** (an old relay, or a beacon that does not sign one yet). A client that can falls
+back to FN009, from the headers. One that can't, such as a phone, counts nothing final and says why ("no signed final
+block from this relay"). Neither falls back to the relay's `finalizedHeight`.
+
+**What a final block does not show: the payments in it (open, a separate decision).** The statement names a block F.
+A payment counted final must still be shown in a block at or below F, and a node that counts payments from ledger
+nodes it does not run takes the transfer list on their word too. Three ways, each a change to another format:
+blocks linked up to F, with the payment found in a block whose records hash to its `txRoot` (many blocks again); an
+account proof at F (state kept per block, or a proof served at a past block); a commitment in the account leaf to
+what the account received (the account leaf's format). That choice waits for the payment side's needs, as FN011.
+FN010 does not depend on it: F's height, hash and slot compose with any of the three, since each shows a payment at
+or below F.
+
+**Rollout and cost.** A pp-ledger minor release, then a node release on each network (beacon and relays). Until a
+network's beacon signs statements, clients fall back as above. One more signature per committed block (about 3.3 KB in
+`STATUS`) and O(log n) reads to sign it. Once released, the statement's format is frozen.
+
 ## Wire
 
 - `BlockChainConfig` gains `finalitySeconds`; the genesis meta's version rises: networks start from a
