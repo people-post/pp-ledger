@@ -146,8 +146,8 @@ is the smallest step to the same end).
 ## FN010 — The beacon names the final block with each tip
 
 **Date:** 2026-12-23
-**Status:** Proposed (2026-12-23): for review, then the owner's go. It adds a signed format, frozen once released, and
-needs a node release on each network.
+**Status:** Accepted (Hongwei, 2026-12-23). It adds a signed format, frozen once released, and needs a node release on
+each network.
 **Decision:** With each tip it signs, the beacon signs a statement naming the final block as of the tip block's slot
 start (FN009's rule): `Client::SignedFinal` v1 over `"pp-ledger/signed-final/v1"`, served beside the tip under a new
 `STATUS` key `signedFinal`. Relays check it against their own headers and pass it on unchanged. A mismatch is
@@ -174,7 +174,7 @@ the tip sits in the tip file and in equivocation evidence); a relay's `finalized
 ## FN011 — New networks start with a heartbeat of about 5 minutes
 
 **Date:** 2026-12-23
-**Status:** Proposed (2026-12-23): for review, then the owner's go; separate from FN010, so each is accepted alone.
+**Status:** Accepted (Hongwei, 2026-12-23); separate from FN010, so each is accepted alone.
 **Decision:** The default `heartbeatSlots` for a new network (`defaultConfig`, the beacon's `--init`) is about 5
 minutes of slots (43 at 7 s), not an epoch. A running network changes by a `T_CONFIG` signed by the genesis quorum, in
 force from the next epoch boundary: operations.
