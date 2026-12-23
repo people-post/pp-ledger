@@ -197,6 +197,9 @@ Outcome classify(Kind kind, const Client::Roe<std::string>& reply) {
       return Outcome::Timeout;
     case Client::E_EXPIRED:
       return Outcome::Expired;
+    case Client::E_TX_INVALID:
+    case Client::E_TX_REFUSED:
+      return Outcome::Refused;
     default:
       break;
   }

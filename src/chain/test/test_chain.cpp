@@ -34,6 +34,25 @@ using namespace pp::ledger;
 
 using namespace pp::ledger::chain_test;
 
+// A node holding no chain yet judges no record by the rules: its own state, not an E_TX_* refusal
+// (a TX_ADD answers it unnamed, not as the record refused).
+TEST(ChainTest, AdmissionOnANodeWithNoChainIsItsOwnState) {
+  Chain chain;
+  Ledger::TxDefault tx;
+  tx.fromWalletId = (1ULL << 30) + 1;
+  tx.toWalletId = (1ULL << 30) + 2;
+  tx.amount = 1;
+  tx.idempotentId = 9;
+  tx.validationTsMax = 2'000'000'000;
+  Ledger::Record record;
+  record.type = Ledger::T_DEFAULT;
+  record.data = utl::binaryPack(tx);
+  record.signatures = {"sig"};
+  auto admitted = chain.checkAdmission(record, 1'800'000'000, /*verifySignatures=*/true);
+  ASSERT_FALSE(admitted);
+  EXPECT_EQ(admitted.error().code, Chain::E_STATE_INIT) << admitted.error().message;
+}
+
 TEST(ChainTest, GenesisAccountMeta_RoundTrip) {
   Chain::GenesisAccountMeta gm;
   gm.config = makeChainConfig(12345);

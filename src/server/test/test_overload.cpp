@@ -177,17 +177,61 @@ TEST(OverloadTest, ADuplicateIdIsNamedAndNotRetried) {
   EXPECT_EQ(node.got.size(), 1u) << "sent once: it is done, not busy";
 }
 
+// A refused record is named, and sent once: the same bytes are refused again (no retry on it).
+TEST(OverloadTest, ARefusedRecordIsNamedAndNotRetried) {
+  for (const uint16_t code : {Client::E_TX_INVALID, Client::E_TX_REFUSED}) {
+    ScriptedNode node;
+    node.replies = {reply(code, "Transaction refused: Insufficient balance")};
+    Client client;
+    client.setTransport(node.transport());
+    auto sent = client.submitTransaction(someRecord(), 10s);
+    ASSERT_FALSE(sent);
+    EXPECT_EQ(sent.error().code, code);
+    EXPECT_FALSE(Client::isRetryable(sent.error()));
+    EXPECT_EQ(node.got.size(), 1u);
+  }
+}
+
+// A code this library does not name (one a newer node may send, as 22 and 23 reach a library older than
+// them) reads as a plain refusal: E_SERVER_ERROR, with the node's text, sent once. A node of an older
+// library refusing as E_SERVER_ERROR stays a valid answer: nothing depends on every node naming it.
+TEST(OverloadTest, AnUnnamedCodeReadsAsAPlainRefusal) {
+  for (const uint16_t code : {uint16_t{1}, uint16_t{24}, uint16_t{99}}) {
+    ScriptedNode node;
+    node.replies = {reply(code, "Transaction refused: something newer")};
+    Client client;
+    client.setTransport(node.transport());
+    auto sent = client.submitTransaction(someRecord(), 10s);
+    ASSERT_FALSE(sent);
+    EXPECT_EQ(sent.error().code, Client::E_SERVER_ERROR) << "code " << code;
+    EXPECT_NE(sent.error().message.find("something newer"), std::string::npos);
+    EXPECT_FALSE(Client::isRetryable(sent.error()));
+    EXPECT_EQ(node.got.size(), 1u);
+  }
+}
+
 /** Reaches Server::replyWith (static, protected): what every handler's result goes through. */
 struct ReplyProbe : Server {
   using Server::admissionRefusal;
   using Server::replyWith;
 };
 
-// A relay checking a transaction itself answers a used idempotent id by name, as the beacon does: a
-// sender behind a relay learns it was done, not that it was refused.
-TEST(OverloadTest, AnAdmissionRefusalNamesADuplicateOnEveryNode) {
-  for (const auto& [code, wire] : std::vector<std::pair<int32_t, uint16_t>>{
-           {chain_err::E_TX_DUPLICATE_ID, Client::E_DUPLICATE_ID}, {chain_err::E_TX_SIGNATURE, 1}}) {
+// A relay checking a transaction itself names its refusal as the beacon does: a used idempotent id (done
+// already), bytes it never admits, a record the rules refuse at this state. A window not
+// open yet and the node's own state stay unnamed.
+TEST(OverloadTest, AnAdmissionRefusalIsNamedAlikeOnEveryNode) {
+  for (const auto& [code, wire] :
+       std::vector<std::pair<int32_t, uint16_t>>{{chain_err::E_TX_DUPLICATE_ID, Client::E_DUPLICATE_ID},
+                                                 {chain_err::E_TX_MALFORMED, Client::E_TX_INVALID},
+                                                 {chain_err::E_TX_TIME_OUTSIDE_WINDOW, Client::E_TX_INVALID},
+                                                 {chain_err::E_TX_SIGNATURE, Client::E_TX_REFUSED},
+                                                 {chain_err::E_TX_FEE, Client::E_TX_REFUSED},
+                                                 {chain_err::E_TX_PROGRAM, Client::E_TX_REFUSED},
+                                                 {chain_err::E_ACCOUNT_BALANCE, Client::E_TX_REFUSED},
+                                                 {chain_err::E_ACCOUNT_NOT_FOUND, Client::E_TX_REFUSED},
+                                                 {chain_err::E_TX_WINDOW_NOT_OPEN, 1},
+                                                 {chain_err::E_LEDGER_READ, 1},
+                                                 {chain_err::E_STATE_INIT, 1}}) {
     std::string sent;
     ReplyProbe::replyWith([&sent](std::string body) { sent = std::move(body); },
                           Service::Roe<std::string>(ReplyProbe::admissionRefusal(code, "Duplicate idempotent id: 9")));
@@ -198,16 +242,20 @@ TEST(OverloadTest, AnAdmissionRefusalNamesADuplicateOnEveryNode) {
   }
 }
 
-// The server sends the code only for a handler's E_ACCOUNT_NOT_FOUND; a chain code that happens to
-// equal a client code (10 to 14, 20) is not passed on as one.
-TEST(OverloadTest, OnlyANotFoundOrADuplicateAnswerCarriesItsCode) {
+// The server sends the code only for a handler's named answers; a chain code that happens to equal a
+// client code (10 to 14, 20 to 23) is not passed on as one.
+TEST(OverloadTest, OnlyANamedAnswerCarriesItsCode) {
   for (const auto& [code, wire] :
        std::vector<std::pair<int32_t, uint16_t>>{{Server::E_ACCOUNT_NOT_FOUND, Client::E_ACCOUNT_NOT_FOUND},
                                                  {Server::E_DUPLICATE_ID, Client::E_DUPLICATE_ID},
+                                                 {Server::E_TX_INVALID, Client::E_TX_INVALID},
+                                                 {Server::E_TX_REFUSED, Client::E_TX_REFUSED},
                                                  {Server::E_REQUEST, 1},
                                                  {Client::E_BUSY, 1},
                                                  {Client::E_ACCOUNT_NOT_FOUND, 1},
-                                                 {Client::E_DUPLICATE_ID, 1}}) {
+                                                 {Client::E_DUPLICATE_ID, 1},
+                                                 {Client::E_TX_INVALID, 1},
+                                                 {Client::E_TX_REFUSED, 1}}) {
     std::string sent;
     ReplyProbe::replyWith([&sent](std::string body) { sent = std::move(body); },
                           Service::Roe<std::string>(Service::Error(code, "no")));
@@ -341,6 +389,11 @@ TEST(OverloadTest, ARelayAnswersForItsUpstreamInCodes) {
   auto duplicate = answer(error(Client::E_DUPLICATE_ID, "Transaction refused: Duplicate idempotent id: 9"));
   EXPECT_EQ(duplicate.errorCode, Client::E_DUPLICATE_ID);
   EXPECT_NE(duplicate.payload.find("Duplicate idempotent id"), std::string::npos);
+  // A refused record, named upstream: passed down as itself.
+  for (const uint16_t code : {Client::E_TX_INVALID, Client::E_TX_REFUSED}) {
+    auto named = answer(error(code, "Transaction refused: Insufficient balance"));
+    EXPECT_EQ(named.errorCode, code);
+  }
   // Refusing: the upstream's own refusal is passed on as such (final).
   auto refused = answer(error(Client::E_SERVER_ERROR, "Transaction refused: Invalid or duplicate signature"));
   EXPECT_FALSE(Client::isOverloadCode(refused.errorCode));

@@ -2442,19 +2442,26 @@ std::optional<std::string> Chain::getBeaconReveal(uint64_t epoch) const {
 }
 
 Chain::Roe<void> Chain::checkAdmission(const Ledger::Record& record, int64_t nowSec, bool verifySignatures) const {
+  // A node holding no chain yet (a relay before it read its genesis) judges no record: its own state,
+  // not the record's (no E_TX_* code, so a TX_ADD answers it unnamed). Past this, the window check's
+  // "config not initialized" (E_TX_VALIDATION) cannot come; a missing authority is E_STATE_INIT where
+  // the signatures are checked, and a certificate's own check is not reached from here.
+  if (!txContext_.optChainConfig.has_value()) {
+    return Error(E_STATE_INIT, "This node holds no chain yet");
+  }
   switch (record.type) {
     case Ledger::T_GENESIS:
     case Ledger::T_RENEWAL:
     case Ledger::T_END_USER:
     case Ledger::T_IMPORT:
       // Written by a leader or a genesis, never submitted: no leader takes one from the pool.
-      return Error(E_TX_VALIDATION, "A record of type " + std::to_string(record.type) + " is not submitted");
+      return Error(E_TX_MALFORMED, "A record of type " + std::to_string(record.type) + " is not submitted");
     default:
       break;
   }
   auto typed = record.decode();
   if (!typed) {
-    return Error(E_TX_VALIDATION, "Unknown or malformed transaction payload");
+    return Error(E_TX_MALFORMED, "Unknown or malformed transaction payload");
   }
   if (verifySignatures) {
     if (auto signed_ = validateTxSignatures(record, 0, chain_block::BlockAdmissionMode::Full); !signed_) {
@@ -2472,7 +2479,7 @@ Chain::Roe<void> Chain::checkAdmission(const Ledger::Record& record, int64_t now
       },
       typed.value());
   if (ended) {
-    return Error(E_TX_VALIDATION, "Transaction validity window ended");
+    return Error(E_TX_TIME_OUTSIDE_WINDOW, "Transaction validity window ended");
   }
   if (record.type == Ledger::T_BEACON_CERT) {
     return {}; // checked as a certificate (offerCertificate); it applies only in the block it is due

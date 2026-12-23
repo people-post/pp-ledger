@@ -88,6 +88,8 @@ public:
   constexpr static int32_t E_TX_DUPLICATE_ID = chain_err::E_TX_DUPLICATE_ID;
   constexpr static int32_t E_TX_VALIDATION_TIMESPAN = chain_err::E_TX_VALIDATION_TIMESPAN;
   constexpr static int32_t E_TX_TIME_OUTSIDE_WINDOW = chain_err::E_TX_TIME_OUTSIDE_WINDOW;
+  constexpr static int32_t E_TX_WINDOW_NOT_OPEN = chain_err::E_TX_WINDOW_NOT_OPEN;
+  constexpr static int32_t E_TX_MALFORMED = chain_err::E_TX_MALFORMED;
 
   constexpr static int32_t E_LEDGER_WRITE = chain_err::E_LEDGER_WRITE;
   constexpr static int32_t E_LEDGER_READ = chain_err::E_LEDGER_READ;
