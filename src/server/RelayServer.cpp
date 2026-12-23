@@ -1,3 +1,4 @@
+#include "server/NodeFile.h"
 #include "server/RelayServer.h"
 #include "chain/PredecessorCheck.h"
 #include "server/NetworkAnchor.h"
@@ -29,6 +30,7 @@ void RelayServer::fillHealth(Client::NodeHealth& health) const {
   FollowerServer::fillHealth(health);
   health.role = "relay";
   health.networkId = networkId_;
+  health.finalFault = finalCheck_.faultInForce(upstreamTip_.latest());
 }
 
 void RelayServer::rankUpstreamsAtStart() {
@@ -86,6 +88,7 @@ Service::Roe<void> RelayServer::onStart() {
   }
 
   orderRewindIfDue(); // a certificate kept before the node went down
+  loadFinalFault();
   // A relay that already holds the genesis checks it again: predecessorDir may be new (B037).
   if (const std::string& dir = followerConfig().anchor.predecessor_dir; !dir.empty() && relay_.getNextBlockId() > 0) {
     auto genesis = relay_.readBlock(0);
@@ -139,7 +142,92 @@ void RelayServer::startBeaconStateRefresh() {
           noteEquivocation(*evidence, "the upstream's STATUS", /*pushUp=*/false);
         }
         noteSignedTip(status.value().signedTip);
+        noteSignedFinal(status.value().signedFinal);
       }));
+}
+
+void RelayServer::noteSignedFinal(const std::optional<Client::SignedFinal>& statement) {
+  const auto& tip = upstreamTip_.latest();
+  if (!statement || !tip) {
+    return;
+  }
+  auto trail = relay_.authorityTrail();
+  if (!trail) {
+    return;
+  }
+  const auto& beacon = trail.value().beacon();
+  const bool held = tip->height < relay_.getNextBlockId();
+  if (finalCheck_.hear(*tip, *statement, beacon.publicKey, beacon.generation, held, ownFinal()) ==
+      FinalStatementCheck::Outcome::Fault) {
+    reportFinalFault();
+  }
+}
+
+void RelayServer::checkHeardFinal() {
+  const auto& tip = upstreamTip_.latest();
+  if (!tip || tip->height >= relay_.getNextBlockId()) {
+    return;
+  }
+  if (finalCheck_.check(*tip, ownFinal()) == FinalStatementCheck::Outcome::Fault) {
+    reportFinalFault();
+  }
+}
+
+FinalStatementCheck::Mine RelayServer::ownFinal() const {
+  return [this](const Client::SignedTip& tip) -> std::optional<Client::SignedFinal> {
+    auto mine = relay_.finalStatementFor(tip, finalCheck_.lastFinalHeight());
+    if (!mine) {
+      if (finalUncheckedWarnedAt_ != tip.height) { // once a tip, not at every STATUS refresh
+        finalUncheckedWarnedAt_ = tip.height;
+        log().warning << "Final block statement for the tip at block " << tip.height
+                      << " not checked: " << mine.error().message;
+      }
+      return std::nullopt;
+    }
+    return mine.value();
+  };
+}
+
+std::string RelayServer::finalFaultPath() const {
+  return (std::filesystem::path(getWorkDir()) / DIR_DATA / FILE_FINAL_FAULT).string();
+}
+
+void RelayServer::reportFinalFault() {
+  const auto& fault = finalCheck_.fault();
+  if (!fault) {
+    return;
+  }
+  const std::string path = finalFaultPath();
+  if (auto written = node_file::replace(path, fault->ltsToString()); !written) {
+    log().error << "Final fault evidence not written to " << path << ": " << written.error().message;
+  }
+  const auto named = [](const Client::SignedFinal& s) {
+    return s.hasFinal ? "block " + std::to_string(s.finalHeight) : std::string("none");
+  };
+  const std::string why = fault->equivocation
+                              ? "two statements for one tip name " + named(fault->statement) + " and " +
+                                    named(fault->other) + " (a final equivocation)"
+                              : "it names " + named(fault->statement) + " final, which this relay's headers do not";
+  log().error << "ALERT: the beacon key of generation " << fault->generation()
+              << " signed a final block statement this relay refuses (tip at block " << fault->tip.height
+              << "): " << why << ". Its statements are no longer passed on (STATUS.finalFault); blocks flow on. Keep "
+              << path << " and report it to whoever holds the key.";
+}
+
+void RelayServer::loadFinalFault() {
+  const std::string path = finalFaultPath();
+  auto bytes = node_file::readIfExists(path);
+  if (!bytes || !bytes.value()) {
+    return;
+  }
+  FinalFault fault;
+  if (!fault.ltsFromString(*bytes.value())) {
+    log().warning << path << " is not final fault evidence: ignored";
+    return;
+  }
+  finalCheck_.restore(fault.generation());
+  log().warning << "Final block statements of beacon generation " << fault.generation() << " withdrawn (" << path
+                << ")";
 }
 
 bool RelayServer::coversBlock(const Client::TipReply& reply, const Ledger::ChainNode& block) const {
@@ -205,6 +293,8 @@ Client::BeaconState RelayServer::buildStateResponse() const {
   state.networkId = networkId_;
   state.registryVersion = registryVersion_;
   state.signedTip = upstreamTip_.latest();
+  state.signedFinal = finalCheck_.served(state.signedTip);
+  state.finalFault = finalCheck_.faultInForce(state.signedTip);
   state.equivocation = relay_.getEquivocation();
   state.recovery = relay_.getRecoveryStatus();
   state.rewound = relay_.getLastRewind();

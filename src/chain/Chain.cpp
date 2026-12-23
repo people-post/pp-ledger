@@ -2185,13 +2185,12 @@ Chain::Roe<void> Chain::checkFinalAt(const Ledger::Block& block) const {
   return {};
 }
 
-Chain::Roe<std::optional<uint64_t>> Chain::finalizedHeight() const {
+Chain::Roe<std::optional<uint64_t>> Chain::highestFinalBy(int64_t time, uint64_t through,
+                                                          std::optional<uint64_t> from) const {
   const uint64_t first = txContext_.ledger.getStartingBlockId();
-  const uint64_t next = getNextBlockId();
-  if (next <= first) {
+  if (through < first) {
     return std::optional<uint64_t>{};
   }
-  const int64_t now = getConsensusTimestamp();
   auto finalAt = [&](uint64_t id) -> Roe<int64_t> {
     auto b = readBlock(id);
     if (!b) {
@@ -2200,27 +2199,104 @@ Chain::Roe<std::optional<uint64_t>> Chain::finalizedHeight() const {
     return b.value().block.finalAt;
   };
   // finalAt never falls along the chain (a running maximum, FN007): the final blocks are a prefix.
-  auto lowest = finalAt(first);
-  if (!lowest) {
-    return lowest.error();
+  uint64_t lo = first, hi = through;
+  bool started = false;
+  if (from && *from > first && *from <= through) {
+    auto at = finalAt(*from);
+    if (!at) {
+      return at.error();
+    }
+    if (at.value() <= time) {
+      // Up in doubling steps from a block known final, then halve: about twice the log of the distance moved.
+      lo = *from;
+      uint64_t step = 1;
+      while (true) {
+        if (through - lo < step) {
+          hi = through;
+          break;
+        }
+        auto probe = finalAt(lo + step);
+        if (!probe) {
+          return probe.error();
+        }
+        if (probe.value() > time) {
+          hi = lo + step - 1;
+          break;
+        }
+        lo += step;
+        step *= 2;
+      }
+      started = true;
+    }
   }
-  if (lowest.value() > now) {
-    return std::optional<uint64_t>{};
+  if (!started) {
+    auto lowest = finalAt(first);
+    if (!lowest) {
+      return lowest.error();
+    }
+    if (lowest.value() > time) {
+      return std::optional<uint64_t>{};
+    }
   }
-  uint64_t lo = first, hi = next - 1;
   while (lo < hi) {
     const uint64_t mid = lo + (hi - lo + 1) / 2;
     auto f = finalAt(mid);
     if (!f) {
       return f.error();
     }
-    if (f.value() <= now) {
+    if (f.value() <= time) {
       lo = mid;
     } else {
       hi = mid - 1;
     }
   }
   return std::optional<uint64_t>(lo);
+}
+
+Chain::Roe<std::optional<uint64_t>> Chain::finalizedHeight() const {
+  const uint64_t next = getNextBlockId();
+  if (next == 0) {
+    return std::optional<uint64_t>{};
+  }
+  return highestFinalBy(getConsensusTimestamp(), next - 1);
+}
+
+Chain::Roe<Client::SignedFinal> Chain::finalStatementFor(const Client::SignedTip& tip,
+                                                         std::optional<uint64_t> from) const {
+  auto tipBlock = readBlock(tip.height);
+  if (!tipBlock) {
+    return tipBlock.error();
+  }
+  if (tipBlock.value().hash != tip.blockHash) {
+    return Error(E_INVALID_ARGUMENT, "Block " + std::to_string(tip.height) + " held is not the signed tip's");
+  }
+  Client::SignedFinal statement;
+  statement.networkId = tip.networkId;
+  statement.generation = tip.generation;
+  statement.tipHeight = tip.height;
+  statement.tipHash = tip.blockHash;
+  const int64_t tipStart = getSlotStartTime(tipBlock.value().block.slot);
+  auto found = highestFinalBy(tipStart, tip.height, from);
+  if (!found) {
+    return found.error();
+  }
+  if (!found.value()) {
+    // The final block may lie below the blocks held (a node started from a checkpoint): say so, never "none".
+    if (txContext_.ledger.getStartingBlockId() > 0) {
+      return Error(E_INVALID_ARGUMENT, "No block held is final under the tip: the final block lies below block " +
+                                           std::to_string(txContext_.ledger.getStartingBlockId()));
+    }
+    return statement;
+  }
+  auto finalBlock = readBlock(*found.value());
+  if (!finalBlock) {
+    return finalBlock.error();
+  }
+  statement.hasFinal = true;
+  statement.finalHeight = finalBlock.value().block.index;
+  statement.finalHash = finalBlock.value().hash;
+  statement.finalSlot = finalBlock.value().block.slot;
+  return statement;
 }
 
 std::optional<Ledger::Record> Chain::currentCertificateRecord() const {

@@ -210,7 +210,8 @@ Beacon::Roe<void> Beacon::addBlock(const Ledger::ChainNode& block) {
 }
 
 Beacon::Roe<void> Beacon::openTipSigning(const std::vector<utl::MlDsaKeyPair>& keys, bool acceptLedgerTip) {
-  auto signer = std::make_unique<TipSigner>(workDir() + "/" + FILE_SIGNED_TIP, keys);
+  auto signer =
+      std::make_unique<TipSigner>(workDir() + "/" + FILE_SIGNED_TIP, keys, workDir() + "/" + FILE_SIGNED_FINAL);
   signer->redirectLogger(log().getFullName() + ".TipSigner");
   if (auto loaded = signer->load(); !loaded) {
     return Error(5, loaded.error().message);
@@ -364,7 +365,42 @@ TipSigner::Roe<void> Beacon::signCommittedTip() {
       log().error << signed_.error().message << ": this beacon stands down (stops committing, serves reads)";
     }
   }
+  if (signed_) {
+    signFinalOfTip(authority->beacon);
+  }
   return signed_;
+}
+
+void Beacon::signFinalOfTip(const BeaconCertificate& cert) {
+  // The statement is a shortcut beside the tip (projects/finality FN010): a failure leaves the tip
+  // served without one, as an older beacon's is, and never stops the beacon.
+  const auto& tip = tipSigner_->latest();
+  if (!tip || (tipSigner_->latestFinal() && tipSigner_->latestFinal()->names(*tip))) {
+    return;
+  }
+  // The last statement's final block (an older tip's) is where the search starts: final never falls.
+  std::optional<uint64_t> from;
+  if (const auto& last = tipSigner_->latestFinal(); last && last->hasFinal) {
+    from = last->finalHeight;
+  }
+  auto statement = chain_.finalStatementFor(*tip, from);
+  if (!statement) {
+    log().warning << "No final block statement for the tip at block " << tip->height << ": "
+                  << statement.error().message;
+    return;
+  }
+  if (auto signed_ = tipSigner_->signFinal(cert, statement.value()); !signed_) {
+    log().warning << "Final block statement for the tip at block " << tip->height
+                  << " not signed: " << signed_.error().message;
+  }
+}
+
+std::optional<Client::SignedFinal> Beacon::getSignedFinal() const {
+  if (!tipSigner_ || !tipSigner_->latest() || !tipSigner_->latestFinal() ||
+      !tipSigner_->latestFinal()->names(*tipSigner_->latest())) {
+    return std::nullopt;
+  }
+  return tipSigner_->latestFinal();
 }
 
 // Private helper methods
@@ -608,6 +644,10 @@ Beacon::Roe<void> Beacon::dropSignedTipAbove(uint64_t height) {
     return {}; // none, or unreadable (openTipSigning reports it), or still within the kept blocks
   }
   if (auto removed = node_file::remove(path); !removed) {
+    return Error(3, removed.error().message);
+  }
+  // Its statement goes with it (TipSigner reads one only beside the tip it names).
+  if (auto removed = node_file::remove(workDir() + "/" + FILE_SIGNED_FINAL); !removed) {
     return Error(3, removed.error().message);
   }
   droppedTipThisStart_ = true;

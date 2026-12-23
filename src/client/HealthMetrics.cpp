@@ -182,6 +182,8 @@ std::string renderHealthMetrics(const std::vector<HealthMetricsTarget>& targets)
         answered([](const H& h) -> std::optional<double> { return static_cast<double>(h.generation); }));
   gauge(out, targets, "pp_ledger_halted", "Halted on equivocation evidence",
         answered([](const H& h) -> std::optional<double> { return flag(h.halted); }));
+  gauge(out, targets, "pp_ledger_final_fault", "Generation whose final block statements were withdrawn (0: none)",
+        answered([](const H& h) -> std::optional<double> { return static_cast<double>(h.finalFault.value_or(0)); }));
   gauge(out, targets, "pp_ledger_recovery_pending", "A recovery of the admin set is pending",
         answered([](const H& h) -> std::optional<double> { return flag(h.recoveryPending); }));
   gauge(out, targets, "pp_ledger_standing_down", "Beacon stood down (another key is certified)",

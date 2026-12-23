@@ -376,6 +376,53 @@ public:
   };
 
   /**
+   * The beacon's statement of the final block under a tip it signed (projects/finality FN010): the
+   * highest block whose `finalAt` is at or before the start of the tip block's slot (FN009's rule),
+   * or none yet. Signed by the tip's generation's key with each tip; served beside it as STATUS
+   * `signedFinal`. A function of the tip, so one tip has one statement: two that differ in what they
+   * name (sameNaming) are a final equivocation, a provable fault of the key. Two with the same fields
+   * and other signature bytes are not (ML-DSA signs with fresh randomness).
+   */
+  struct SignedFinal {
+    constexpr static const uint32_t VERSION = 1;
+
+    std::string networkId;
+    uint64_t generation{0};
+    uint64_t tipHeight{0};
+    std::string tipHash; ///< raw, the signed tip's blockHash
+    bool hasFinal{false};
+    uint64_t finalHeight{0}; ///< with hasFinal
+    std::string finalHash;   ///< raw, with hasFinal
+    uint64_t finalSlot{0};   ///< with hasFinal
+    std::string signature;   ///< ML-DSA-65, by the generation's beacon key, over signingMessage()
+
+    /** Domain-separated bytes the beacon signs: "pp-ledger/signed-final/v1" ‖ pack(each field). */
+    std::string signingMessage() const;
+    /** True when `signature` is `publicKey`'s over signingMessage(). */
+    bool verify(const std::string& publicKey) const;
+    /** True when it names exactly `tip`: network, generation, height and hash. */
+    bool names(const SignedTip& tip) const;
+    /** Same tip and same final block (the signature aside). */
+    bool sameNaming(const SignedFinal& other) const;
+
+    bool operator==(const SignedFinal& other) const { return sameNaming(other) && signature == other.signature; }
+
+    template <typename Archive>
+    void serialize(Archive& ar) {
+      ar & networkId & generation & tipHeight & tipHash & hasFinal & finalHeight & finalHash & finalSlot & signature;
+    }
+
+    /**
+     * Versioned bytes (disk, and the `signedFinal` field of STATUS). A STATUS reader takes a version it does not
+     * know as no statement (BeaconState::ltsFromMeta), so a later version never breaks an older client's STATUS.
+     */
+    std::string ltsToString() const;
+    bool ltsFromString(const std::string& str);
+    /** The version the bytes start with; none when they are too short to hold one. */
+    static std::optional<uint32_t> versionOf(const std::string& str);
+  };
+
+  /**
    * BLOCK_WAIT and BLOCK_ADD reply: the replying node's next block id and the latest signed tip
    * it holds (relays pass the beacon's on unchanged).
    */
@@ -510,12 +557,24 @@ public:
     std::optional<uint64_t> finalizedHeight;
     /** The finality bound in force, in seconds (FN001); 0 before a config is loaded. */
     uint64_t finalitySeconds{0};
+    /**
+     * The beacon's statement of the final block under `signedTip` (projects/finality FN010); served
+     * only beside the tip it names. Absent from a node that serves none: an old one, a beacon that
+     * signs none yet, or a relay that withdrew them (finalFault).
+     */
+    std::optional<SignedFinal> signedFinal;
+    /**
+     * The generation whose statements this relay withdrew after a fault (one that did not match its
+     * headers, or two for one tip): a reason to show, never a check. No statement counts more final
+     * for it.
+     */
+    std::optional<uint64_t> finalFault;
 
     Meta ltsToMeta() const;
     Roe<bool> ltsFromMeta(const Meta& meta);
     /**
      * For people and JSON (pp-client status, pp-http /api/beacon/state): ltsToMeta() with its binary
-     * fields (headHash and the packed signedTip, certificate, equivocation, rewound, recovery) as
+     * fields (headHash and the packed signedTip, signedFinal, certificate, equivocation, rewound, recovery) as
      * 0x-prefixed hex. Not read back: the wire stays ltsToMeta().
      */
     Meta toJsonMeta() const;
@@ -539,8 +598,10 @@ public:
     std::optional<uint64_t> upstreamNextBlockId; ///< relay: from the upstream's signed tip
     std::optional<int64_t> lastSyncAgeSeconds;   ///< relay, miner: since the last successful sync
     std::optional<uint64_t> signedTipHeight;
-    uint64_t generation{0};      ///< beacon generation in force
-    bool halted{false};          ///< equivocation evidence held (beacon-authority ba6)
+    uint64_t generation{0}; ///< beacon generation in force
+    bool halted{false};     ///< equivocation evidence held (beacon-authority ba6)
+    /** Relay: the generation whose final block statements it withdrew (projects/finality FN010); blocks flow on. */
+    std::optional<uint64_t> finalFault;
     bool recoveryPending{false}; ///< a recovery waits (ba7)
     bool standingDown{false};    ///< beacon: another key is certified
     uint64_t requestQueueDepth{0};

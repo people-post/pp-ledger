@@ -34,6 +34,8 @@ no migration (networks start from a new genesis on a change).
 | `RecoveryAnnouncement` | 1 | `networkId`, `adminPublicKeys`, `adminMinSignatures` (`uint8`) | `T_RECOVERY` `meta` |
 | `SignedTip` | 1 | `networkId`, `generation`, `height`, `blockHash` (raw), `signature` | `STATUS.signedTip`, `data/signed-tip.dat` |
 | `TipReply` | — | `nextBlockId`, `hasSignedTip`, `signedTip` (unversioned) | `BLOCK_WAIT`, `BLOCK_ADD` replies |
+| `SignedFinal` | 1 | `networkId`, `generation`, `tipHeight`, `tipHash` (raw), `hasFinal`, `finalHeight`, `finalHash` (raw), `finalSlot`, `signature` | `STATUS.signedFinal`, `data/signed-final.dat` ([§ Signed final block](#signed-final-block)) |
+| `FinalFault` | 1 | `tip` (unversioned), `statement` (unversioned), `equivocation`, `other` (unversioned) | a relay's `data/final-fault.dat` |
 | `Equivocation` | 1 | `first`, `second` (unversioned tips, `first.blockHash < second.blockHash`) | `STATUS.equivocation`, `EQUIVOCATION_ADD`, `data/equivocation.dat` |
 | `AuthorityProof` | — | `steps`: `AuthorityStep {blockId, epoch, record}`… | `AUTHORITY_PROOF` reply |
 | `RecoveryStatus` | — | `announcedAt`, `applyEpoch`, `adminPublicKeys`, `adminMinSignatures` | `STATUS.recovery` |
@@ -43,7 +45,7 @@ no migration (networks start from a new genesis on a change).
 | `StateSnapshot` | 3 | `predecessor {networkId, height, blockHash, stateRoot, header}` (raw hashes; `header`: block *H* without its body), `config` (`BlockChainConfig` in force at `height`), `accounts`: `{id, wallet, blockId, attachment}`… by ascending id — the account leaf's fields (`attachment` in full; the leaf hashes it) | `pp-client export-state` file, for a re-genesis to import ([§ State export](#state-export)) |
 
 Code: `include/ledger/chain/Types.h` (authority, certificate, announcement), `include/ledger/client/Client.h` (tip,
-evidence, replies).
+final block statement, evidence, replies), `src/server/FinalStatementCheck.h` (`FinalFault`).
 
 ## Genesis authority
 
@@ -224,6 +226,57 @@ One signature authenticates the hash chain below it, so the block format does no
   latest tip it holds (which may be higher). Relays keep the newest tip they hear from upstream
   that verifies (higher height, or higher generation at one height) and pass it on unchanged. A
   miner's `STATUS` is its own `MinerStatus` and carries none of these.
+
+## Signed final block
+
+With each tip it signs, the beacon signs a statement naming the final block under it (projects/finality FN010):
+the highest block whose `finalAt` is at or before the start of the tip block's slot (FN009's rule), or none yet
+(`Client::SignedFinal`):
+
+| Field | Meaning |
+|-------|---------|
+| `networkId`, `generation`, `tipHeight`, `tipHash` | The signed tip it is for, exactly |
+| `hasFinal` | Whether a block is final under that tip yet; without one, the three below are 0, empty and 0 |
+| `finalHeight`, `finalHash`, `finalSlot` | The final block: its index, raw hash and slot |
+| `signature` | ML-DSA-65 by the generation's key over `"pp-ledger/signed-final/v1"` ‖ pack(`networkId`) ‖ pack(`generation`) ‖ pack(`tipHeight`) ‖ pack(`tipHash`) ‖ pack(`hasFinal`) ‖ pack(`finalHeight`) ‖ pack(`finalHash`) ‖ pack(`finalSlot`) |
+
+It is a function of the headers the tip already signs (`Chain::finalStatementFor`), so it adds no trust to a client
+that takes the beacon's signature for the chain. It carries no `finalAt`: a client that wants it reads the one block
+whose hash is `finalHash`.
+
+- **The beacon** signs it right after the tip and writes it to `data/signed-final.dat` after `signed-tip.dat`. One
+  tip has one statement: it never signs a second naming another block for a tip (`TipSigner::signFinal`). At start
+  it signs one for the stored tip if it has none; a statement for an older tip (a crash between the two writes) is
+  not read, and a rewind that drops the tip drops its statement. A failure to make one is logged; the tip is then
+  served without one.
+- **Where it travels:** `STATUS.signedFinal`, only beside the `signedTip` it names. `TipReply` does not carry it.
+  Old readers ignore the key, and a reader takes a version it does not know as no statement, never as a failed
+  `STATUS` (`SignedFinal::versionOf`); version-1 bytes that do not parse are a broken reply. A relay's tip may
+  briefly show without its statement (one arriving in a `BLOCK_WAIT` reply waits for the next `STATUS` refresh,
+  one sync at most): no statement never means nothing is final.
+- **Relays check it.** A relay keeps the statement heard beside the tip it holds, when that generation's key
+  signed it, and checks it against its own headers once it holds the tip's block (`FinalStatementCheck`); it serves
+  it only then, unchanged. A statement whose tip's block is not held yet waits: lag is not a mismatch.
+- **A client reads it** with `verify::finalOfTip(trail, tip, statement)`: the tip checked (`verifyTip`), the
+  statement naming exactly that tip, signed by that generation's key, a final block below the tip with a 32-byte
+  hash, or none. A client that reads the named block itself checks its hash, height and slot against the
+  statement. With no statement served, it falls back to `verify::finalUnderTip` (from the headers), or counts
+  nothing final: never to a relay's `finalizedHeight`.
+
+**A final equivocation:** two statements, both validly signed by the generation's key, for one tip (network,
+generation, height, hash) naming different final blocks (`hasFinal`, `finalHeight`, `finalHash` or `finalSlot`).
+It proves the key misused with no header needed. The same naming with other signature bytes is not one (ML-DSA
+signs with fresh randomness, and the beacon re-signs at start).
+
+**A mismatch or a final equivocation is refused and reported, not a halt.** Every node checks `finalAt` in each
+header itself, so blocks are unaffected; only the shortcut is withdrawn. The relay passes the statement on no
+further, logs an error-level alert, keeps the evidence in `data/final-fault.dat` (`FinalFault`: the tip, the
+statement, and the second statement of an equivocation), and passes no `signedFinal` of that generation afterwards.
+`STATUS.finalFault` and `HEALTH.finalFault` (gauge `pp_ledger_final_fault`, [NODE_METRICS.md](NODE_METRICS.md)) name
+the generation, so a client tells a withdrawal from a relay that serves no statements; the flag is a reason to show,
+never a check. The operator keeps `data/final-fault.dat` and reports it to whoever holds the key: nothing to clear,
+nothing to restart. Statements pass again from the next generation (a new key, by rotation); the flag stays until
+then, across restarts.
 
 ## Adoption rule
 
@@ -542,7 +595,7 @@ What the beacon authority adds to the ledger RPC ([LEDGER_TOPOLOGY.md § Realiza
 
 | Request (id) | Change |
 |--------------|--------|
-| `STATUS` (1), beacon and relays | Meta keys, each absent when there is none: `signedTip` (`SignedTip`, versioned bytes), `certificate` (packed `T_BEACON_CERT` record), `equivocation` (`Equivocation`, versioned bytes), `recovery` (packed `RecoveryStatus`), `rewound` (`RewindReport`, versioned bytes), `finalizedHeight` and `finalitySeconds` (numbers; projects/finality). A syncing node offers `certificate`, then `equivocation`, then checks `signedTip` |
+| `STATUS` (1), beacon and relays | Meta keys, each absent when there is none: `signedTip` (`SignedTip`, versioned bytes), `certificate` (packed `T_BEACON_CERT` record), `equivocation` (`Equivocation`, versioned bytes), `recovery` (packed `RecoveryStatus`), `rewound` (`RewindReport`, versioned bytes), `finalizedHeight` and `finalitySeconds` (numbers; projects/finality), `signedFinal` (`SignedFinal`, versioned bytes, only beside the `signedTip` it names) and `finalFault` (a number; [Signed final block](#signed-final-block)). A syncing node offers `certificate`, then `equivocation`, then checks `signedTip` |
 | `BLOCK_ADD` (1002), `BLOCK_WAIT` (1003) | Reply payload is a packed `TipReply` |
 | `AUTHORITY_PROOF` (1004) | New: [Authority proof](#authority-proof). Answered by nodes holding the chain from genesis |
 | `EQUIVOCATION_ADD` (1005) | New: payload `Equivocation` (versioned bytes), reply a short text; downstream to upstream only ([Equivocation halt](#equivocation-halt)) |

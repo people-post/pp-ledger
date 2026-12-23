@@ -2618,6 +2618,42 @@ TEST_F(ChainComposeTest, Finality_ABlockKeepsTheBoundItWasCommittedUnder) {
   producer.setClockOverride(std::nullopt);
 }
 
+// FN010: the statement a beacon signs names the block FN009 shows final under the tip, whatever block the search
+// starts from (the last statement's final block, below or above the answer, or none).
+TEST_F(ChainComposeTest, Finality_TheFinalStatementIsTheSameFromAnyStartingBlock) {
+  auto& producer = harness_.producer;
+  const auto& cfg = harness_.chainConfig; // 5 s slots, finality an hour: 720 slots
+  std::vector<Ledger::ChainNode> blocks = {harness_.genesis};
+  for (uint64_t k = 1; k <= 20; ++k) {
+    blocks.push_back(makeNextBlockAtSlot(producer, blocks.back(), 100 * k, {}));
+    ASSERT_TRUE(producer.addBlock(blocks.back()).isOk()) << "block " << k;
+  }
+  ASSERT_EQ(cfg.finalitySeconds, 3600u);
+  for (uint64_t height : {uint64_t{3}, uint64_t{8}, uint64_t{9}, uint64_t{14}, uint64_t{20}}) {
+    Client::SignedTip tip;
+    tip.networkId = producer.getNetworkId();
+    tip.generation = 1;
+    tip.height = height;
+    tip.blockHash = blocks[height].hash;
+    auto plain = producer.finalStatementFor(tip);
+    ASSERT_TRUE(plain.isOk()) << plain.error().message;
+    // Block k (slot 100k) is final under a tip at slot S once 100k + 720 <= S.
+    const uint64_t slot = 100 * height;
+    if (slot >= 720) {
+      ASSERT_TRUE(plain.value().hasFinal) << "tip " << height;
+      EXPECT_EQ(plain.value().finalHeight, (slot - 720) / 100);
+      EXPECT_EQ(plain.value().finalHash, blocks[plain.value().finalHeight].hash);
+    } else {
+      EXPECT_FALSE(plain.value().hasFinal) << "tip " << height;
+    }
+    for (uint64_t from = 0; from <= height; ++from) {
+      auto hinted = producer.finalStatementFor(tip, from);
+      ASSERT_TRUE(hinted.isOk()) << hinted.error().message;
+      EXPECT_TRUE(hinted.value().sameNaming(plain.value())) << "tip " << height << " from " << from;
+    }
+  }
+}
+
 // A client learns the config in force from the authority proof (WIRE_SCHEMA § Config updates): each
 // T_CONFIG it carries is pending until the next epoch, then in force, as the chain has it at every
 // block. One more update while one is pending does not replay.
@@ -3238,6 +3274,80 @@ Client::SignedTip signTip(const Chain& chain, uint64_t height, uint64_t generati
 }
 
 } // namespace
+
+// FN010: a statement validly signed by the generation's key is still refused when it is not well formed: no final
+// block but a final block's fields, a final block at or above its tip, or a final hash that is not 32 bytes.
+TEST_F(ChainComposeTest, Finality_ASignedStatementOfTheWrongShapeIsRefused) {
+  auto& producer = harness_.producer;
+  std::vector<Ledger::ChainNode> blocks = {harness_.genesis};
+  for (uint64_t k = 1; k <= 3; ++k) {
+    blocks.push_back(makeNextBlockAtSlot(producer, blocks.back(), 100 * k, {})); // empty: a heartbeat apart
+    ASSERT_TRUE(producer.addBlock(blocks.back()).isOk()) << "block " << k;
+  }
+  const auto tip = signTip(producer, 3, 1, testBeaconKey());
+  auto proof = producer.authorityProof(3);
+  ASSERT_TRUE(proof.isOk()) << proof.error().message;
+  auto trail = verify::authorityAt(harness_.genesis, harness_.genesis.hash, proof.value(), 3, blocks[3].block.epoch);
+  ASSERT_TRUE(trail.isOk()) << trail.error().message;
+
+  auto signedBy = [&](Client::SignedFinal s) {
+    s.signature = utl::mlDsaSign(testBeaconKey().privateKey, s.signingMessage()).value();
+    return s;
+  };
+  Client::SignedFinal named;
+  named.networkId = tip.networkId;
+  named.generation = tip.generation;
+  named.tipHeight = tip.height;
+  named.tipHash = tip.blockHash;
+  named.hasFinal = true;
+  named.finalHeight = 1;
+  named.finalHash = blocks[1].hash;
+  named.finalSlot = blocks[1].block.slot;
+  auto ok = verify::finalOfTip(trail.value(), tip, signedBy(named));
+  ASSERT_TRUE(ok.isOk()) << ok.error().message;
+  ASSERT_TRUE(ok.value());
+  EXPECT_EQ(ok.value()->height, 1u);
+  EXPECT_EQ(ok.value()->hash, blocks[1].hash);
+  EXPECT_EQ(ok.value()->slot, blocks[1].block.slot);
+
+  Client::SignedFinal none = named;
+  none.hasFinal = false;
+  none.finalHeight = 0;
+  none.finalHash.clear();
+  none.finalSlot = 0;
+  auto empty = verify::finalOfTip(trail.value(), tip, signedBy(none));
+  ASSERT_TRUE(empty.isOk()) << empty.error().message;
+  EXPECT_FALSE(empty.value()) << "none final, well formed";
+
+  auto refused = [&](Client::SignedFinal s, const char* what) {
+    const auto statement = signedBy(std::move(s));
+    ASSERT_TRUE(statement.verify(testBeaconKey().publicKey)) << what << ": signed";
+    EXPECT_FALSE(verify::finalOfTip(trail.value(), tip, statement).isOk()) << what;
+  };
+  // No final block, but one of a final block's fields.
+  Client::SignedFinal withHeight = none;
+  withHeight.finalHeight = 1;
+  refused(withHeight, "no final block but its height");
+  Client::SignedFinal withSlot = none;
+  withSlot.finalSlot = 1;
+  refused(withSlot, "no final block but its slot");
+  Client::SignedFinal withHash = none;
+  withHash.finalHash = blocks[1].hash;
+  refused(withHash, "no final block but its hash");
+  Client::SignedFinal atTip = named;
+  atTip.finalHeight = tip.height;
+  atTip.finalHash = tip.blockHash;
+  refused(atTip, "the tip itself");
+  Client::SignedFinal aboveTip = named;
+  aboveTip.finalHeight = tip.height + 1;
+  refused(aboveTip, "above the tip");
+  Client::SignedFinal shortHash = named;
+  shortHash.finalHash = blocks[1].hash.substr(0, 31);
+  refused(shortHash, "a 31-byte hash");
+  Client::SignedFinal longHash = named;
+  longHash.finalHash = blocks[1].hash + "x";
+  refused(longHash, "a 33-byte hash");
+}
 
 // beacon-authority ba4: a node adopts a tip signed by the beacon generation in force for it.
 TEST_F(ChainComposeTest, SignedTip_VerifiesOnlyWithTheGenerationInForce) {

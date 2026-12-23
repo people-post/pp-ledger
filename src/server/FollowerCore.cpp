@@ -23,6 +23,15 @@ FollowerCore::Roe<void> FollowerCore::verifySignedTip(const Client::SignedTip& t
   return {};
 }
 
+FollowerCore::Roe<Client::SignedFinal> FollowerCore::finalStatementFor(const Client::SignedTip& tip,
+                                                                       std::optional<uint64_t> from) const {
+  auto statement = chain_.finalStatementFor(tip, from);
+  if (!statement) {
+    return Error(statement.error().code, statement.error().message);
+  }
+  return statement.value();
+}
+
 FollowerCore::Roe<AuthorityTrail> FollowerCore::authorityTrail() const {
   auto trail = chain_.authorityTrail();
   if (!trail) {

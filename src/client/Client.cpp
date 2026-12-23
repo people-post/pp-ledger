@@ -47,6 +47,57 @@ bool Client::SignedTip::ltsFromString(const std::string& str) {
   return !ar.failed();
 }
 
+std::string Client::SignedFinal::signingMessage() const {
+  return std::string("pp-ledger/signed-final/v1") + utl::binaryPack(networkId) + utl::binaryPack(generation) +
+         utl::binaryPack(tipHeight) + utl::binaryPack(tipHash) + utl::binaryPack(hasFinal) +
+         utl::binaryPack(finalHeight) + utl::binaryPack(finalHash) + utl::binaryPack(finalSlot);
+}
+
+bool Client::SignedFinal::verify(const std::string& publicKey) const {
+  return utl::mlDsaVerify(publicKey, signingMessage(), signature);
+}
+
+bool Client::SignedFinal::names(const SignedTip& tip) const {
+  return networkId == tip.networkId && generation == tip.generation && tipHeight == tip.height &&
+         tipHash == tip.blockHash;
+}
+
+bool Client::SignedFinal::sameNaming(const SignedFinal& other) const {
+  return networkId == other.networkId && generation == other.generation && tipHeight == other.tipHeight &&
+         tipHash == other.tipHash && hasFinal == other.hasFinal && finalHeight == other.finalHeight &&
+         finalHash == other.finalHash && finalSlot == other.finalSlot;
+}
+
+std::string Client::SignedFinal::ltsToString() const {
+  std::ostringstream oss(std::ios::binary);
+  OutputArchive ar(oss);
+  ar & VERSION & *this;
+  return oss.str();
+}
+
+std::optional<uint32_t> Client::SignedFinal::versionOf(const std::string& str) {
+  std::istringstream iss(str, std::ios::binary);
+  InputArchive ar(iss);
+  uint32_t version = 0;
+  ar & version;
+  if (ar.failed()) {
+    return std::nullopt;
+  }
+  return version;
+}
+
+bool Client::SignedFinal::ltsFromString(const std::string& str) {
+  std::istringstream iss(str, std::ios::binary);
+  InputArchive ar(iss);
+  uint32_t version = 0;
+  ar & version;
+  if (version != VERSION) {
+    return false;
+  }
+  ar&* this;
+  return !ar.failed();
+}
+
 std::string Client::RewindReport::ltsToString() const {
   std::ostringstream oss(std::ios::binary);
   OutputArchive ar(oss);
@@ -187,6 +238,12 @@ Meta Client::BeaconState::ltsToMeta() const {
   if (signedTip) {
     m.set("signedTip", signedTip->ltsToString());
   }
+  if (signedFinal) {
+    m.set("signedFinal", signedFinal->ltsToString());
+  }
+  if (finalFault) {
+    m.setUIntForJson("finalFault", *finalFault);
+  }
   if (certificate) {
     m.set("certificate", utl::binaryPack(*certificate));
   }
@@ -204,7 +261,8 @@ Meta Client::BeaconState::ltsToMeta() const {
 
 Meta Client::BeaconState::toJsonMeta() const {
   Meta m = ltsToMeta();
-  for (const char* key : {"headHash", "signedTip", "certificate", "equivocation", "rewound", "recovery"}) {
+  for (const char* key :
+       {"headHash", "signedTip", "signedFinal", "certificate", "equivocation", "rewound", "recovery"}) {
     if (auto raw = m.getString(key)) {
       m.set(key, "0x" + utl::hexEncode(*raw));
     }
@@ -230,6 +288,18 @@ Client::Roe<bool> Client::BeaconState::ltsFromMeta(const Meta& meta) {
     }
     signedTip = std::move(tip);
   }
+  signedFinal.reset();
+  if (auto packed = meta.getOrDefault("signedFinal", std::string{}); !packed.empty()) {
+    SignedFinal statement;
+    if (statement.ltsFromString(packed)) {
+      signedFinal = std::move(statement);
+    } else if (SignedFinal::versionOf(packed) == SignedFinal::VERSION) {
+      return Error(E_INVALID_RESPONSE, "Invalid signed final block in beacon state");
+    }
+    // Another version: a later format this reader does not know reads as none served, never as a failed STATUS
+    // (the caller falls back to FN009, or counts nothing final).
+  }
+  finalFault = meta.getNonNegInt("finalFault");
   certificate.reset();
   if (auto packed = meta.getOrDefault("certificate", std::string{}); !packed.empty()) {
     auto record = utl::binaryUnpack<Ledger::Record>(packed);
@@ -342,6 +412,9 @@ Meta Client::NodeHealth::ltsToMeta() const {
   }
   m.setUIntForJson("generation", generation);
   m.set("halted", halted);
+  if (finalFault) {
+    m.setUIntForJson("finalFault", *finalFault);
+  }
   m.set("recoveryPending", recoveryPending);
   m.set("standingDown", standingDown);
   m.setUIntForJson("requestQueueDepth", requestQueueDepth);
@@ -433,6 +506,7 @@ Client::Roe<bool> Client::NodeHealth::ltsFromMeta(const Meta& meta) {
   signedTipHeight = meta.getNonNegInt("signedTipHeight");
   generation = meta.getNonNegInt("generation").value_or(0);
   halted = meta.getOrDefault("halted", false);
+  finalFault = meta.getNonNegInt("finalFault");
   recoveryPending = meta.getOrDefault("recoveryPending", false);
   standingDown = meta.getOrDefault("standingDown", false);
   requestQueueDepth = meta.getNonNegInt("requestQueueDepth").value_or(0);

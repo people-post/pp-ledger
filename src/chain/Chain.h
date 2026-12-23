@@ -247,6 +247,16 @@ public:
    */
   Roe<std::optional<uint64_t>> finalizedHeight() const;
   /**
+   * The statement of the final block under `tip` (projects/finality FN010), all but its signature:
+   * the highest block whose `finalAt` is at or before the start of the tip block's slot (FN009's
+   * rule, by headers, no clock), or none yet. `tip`'s block must be held with `tip`'s hash. What the
+   * beacon signs with each tip, and what a relay checks a served statement against. `from`: a block found final
+   * before (the last statement's), where the search starts upward (final never falls: one or two reads a tip);
+   * checked, so a stale one costs reads, never the answer.
+   */
+  Roe<Client::SignedFinal> finalStatementFor(const Client::SignedTip& tip,
+                                             std::optional<uint64_t> from = std::nullopt) const;
+  /**
    * The held certificate vouches for a block this chain holds at its cutover height, but with
    * another hash (bp2): history forked at or below it, or the certificate names the wrong block.
    * The node does not rewind then — a human must look.
@@ -461,6 +471,13 @@ protected:
   bool checkpointEligibleAt(uint64_t index, uint64_t epoch) const;
 
 private:
+  /**
+   * The highest block at or below `through` whose `finalAt` is at or before `time`: final blocks are a
+   * prefix (finalAt is a running maximum, FN007). None when the lowest held block is not. `from`: a block to
+   * start from, upward in doubling steps when it is final by `time`, else ignored.
+   */
+  Roe<std::optional<uint64_t>> highestFinalBy(int64_t time, uint64_t through,
+                                              std::optional<uint64_t> from = std::nullopt) const;
   /** Set `gm`'s config state, authority and admin set to those in force for a block of `epoch`. */
   void setStateInForce(GenesisAccountMeta& gm, uint64_t epoch) const;
   /** Maximum blocks to scan in findTransactionsByWalletId to avoid long runs.
