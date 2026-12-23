@@ -36,12 +36,15 @@ public:
   /** Signing would put a second tip at or below the last signed height. */
   static constexpr const int32_t E_CONFLICT = 3;
 
-  TipSigner(std::string path, std::vector<utl::MlDsaKeyPair> keys);
+  /** `finalPath`: where the statement of the final block under the tip goes (FN010); empty: none kept. */
+  TipSigner(std::string path, std::vector<utl::MlDsaKeyPair> keys, std::string finalPath = {});
 
-  /** Read the persisted tip (none yet on a fresh beacon). */
+  /** Read the persisted tip (none yet on a fresh beacon) and the statement for it, if one names it. */
   Roe<void> load();
 
   const std::optional<Client::SignedTip>& latest() const { return latest_; }
+  /** The statement of the final block under latest() (projects/finality FN010); none yet. */
+  const std::optional<Client::SignedFinal>& latestFinal() const { return latestFinal_; }
   /** True when one of this signer's keys is `publicKey`. */
   bool holdsKey(const std::string& publicKey) const;
 
@@ -55,6 +58,12 @@ public:
    * reveal). E_NOT_CERTIFIED when this signer does not hold it.
    */
   Roe<std::string> signMessage(const BeaconCertificate& cert, const std::string& message) const;
+  /**
+   * Sign `statement` (all but its signature, for latest()) as `cert`'s generation, then persist it after
+   * the tip. One tip has one statement: the same one again is a no-op, another one E_CONFLICT (a final
+   * equivocation an honest beacon never makes).
+   */
+  Roe<void> signFinal(const BeaconCertificate& cert, Client::SignedFinal statement);
 
 private:
   Roe<void> persist(const Client::SignedTip& tip) const;
@@ -64,6 +73,8 @@ private:
   std::string path_;
   std::vector<utl::MlDsaKeyPair> keys_;
   std::optional<Client::SignedTip> latest_;
+  std::string finalPath_;
+  std::optional<Client::SignedFinal> latestFinal_;
 };
 
 } // namespace pp::ledger

@@ -1,3 +1,4 @@
+#include "server/FinalStatementCheck.h"
 #include "server/TipSigner.h"
 #include "server/UpstreamSignedTip.h"
 #include "ledger/common/BinaryPack.hpp"
@@ -214,4 +215,159 @@ TEST(UpstreamSignedTipTest, KeepsTheNewestAndIgnoresOlderOrConflicting) {
   EXPECT_EQ(held.offer(tipAt(5, 1)), UpstreamSignedTip::Offer::Older);
   EXPECT_EQ(held.offer(tipAt(6, 2)), UpstreamSignedTip::Offer::Newer);
   EXPECT_EQ(held.latest(), tipAt(6, 2));
+}
+
+// projects/finality FN010: with each tip the beacon signs a statement of the final block under it; one tip has one.
+namespace {
+
+Client::SignedFinal statementFor(const Client::SignedTip& tip, std::optional<uint64_t> finalHeight) {
+  Client::SignedFinal statement;
+  statement.networkId = tip.networkId;
+  statement.generation = tip.generation;
+  statement.tipHeight = tip.height;
+  statement.tipHash = tip.blockHash;
+  if (finalHeight) {
+    statement.hasFinal = true;
+    statement.finalHeight = *finalHeight;
+    statement.finalHash = "hash-" + std::to_string(*finalHeight);
+    statement.finalSlot = *finalHeight * 2;
+  }
+  return statement;
+}
+
+} // namespace
+
+TEST_F(TipSignerTest, SignsOneFinalStatementPerTipAndKeepsItBesideIt) {
+  const std::string finalPath = (dir_ / "signed-final.dat").string();
+  TipSigner signer(path(), {key_}, finalPath);
+  ASSERT_TRUE(signer.load().isOk());
+  EXPECT_FALSE(signer.signFinal(cert_, statementFor(tipAt(5), 2)).isOk()) << "no tip signed yet";
+
+  ASSERT_TRUE(signer.sign(cert_, 5, "hash-5").isOk());
+  const Client::SignedTip tip = *signer.latest();
+  ASSERT_TRUE(signer.signFinal(cert_, statementFor(tip, 2)).isOk());
+  const Client::SignedFinal statement = *signer.latestFinal();
+  EXPECT_TRUE(statement.names(tip));
+  EXPECT_TRUE(statement.verify(key_.publicKey));
+  Client::SignedFinal changed = statement;
+  changed.finalSlot += 1;
+  EXPECT_FALSE(changed.verify(key_.publicKey)) << "the signature covers every field";
+
+  EXPECT_TRUE(signer.signFinal(cert_, statementFor(tip, 2)).isOk()) << "the same one again is a no-op";
+  EXPECT_EQ(signer.latestFinal(), statement) << "not signed again";
+  auto second = signer.signFinal(cert_, statementFor(tip, 3));
+  ASSERT_FALSE(second.isOk()) << "a second final block for one tip";
+  EXPECT_EQ(second.error().code, TipSigner::E_CONFLICT);
+  EXPECT_EQ(signer.signFinal(cert_, statementFor(tipAt(4), 2)).error().code, TipSigner::E_CONFLICT)
+      << "for another tip than the latest";
+
+  TipSigner restarted(path(), {key_}, finalPath);
+  ASSERT_TRUE(restarted.load().isOk());
+  EXPECT_EQ(restarted.latestFinal(), statement) << "kept across a restart";
+  EXPECT_EQ(restarted.signFinal(cert_, statementFor(tip, 3)).error().code, TipSigner::E_CONFLICT);
+
+  // A new tip: the old statement is not its; one is signed for it.
+  ASSERT_TRUE(restarted.sign(cert_, 6, "hash-6").isOk());
+  ASSERT_TRUE(restarted.signFinal(cert_, statementFor(*restarted.latest(), 3)).isOk());
+  TipSigner again(path(), {key_}, finalPath);
+  ASSERT_TRUE(again.load().isOk());
+  EXPECT_EQ(again.latestFinal()->tipHeight, 6u);
+
+  // A tip file newer than the statement (a crash between the two writes): none is read for it.
+  ASSERT_TRUE(again.sign(cert_, 7, "hash-7").isOk());
+  TipSigner crashed(path(), {key_}, finalPath);
+  ASSERT_TRUE(crashed.load().isOk());
+  EXPECT_FALSE(crashed.latestFinal().has_value());
+}
+
+class FinalStatementCheckTest : public TipSignerTest {
+protected:
+  /** A tip and its statement signed by `key_`, generation 1. */
+  Client::SignedFinal signedFor(const Client::SignedTip& tip, std::optional<uint64_t> finalHeight) const {
+    Client::SignedFinal statement = statementFor(tip, finalHeight);
+    statement.signature = utl::mlDsaSign(key_.privateKey, statement.signingMessage()).value();
+    return statement;
+  }
+  /** This node's own headers name `finalHeight` under any tip. */
+  static FinalStatementCheck::Mine mineNames(std::optional<uint64_t> finalHeight) {
+    return [finalHeight](const Client::SignedTip& tip) -> std::optional<Client::SignedFinal> {
+      return statementFor(tip, finalHeight);
+    };
+  }
+};
+
+TEST_F(FinalStatementCheckTest, PassesOnAStatementOnlyOnceItsTipsBlockIsHeldAndMatches) {
+  FinalStatementCheck check;
+  const auto tip = tipAt(9);
+  const auto statement = signedFor(tip, 4);
+  EXPECT_EQ(check.hear(tip, statement, key_.publicKey, 1, false, mineNames(4)), FinalStatementCheck::Outcome::Waiting)
+      << "lag is not a mismatch";
+  EXPECT_FALSE(check.served(tip)) << "not served before it is checked";
+  EXPECT_EQ(check.check(tip, mineNames(4)), FinalStatementCheck::Outcome::Passed);
+  EXPECT_EQ(check.served(tip), statement);
+  EXPECT_FALSE(check.served(tipAt(10))) << "served only beside the tip it names";
+  EXPECT_FALSE(check.faultInForce(tip));
+
+  // Not signed by the generation in force here, or for another tip: ignored, no fault.
+  auto other = utl::mlDsaGenerate().value();
+  EXPECT_EQ(check.hear(tipAt(10), signedFor(tipAt(10), 5), other.publicKey, 1, true, mineNames(5)),
+            FinalStatementCheck::Outcome::Ignored);
+  EXPECT_EQ(check.hear(tipAt(10), signedFor(tipAt(11), 5), key_.publicKey, 1, true, mineNames(5)),
+            FinalStatementCheck::Outcome::Ignored);
+  Client::SignedFinal forged = signedFor(tipAt(10), 5);
+  forged.finalHeight = 6;
+  EXPECT_EQ(check.hear(tipAt(10), forged, key_.publicKey, 1, true, mineNames(6)), FinalStatementCheck::Outcome::Ignored)
+      << "a field changed after signing";
+  EXPECT_FALSE(check.fault());
+}
+
+TEST_F(FinalStatementCheckTest, AMismatchIsRefusedAndReportedAndWithdrawsTheGeneration) {
+  FinalStatementCheck check;
+  const auto tip = tipAt(9);
+  const auto statement = signedFor(tip, 4);
+  EXPECT_EQ(check.hear(tip, statement, key_.publicKey, 1, true, mineNames(3)), FinalStatementCheck::Outcome::Fault)
+      << "it names block 4, the headers block 3";
+  ASSERT_TRUE(check.fault());
+  EXPECT_FALSE(check.fault()->equivocation);
+  EXPECT_EQ(check.fault()->statement, statement);
+  EXPECT_EQ(check.fault()->tip, tip);
+  EXPECT_EQ(check.faultInForce(tip), std::optional<uint64_t>(1));
+  EXPECT_FALSE(check.served(tip));
+
+  // Afterwards no statement of that generation passes, even a right one; a later generation's tip ends the flag.
+  EXPECT_EQ(check.hear(tipAt(10), signedFor(tipAt(10), 5), key_.publicKey, 1, true, mineNames(5)),
+            FinalStatementCheck::Outcome::Ignored);
+  EXPECT_FALSE(check.served(tipAt(10)));
+  EXPECT_FALSE(check.faultInForce(tipAt(11, 2)));
+
+  // The evidence reads back as it was written.
+  FinalFault back;
+  ASSERT_TRUE(back.ltsFromString(check.fault()->ltsToString()));
+  EXPECT_EQ(back.statement, statement);
+  EXPECT_EQ(back.tip, tip);
+
+  // A restart keeps the withdrawal.
+  FinalStatementCheck restarted;
+  restarted.restore(1);
+  EXPECT_EQ(restarted.faultInForce(tip), std::optional<uint64_t>(1));
+  EXPECT_EQ(restarted.hear(tip, statement, key_.publicKey, 1, true, mineNames(4)),
+            FinalStatementCheck::Outcome::Ignored);
+}
+
+TEST_F(FinalStatementCheckTest, TwoStatementsForOneTipNamingDifferentBlocksAreAFinalEquivocation) {
+  FinalStatementCheck check;
+  const auto tip = tipAt(9);
+  const auto first = signedFor(tip, 4);
+  ASSERT_EQ(check.hear(tip, first, key_.publicKey, 1, false, mineNames(4)), FinalStatementCheck::Outcome::Waiting);
+  // The same naming signed again (ML-DSA's fresh randomness, a beacon restart) is no fault.
+  const auto resigned = signedFor(tip, 4);
+  ASSERT_NE(resigned.signature, first.signature);
+  EXPECT_EQ(check.hear(tip, resigned, key_.publicKey, 1, false, mineNames(4)), FinalStatementCheck::Outcome::Waiting);
+  const auto second = signedFor(tip, 5);
+  EXPECT_EQ(check.hear(tip, second, key_.publicKey, 1, false, mineNames(4)), FinalStatementCheck::Outcome::Fault)
+      << "no header needed to see it";
+  ASSERT_TRUE(check.fault());
+  EXPECT_TRUE(check.fault()->equivocation);
+  EXPECT_EQ(check.fault()->other, second);
+  EXPECT_EQ(check.faultInForce(tip), std::optional<uint64_t>(1));
 }

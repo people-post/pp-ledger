@@ -123,6 +123,8 @@ public:
   TipSigner::Roe<std::string> signAsCertified(const std::string& message) const;
   /** The latest signed tip (none before openTipSigning, or while this key is not certified). */
   std::optional<Client::SignedTip> getSignedTip() const;
+  /** The statement of the final block under getSignedTip() (projects/finality FN010); none if it has none. */
+  std::optional<Client::SignedFinal> getSignedFinal() const;
   /**
    * The certificate in force names a key this beacon does not hold (beacon-authority ba5), or a
    * later certificate seen out of band does (ba5c): that generation belongs to another beacon, so
@@ -142,6 +144,8 @@ public:
   std::optional<uint64_t> takeoverWith(const std::vector<utl::MlDsaKeyPair>& keys) const;
   /** The latest signed tip's file under the mount's work directory (beacon only). */
   static constexpr const char* FILE_SIGNED_TIP = "signed-tip.dat";
+  /** The statement of the final block under the signed tip (projects/finality FN010). */
+  static constexpr const char* FILE_SIGNED_FINAL = "signed-final.dat";
   /** Block C here is not the one the held certificate vouches for (Chain::cutoverForked). */
   bool cutoverForked() const { return chain_.cutoverForked(); }
   /**
@@ -199,6 +203,8 @@ private:
   std::optional<uint64_t> takeoverFor(const std::function<bool(const std::string& publicKey)>& holds) const;
   /** Sign the committed tip under the certificate in force. */
   TipSigner::Roe<void> signCommittedTip();
+  /** Sign the statement of the final block under the signed tip, if it has none (FN010); failures are logged. */
+  void signFinalOfTip(const BeaconCertificate& cert);
 
   std::unique_ptr<TipSigner> tipSigner_;
   /** Generation already reported as certifying another key (one report per generation). */

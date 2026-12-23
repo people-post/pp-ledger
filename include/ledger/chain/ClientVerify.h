@@ -85,6 +85,24 @@ struct FinalBlock {
 chain_tx::Roe<std::optional<FinalBlock>> finalUnderTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
                                                        const std::vector<Ledger::ChainNode>& blocks);
 
+/** The final block a beacon's statement names (FN010): its height, slot and hash; no `finalAt` (read its header). */
+struct NamedFinal {
+  uint64_t height{0};
+  uint64_t slot{0};
+  std::string hash;
+};
+
+/**
+ * The final block `statement` names under `tip` (projects/finality FN010), with no run of headers: `tip` checked by
+ * `trail` (AuthorityTrail::verifyTip), `statement` naming exactly that tip (network, generation, height, hash) and
+ * signed by that generation's key, and its fields well formed (a final block below the tip; none with every final
+ * field empty). None when the statement names none yet. A block at or below the one named is read as a follower
+ * reads one: linked up to its hash, its records checked against its `txRoot` (checkBlocksUnderTip). With no
+ * statement served, fall back to finalUnderTip, or count nothing final: never to a relay's `finalizedHeight`.
+ */
+chain_tx::Roe<std::optional<NamedFinal>> finalOfTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                    const Client::SignedFinal& statement);
+
 /** An account as a proof shows it, once checked: none when the account does not exist. */
 struct ProvenAccount {
   uint64_t accountId{0};

@@ -29,6 +29,8 @@ struct Read {
   AuthorityTrail trail;
   Client::SignedTip tip;
   std::vector<Ledger::ChainNode> blocks;
+  /** The beacon's statement of the final block under `tip` (FN010), as STATUS serves it beside the tip. */
+  std::optional<Client::SignedFinal> signedFinal;
 };
 
 class ClientFinalityTest : public ::testing::Test {
@@ -82,7 +84,7 @@ protected:
     if (!trail) {
       return std::nullopt;
     }
-    return Read{std::move(trail.value()), tip, std::move(blocks)};
+    return Read{std::move(trail.value()), tip, std::move(blocks), state.value().signedFinal};
   }
 
   /** One transfer between the chain's accounts, sealed into the next block. */
@@ -294,6 +296,74 @@ TEST_F(QuietChainFinalityTest, APaymentTurnsFinalByTheFirstHeartbeatPastItsBound
   ASSERT_TRUE(final) << final.error().message;
   ASSERT_TRUE(final.value());
   EXPECT_EQ(final.value()->height, block.block.index) << "final for a client that checks, by the heartbeat's tip";
+}
+
+// FN010: the beacon names the final block with each tip; a client checks the statement against the tip alone and
+// reads the block FN009 finds from the headers.
+TEST_F(ClientFinalityTest, TheBeaconsStatementNamesTheBlockTheHeadersShowFinal) {
+  const Ledger::ChainNode block = transferSealed();
+  for (int round = 0; round < 2; ++round) {
+    auto r = read();
+    ASSERT_TRUE(r);
+    ASSERT_TRUE(r->signedFinal) << "served beside the tip";
+    EXPECT_TRUE(r->signedFinal->names(r->tip));
+    auto named = verify::finalOfTip(r->trail, r->tip, *r->signedFinal);
+    ASSERT_TRUE(named) << named.error().message;
+    auto found = verify::finalUnderTip(r->trail, r->tip, r->blocks);
+    ASSERT_TRUE(found) << found.error().message;
+    ASSERT_EQ(named.value().has_value(), found.value().has_value()) << "round " << round;
+    if (found.value()) {
+      EXPECT_EQ(named.value()->height, found.value()->height);
+      EXPECT_EQ(named.value()->hash, found.value()->hash);
+      EXPECT_EQ(named.value()->slot, found.value()->slot);
+    }
+    if (round == 0) {
+      // Past the payment's bound and a block sealed: now the statement names a block at or above the payment's.
+      ASSERT_TRUE(chain->finalize());
+      ASSERT_TRUE(chain->advance(7));
+      transferSealed();
+    } else {
+      ASSERT_TRUE(named.value());
+      EXPECT_GE(named.value()->height, block.block.index);
+    }
+  }
+}
+
+TEST_F(ClientFinalityTest, AStatementCountsOnlyForTheTipItNamesSignedByItsKey) {
+  transferSealed();
+  ASSERT_TRUE(chain->finalize());
+  ASSERT_TRUE(chain->advance(7));
+  transferSealed();
+  auto r = read();
+  ASSERT_TRUE(r && r->signedFinal);
+  const Client::SignedFinal& served = *r->signedFinal;
+  ASSERT_TRUE(served.hasFinal);
+  ASSERT_TRUE(verify::finalOfTip(r->trail, r->tip, served));
+
+  Client::SignedFinal lowered = served;
+  lowered.finalHeight -= 1;
+  EXPECT_FALSE(verify::finalOfTip(r->trail, r->tip, lowered)) << "a field changed: the signature fails";
+  Client::SignedFinal unsignedOne = served;
+  unsignedOne.signature.clear();
+  EXPECT_FALSE(verify::finalOfTip(r->trail, r->tip, unsignedOne)) << "unsigned";
+  Client::SignedTip otherTip = r->tip;
+  otherTip.height -= 1;
+  EXPECT_FALSE(verify::finalOfTip(r->trail, otherTip, served)) << "an unsigned tip";
+  EXPECT_FALSE(served.names(otherTip));
+
+  // As STATUS carries it: the bytes read back to the same statement, the signature included.
+  Client::SignedFinal back;
+  ASSERT_TRUE(back.ltsFromString(served.ltsToString()));
+  EXPECT_EQ(back, served);
+  Client::BeaconState state;
+  state.signedTip = r->tip;
+  state.signedFinal = served;
+  state.finalFault = 3;
+  Client::BeaconState parsed;
+  ASSERT_TRUE(parsed.ltsFromMeta(state.ltsToMeta()));
+  ASSERT_TRUE(parsed.signedFinal);
+  EXPECT_EQ(*parsed.signedFinal, served);
+  EXPECT_EQ(parsed.finalFault, std::optional<uint64_t>(3));
 }
 
 } // namespace

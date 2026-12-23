@@ -55,6 +55,7 @@ any peer, so the exporter needs no `allowedPeers` entry.
 | `pp_ledger_signed_tip_height` | gauge | | The beacon's latest signed tip it holds |
 | `pp_ledger_beacon_generation` | gauge | | Beacon generation in force |
 | `pp_ledger_halted` | gauge | | 1: halted on equivocation evidence |
+| `pp_ledger_final_fault` | gauge | | Relay: the beacon generation whose final block statements it withdrew, 0 when none (projects/finality FN010). Blocks flow on; keep `data/final-fault.dat` and report it to whoever holds the key |
 | `pp_ledger_recovery_pending` | gauge | | 1: a recovery of the admin set waits |
 | `pp_ledger_standing_down` | gauge | | 1: the beacon stood down (another key is certified) |
 | `pp_ledger_request_queue_depth` | gauge | | Requests waiting in the server queue |

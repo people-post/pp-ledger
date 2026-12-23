@@ -25,6 +25,8 @@ public:
   Roe<void> verifySignedTip(const Client::SignedTip& tip, const std::vector<const Ledger::Block*>& pending = {}) const;
   /** The beacon authority at the local tip (Chain::authorityTrail). */
   Roe<AuthorityTrail> authorityTrail() const;
+  /** The final block under `tip` by this node's headers, as a statement unsigned (Chain::finalStatementFor). */
+  Roe<Client::SignedFinal> finalStatementFor(const Client::SignedTip& tip) const;
   /** Whether an upstream serving `tip` is worth following (Chain::mayFollowTip). */
   bool mayFollowTip(const Client::SignedTip& tip) const { return chain_.mayFollowTip(tip); }
   /** The block the held certificate vouches for (Chain::vouchedCutover). */

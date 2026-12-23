@@ -5,13 +5,14 @@
 
 namespace pp::ledger {
 
-TipSigner::TipSigner(std::string path, std::vector<utl::MlDsaKeyPair> keys)
-    : path_(std::move(path)), keys_(std::move(keys)) {
+TipSigner::TipSigner(std::string path, std::vector<utl::MlDsaKeyPair> keys, std::string finalPath)
+    : path_(std::move(path)), keys_(std::move(keys)), finalPath_(std::move(finalPath)) {
   redirectLogger("TipSigner");
 }
 
 TipSigner::Roe<void> TipSigner::load() {
   latest_.reset();
+  latestFinal_.reset();
   auto read = node_file::readIfExists(path_);
   if (!read) {
     return Error(E_IO, read.error().message);
@@ -25,6 +26,18 @@ TipSigner::Roe<void> TipSigner::load() {
     return Error(E_IO, path_ + " is not a signed tip");
   }
   latest_ = std::move(tip);
+  if (finalPath_.empty()) {
+    return {};
+  }
+  auto statement = node_file::readIfExists(finalPath_);
+  if (!statement) {
+    return Error(E_IO, statement.error().message);
+  }
+  Client::SignedFinal held;
+  // One for an older tip (a crash between the two writes, or a tip dropped by a rewind) is not this tip's.
+  if (statement.value() && held.ltsFromString(*statement.value()) && held.names(*latest_)) {
+    latestFinal_ = std::move(held);
+  }
   return {};
 }
 
@@ -59,6 +72,38 @@ TipSigner::Roe<void> TipSigner::sign(const BeaconCertificate& cert, uint64_t hei
     return stored.error();
   }
   latest_ = std::move(tip);
+  return {};
+}
+
+TipSigner::Roe<void> TipSigner::signFinal(const BeaconCertificate& cert, Client::SignedFinal statement) {
+  if (finalPath_.empty()) {
+    return Error(E_IO, "No file for the final block's statement");
+  }
+  if (!latest_ || !statement.names(*latest_)) {
+    return Error(E_CONFLICT, "The statement does not name the latest signed tip");
+  }
+  if (latestFinal_ && latestFinal_->names(*latest_)) {
+    if (latestFinal_->sameNaming(statement)) {
+      return {};
+    }
+    return Error(E_CONFLICT, "Refusing to sign a second final block for the tip at block " +
+                                 std::to_string(latest_->height) + ": block " +
+                                 std::to_string(latestFinal_->finalHeight) + " is signed for it");
+  }
+  auto key = certifiedKey(cert);
+  if (!key) {
+    return key.error();
+  }
+  statement.signature.clear();
+  auto signature = utl::mlDsaSign(key.value()->privateKey, statement.signingMessage());
+  if (!signature) {
+    return Error(E_IO, "Failed to sign the final block: " + signature.error().message);
+  }
+  statement.signature = signature.value();
+  if (auto written = node_file::replace(finalPath_, statement.ltsToString()); !written) {
+    return Error(E_IO, written.error().message);
+  }
+  latestFinal_ = std::move(statement);
   return {};
 }
 

@@ -15,6 +15,7 @@ add_library(pp_server STATIC
     NodeFile.cpp
     Rewind.cpp
     TipSigner.cpp
+    FinalStatementCheck.cpp
     ClockCalibration.cpp
     UpstreamSet.cpp
     UpstreamTipWatch.cpp

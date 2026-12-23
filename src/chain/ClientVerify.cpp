@@ -136,6 +136,34 @@ chain_tx::Roe<std::optional<FinalBlock>> finalUnderTip(const AuthorityTrail& tra
   return std::optional<FinalBlock>();
 }
 
+chain_tx::Roe<std::optional<NamedFinal>> finalOfTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                    const Client::SignedFinal& statement) {
+  if (auto signedTip = trail.verifyTip(tip); !signedTip) {
+    return signedTip.error();
+  }
+  if (!statement.names(tip)) {
+    return refused("The final block's statement names another tip than the one checked");
+  }
+  if (!statement.verify(trail.beacon().publicKey)) {
+    return chain_tx::TxError(chain_err::E_TX_SIGNATURE,
+                             "The final block's statement is not signed by the beacon of "
+                             "generation " +
+                                 std::to_string(trail.beacon().generation));
+  }
+  if (!statement.hasFinal) {
+    if (statement.finalHeight != 0 || !statement.finalHash.empty() || statement.finalSlot != 0) {
+      return refused("The final block's statement names no block but carries one's fields");
+    }
+    return std::optional<NamedFinal>();
+  }
+  // The tip's own block is never final under it: its finalAt is its slot start plus the bound.
+  if (statement.finalHeight >= statement.tipHeight || statement.finalHash.empty()) {
+    return refused("The final block's statement names block " + std::to_string(statement.finalHeight) +
+                   ", not one below its tip at block " + std::to_string(statement.tipHeight));
+  }
+  return std::optional<NamedFinal>(NamedFinal{statement.finalHeight, statement.finalSlot, statement.finalHash});
+}
+
 namespace {
 
 /** A proof's path: the siblings carried, the empty subtree's where the mask leaves them out. */
