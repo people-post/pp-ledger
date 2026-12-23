@@ -98,6 +98,10 @@ Whatever clients send, the work that makes blocks is not held up behind it:
 - **Startup sync** (relays, miners) is given up only after `startupSyncTimeout` (5 min) **without a
   block authenticated or applied**: a long sync from genesis takes as long as it takes, a stuck one
   fails. A node joining a long chain starts faster from a checkpoint.
+- **A whole network down at once** comes back in any start order: a relay or a miner whose upstream is down waits for
+  it within that window, and every node keeps the history it held (L-SMOKE-COLD-RESTART, every node killed at once,
+  the beacon started last). Past the window it exits, for its supervisor to start again
+  ([RELEASE.md § Upgrading a network](../ops/RELEASE.md#upgrading-a-network)).
 
 ## Watching it
 
