@@ -33,7 +33,7 @@ On a candidate tag `vX.Y.Z-rc.<n>` (on `release/X.Y`), the workflow builds the m
 (`ubuntu:24.04`) once, pushes `ghcr.io/<owner>/pp-ledger:X.Y.Z-rc.<n>`, runs the image smoke on it, attests its
 provenance and publishes a prerelease with a linux-x64 tarball. A release tag `vX.Y.Z` on the candidate's commit
 re-tags that image (`X.Y.Z`, and `latest` for the newest release) and releases its tarball, without a rebuild.
-Run by hand on main, it pushes a dev image `0.0.0-dev.<sha>`. The process: [RELEASE.md](RELEASE.md).
+Run by hand on main, it pushes a dev image `<lib>-dev.<sha>` (`<lib>` the newest `lib-v*` tag on the commit). The process: [RELEASE.md](RELEASE.md).
 
 Release branches also run the build workflow, and have the backport bot (`backport.yml`), the release-branch PR check
 (`release-branch-pr.yml`) and the release issue (`release-issue.yml`): [RELEASE.md § Release branches and

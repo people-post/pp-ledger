@@ -46,7 +46,8 @@ Every node says what it runs: the candidate's `X.Y.Z`, commit and tag, on `HEALT
 release.yml passes them into the image build.
 
 **Dev images:** Actions → **release** → Run workflow with a ref on main (refused otherwise). It pushes
-`pp-ledger:0.0.0-dev.<sha>` and runs the image smoke. No tag, no GitHub release, never `latest`.
+`pp-ledger:<lib>-dev.<sha>`, `<lib>` the newest `lib-v*` tag the commit holds (`7.9.0-dev.0123abcd`), and runs the
+image smoke. No tag, no GitHub release, never `latest`.
 
 ## Library tags
 

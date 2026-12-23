@@ -31,7 +31,7 @@ This directory contains automated workflows for building, testing, and releasing
 - **Runner:** `ubuntu-24.04`
 - **Candidate:** builds the `Dockerfile` once, pushes `ghcr.io/<owner>/pp-ledger:X.Y.Z-rc.<n>`, runs the image smoke on it, attests provenance, publishes a prerelease with the linux-x64 tarball
 - **Release:** no build; re-tags the candidate's image `X.Y.Z` (and `latest` for the newest release) and releases its tarball
-- **Dev image:** `0.0.0-dev.<sha>` from main, untagged
+- **Dev image:** `<lib>-dev.<sha>` from main (`<lib>` the newest `lib-v*` tag it holds), untagged
 
 ### backport.yml, release-branch-pr.yml, release-issue.yml
 

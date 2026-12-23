@@ -27,7 +27,7 @@ over the ledger RPC, in parallel, and renders the answers (`client/HealthMetrics
 | Build | `version` | `commit` | `tag` |
 |-------|-----------|----------|-------|
 | A release candidate (`vX.Y.Z-rc.N`, built once and promoted to `vX.Y.Z`) | `X.Y.Z` | its commit | `vX.Y.Z-rc.N` |
-| A dev image (release.yml by hand, on main) | `0.0.0-dev.<commit>` | its commit | empty |
+| A dev image (release.yml by hand, on main) | `<lib>-dev.<commit>`, `<lib>` the newest `lib-v*` tag it holds (`7.9.0-dev.0123abcd`) | its commit | empty |
 | Anything else | `<project version>-dev` | `git rev-parse HEAD`, or `unknown` | empty |
 
 The image build has no `.git`: release.yml passes them (`PP_LEDGER_RELEASE_VERSION`, `PP_BUILD_COMMIT`,

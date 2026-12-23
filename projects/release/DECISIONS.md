@@ -34,7 +34,8 @@ trap. The form matches the project's other release tags.
 **Decision:** A candidate builds the image once, runs the image smoke on the pushed image, attests its build
 provenance and publishes a prerelease with the tarball. The release tag on the same commit re-tags that image
 (`docker buildx imagetools create`, same digest) and releases that tarball with its SHA-256. `latest` moves only
-for the newest `vX.Y.Z`. Dev images (`0.0.0-dev.<sha>`) are built by hand from main only, untagged.
+for the newest `vX.Y.Z`. Dev images are built by hand from main only, untagged, as `<lib>-dev.<sha>`: `<lib>` is the
+newest `lib-v*` tag on the commit (`0.0.0-dev.<sha>` until 2026-12-23, changed by Hongwei).
 **Rationale:** What operators run is exactly what was tested. The old workflow rebuilt on every tag and moved
 `latest` on any tag, so a fix to an older line would have become `latest`.
 **Alternatives:** Build on the release tag (a rebuild is not the tested bytes).

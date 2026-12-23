@@ -2,7 +2,7 @@
 # (cmake -P, from PpLedgerBuildInfo.cmake), rewriting the file only when it changes, so the commit is never stale
 # and nothing recompiles when it did not move. Inputs (the environment wins, as release.yml and the Dockerfile set
 # it; the source has no .git in an image build):
-#   PP_LEDGER_RELEASE_VERSION  the version: the tag's X.Y.Z for a release or candidate, 0.0.0-dev.<sha> for a
+#   PP_LEDGER_RELEASE_VERSION  the version: the tag's X.Y.Z for a release or candidate, <lib>-dev.<sha> for a
 #                              dev image; else ${VERSION}-dev
 #   PP_BUILD_COMMIT            the commit; else `git rev-parse HEAD` in ${SOURCE_DIR}; else "unknown"
 #   PP_BUILD_TAG               the release tag (vX.Y.Z, vX.Y.Z-rc.N); else empty
