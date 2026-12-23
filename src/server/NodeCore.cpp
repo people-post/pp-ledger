@@ -212,7 +212,17 @@ NodeCore::Roe<void> NodeCore::openStores() {
   if (auto loaded = equivocations_->load(); !loaded) {
     return Error(E_OPEN, loaded.error().message);
   }
+  // After the certificates: a tip of a held generation verifies against the held certificate.
+  generationTips_ = std::make_unique<GenerationTipStore>(chain_, workDir_ + "/" + FILE_GENERATION_TIP);
+  generationTips_->redirectLogger(log().getFullName() + ".GenerationTipStore");
+  if (auto loaded = generationTips_->load(); !loaded) {
+    return Error(E_OPEN, loaded.error().message);
+  }
   return {};
+}
+
+bool NodeCore::noteGenerationTip(const Client::SignedTip& tip, const std::string& from) {
+  return generationTips_ && generationTips_->note(tip, from);
 }
 
 void NodeCore::refreshStores() {
@@ -223,6 +233,10 @@ void NodeCore::refreshStores() {
   if (equivocations_) {
     equivocations_->retryPending();
     equivocations_->refresh(); // a certificate on chain may have resumed it
+  }
+  if (generationTips_) {
+    generationTips_->retryPending();
+    generationTips_->refresh(); // a block may have committed another key, or a later generation
   }
 }
 

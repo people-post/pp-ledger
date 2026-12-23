@@ -6,6 +6,7 @@
 #include "server/CertificateStore.h"
 #include "chain/Chain.h"
 #include "server/EquivocationStore.h"
+#include "server/GenerationTipStore.h"
 #include "server/Rewind.h"
 #include "common/Module.h"
 #include "common/ResultOrError.hpp"
@@ -81,6 +82,13 @@ public:
   std::optional<Ledger::Record> getCurrentCertificate() const { return chain_.currentCertificateRecord(); }
   /** The certificate held out of band, above the generation in force (Chain::seenCertificate). */
   std::optional<BeaconCertificate> getSeenCertificate() const { return chain_.seenCertificate(); }
+  /** STATUS `generationTip` (beacon-authority B038): the lowest tip verified of the highest generation known. */
+  std::optional<Client::SignedTip> getGenerationTip() const { return chain_.generationTip(); }
+  /**
+   * A tip read from `from`, for the generation tip (GenerationTipStore::note): kept and written when
+   * it lowers it. True when kept.
+   */
+  bool noteGenerationTip(const Client::SignedTip& tip, const std::string& from);
   /** Equivocation evidence this node halts on (beacon-authority ba6), for STATUS; none if none. */
   std::optional<Client::Equivocation> getEquivocation() const { return chain_.equivocation(); }
   /** A recovery pending on this chain (beacon-authority ba7), for STATUS; none if none. */
@@ -151,7 +159,7 @@ protected:
   /** A rewind was applied at this start, keeping blocks up to `keptUpTo`. */
   virtual Roe<void> onRewound(uint64_t keptUpTo);
 
-  /** Once the chain is loaded: open the certificate and equivocation stores beside the ledger. */
+  /** Once the chain is loaded: open the certificate, equivocation and generation tip stores beside the ledger. */
   Roe<void> openStores();
   /** After a block commits: offer what waited for the chain, and refresh what the block may have changed. */
   void refreshStores();
@@ -159,12 +167,15 @@ protected:
   Chain chain_;
   std::unique_ptr<CertificateStore> certificates_;
   std::unique_ptr<EquivocationStore> equivocations_;
+  std::unique_ptr<GenerationTipStore> generationTips_;
 
 private:
   /** The highest beacon certificate seen out of band, beside the ledger. */
   constexpr static const char* FILE_BEACON_CERT = "beacon-cert.dat";
   /** Equivocation evidence this node halts on (ba6), beside the ledger. */
   constexpr static const char* FILE_EQUIVOCATION = "equivocation.dat";
+  /** The lowest tip verified of the highest generation known (B038), beside the ledger. */
+  constexpr static const char* FILE_GENERATION_TIP = "generation-tip.dat";
 
   std::string workDir_;
   std::optional<Client::RewindReport> lastRewind_;

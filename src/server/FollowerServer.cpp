@@ -166,6 +166,9 @@ void FollowerServer::initBlockSync() {
   };
   hooks.onTipVerified = [this](const Client::SignedTip& tip) { onSignedTip(tip); };
   hooks.offerCertificate = [this](const Ledger::Record& record) { noteCertificate(record, "the upstream's STATUS"); };
+  hooks.offerGenerationTip = [this](const Client::SignedTip& tip) {
+    follower().noteGenerationTip(tip, "the upstream's STATUS");
+  };
   hooks.offerEquivocation = [this](const Client::Equivocation& evidence) {
     noteEquivocation(evidence, "the upstream's STATUS", /*pushUp=*/false);
   };
@@ -185,7 +188,10 @@ void FollowerServer::initBlockSync() {
   };
   watchHooks.nextBlockId = hooks.nextBlockId;
   watchHooks.onUpstreamAhead = [this]() { requestSync(); };
-  watchHooks.onSignedTip = [this](const Client::SignedTip& tip) { onSignedTip(tip); };
+  watchHooks.onSignedTip = [this](const Client::SignedTip& tip) {
+    follower().noteGenerationTip(tip, "the upstream's block wait");
+    onSignedTip(tip);
+  };
   watchHooks.postToServerThread = hooks.postToServerThread;
   blockSync_ = std::make_unique<BlockSync>(syncClient_, std::move(hooks));
   blockSync_->redirectLogger(log().getFullName() + ".BlockSync");

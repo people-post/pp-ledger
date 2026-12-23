@@ -194,6 +194,15 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   renewals and checkpoints sealed by both libraries. Any other config update, any change to `programs` included, is
   not covered by the run and waits until the network runs one build. Programs stay off while any `lib-v4` node is in
   the network.
+- **A config update keeps the network id**
+  ([B040](../../projects/beacon-authority/DECISIONS.md#b040--a-config-update-cannot-change-the-network-id)): a
+  validation change, at every height, from `lib-v7.8.0`. Builds before it take a `T_CONFIG` that
+  changes the network id; builds with it refuse one. Before a network takes a node release with it, its operator
+  checks the network's history: a relay of the new build, started fresh from genesis, reaches the tip (a block against
+  the rule stops it there, named); or every `T_CONFIG` along the chain names the genesis id. While the network mixes
+  builds with and without the rule, the one update they judge differently is one that changes the network id, which
+  the tools refuse (`op show` marks it `REFUSED`, `op sign` and `op submit` refuse it, from `lib-v7.7.0`); every other
+  update follows the pair's mixed run below.
 - **No node older than the build that made its network's genesis.** A genesis writes its build's default program
   parameters (`defaultPrograms`), and an older library may not read them: a `lib-v4.5.0` node on a network a later
   major made refuses the first `T_CONFIG` block ("the bond's parameters are of another version") and stalls. Updates

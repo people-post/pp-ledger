@@ -150,6 +150,31 @@ TEST(SignedTipWireTest, StatusJsonShowsBinaryFieldsAsHex) {
   EXPECT_EQ(state.ltsToMeta().getString("headHash"), state.headHash);
 }
 
+// beacon-authority B038: STATUS `generationTip` holds the SignedTip versioned bytes; a node of an older build serves
+// none, and one this reader cannot read counts as none, never as a failed STATUS.
+TEST(SignedTipWireTest, TheGenerationTipTravelsInStatus) {
+  Client::BeaconState state;
+  state.signedTip = tipAt(7);
+  state.generationTip = tipAt(3);
+  const Meta meta = state.ltsToMeta();
+  EXPECT_EQ(meta.getString("generationTip"), state.generationTip->ltsToString());
+  EXPECT_EQ(state.toJsonMeta().getString("generationTip"), "0x" + utl::hexEncode(state.generationTip->ltsToString()));
+  Client::BeaconState parsed;
+  ASSERT_TRUE(parsed.ltsFromMeta(meta).isOk());
+  EXPECT_EQ(parsed.generationTip, state.generationTip);
+
+  state.generationTip.reset();
+  ASSERT_TRUE(parsed.ltsFromMeta(state.ltsToMeta()).isOk());
+  EXPECT_FALSE(parsed.generationTip.has_value()) << "an older build serves none";
+  EXPECT_FALSE(state.ltsToMeta().getString("generationTip").has_value()) << "no key when there is none";
+
+  Meta unreadable = state.ltsToMeta();
+  unreadable.set("generationTip", std::string("not a tip"));
+  ASSERT_TRUE(parsed.ltsFromMeta(unreadable).isOk());
+  EXPECT_FALSE(parsed.generationTip.has_value());
+  EXPECT_EQ(parsed.signedTip, state.signedTip);
+}
+
 TEST(SignedTipWireTest, TravelsInStatusAndTipReplies) {
   Client::BeaconState state;
   state.nextBlockId = 8;

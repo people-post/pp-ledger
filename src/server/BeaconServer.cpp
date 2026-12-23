@@ -1263,6 +1263,7 @@ Client::BeaconState BeaconServer::buildStateResponse() const {
   state.networkId = beacon_.getNetworkId(); // from genesis
   state.registryVersion = miners_.version();
   state.signedTip = beacon_.getSignedTip();
+  state.generationTip = beacon_.getGenerationTip();
   state.signedFinal = beacon_.getSignedFinal();
   state.certificate = beacon_.getCurrentCertificate();
   state.equivocation = beacon_.getEquivocation();

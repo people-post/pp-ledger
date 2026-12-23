@@ -551,6 +551,38 @@ struct TestChain::Impl {
     return tip;
   }
 
+  /**
+   * A config update built like op::configUpdate, with `change` applied after the op library's checks (which refuse a
+   * network id change), and signed record by record.
+   */
+  pp::Roe<void> sendConfigUpdate(const std::function<void(GenesisAccountMeta&)>& change) {
+    auto current = client.fetchGenesisMeta();
+    if (!current) {
+      return failed("the config", current.error().message);
+    }
+    auto built = op::configUpdate(common(adminKeys, 2, AccountIds::ID_GENESIS), current.value());
+    if (!built) {
+      return failed("the config", built.error().message);
+    }
+    auto tx = utl::binaryUnpack<Ledger::TxConfig>(built.value().record.data);
+    if (!tx) {
+      return failed("the config", tx.error().message);
+    }
+    GenesisAccountMeta next = current.value();
+    change(next);
+    tx.value().meta = next.ltsToString();
+    Ledger::Record record = built.value().record;
+    record.data = utl::binaryPack(tx.value());
+    for (size_t i = 0; i < 2 && i < adminKeys.size(); ++i) {
+      auto signature = utl::mlDsaSign(adminKeys[i].privateKey, record.signingMessage(options.networkId));
+      if (!signature) {
+        return failed("the config", signature.error().message);
+      }
+      record.signatures.push_back(signature.value());
+    }
+    return send("the config", record);
+  }
+
   /** Every built-in program on from the next epoch, by a config update the admin key signs. */
   pp::Roe<void> programsOn() {
     auto current = client.fetchGenesisMeta();
@@ -649,6 +681,10 @@ pp::Roe<TestChain::NextBeacon> TestChain::certifyNextBeacon(std::optional<uint64
 
 pp::Roe<Ledger::ChainNode> TestChain::rotateBeacon() {
   return impl_->rotateBeacon();
+}
+
+pp::Roe<void> TestChain::sendConfigUpdate(const std::function<void(GenesisAccountMeta&)>& change) {
+  return impl_->sendConfigUpdate(change);
 }
 
 pp::Roe<Client::SignedTip> TestChain::signTip(const BeaconKey& key, uint64_t height) const {

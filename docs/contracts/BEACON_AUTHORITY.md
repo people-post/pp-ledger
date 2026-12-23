@@ -32,7 +32,7 @@ no migration (networks start from a new genesis on a change).
 | `ChainAuthority` | — (genesis meta v14) | `recovery {publicKeys, minSignatures, delayEpochs}`, `beacon` (a `BeaconCertificate`, unversioned), `hasPendingRecovery`, `pendingRecovery {announcement, announcedAt, applyEpoch}` | `GenesisAccountMeta.authority` ([WIRE_SCHEMA.md § Config updates](WIRE_SCHEMA.md#config-updates)) |
 | `BeaconCertificate` | 3 | `networkId`, `generation`, `publicKey`, `cutoverHeight`, `cutoverHash`, `dialHints`, `seedAnchor`, `seedAnchorEpoch`, `seedChainLength` | `T_BEACON_CERT` `meta` |
 | `RecoveryAnnouncement` | 1 | `networkId`, `adminPublicKeys`, `adminMinSignatures` (`uint8`) | `T_RECOVERY` `meta` |
-| `SignedTip` | 1 | `networkId`, `generation`, `height`, `blockHash` (raw), `signature` | `STATUS.signedTip`, `data/signed-tip.dat` |
+| `SignedTip` | 1 | `networkId`, `generation`, `height`, `blockHash` (raw), `signature` | `STATUS.signedTip`, `data/signed-tip.dat`; `STATUS.generationTip`, `data/generation-tip.dat` |
 | `TipReply` | — | `nextBlockId`, `hasSignedTip`, `signedTip` (unversioned) | `BLOCK_WAIT`, `BLOCK_ADD` replies |
 | `SignedFinal` | 1 | `networkId`, `generation`, `tipHeight`, `tipHash` (raw), `hasFinal`, `finalHeight`, `finalHash` (raw), `finalSlot`, `signature` | `STATUS.signedFinal`, `data/signed-final.dat` ([§ Signed final block](#signed-final-block)) |
 | `FinalFault` | 1 | `tip` (unversioned), `statement` (unversioned), `equivocation`, `other` (unversioned) | a relay's `data/final-fault.dat` |
@@ -333,8 +333,10 @@ successor. Every node keeps the highest one it sees:
   [contracts/sharing/FILES.md](https://github.com/people-post/pp-specs/blob/main/contracts/sharing/FILES.md)), which
   any channel may carry: the node verifies it against genesis and the admin set either way.
 - **Kept** (`Chain::offerCertificate`): verified against the node's own committed state as above;
-  kept if its generation is above both the one in force and the one held (another certificate for
-  the generation held is refused with a warning: the first stays). The record is written to
+  kept if its generation is above both the one in force and the one held. At the generation held, one with a
+  cutover replaces one without, kept and forwarded like a newer one
+  ([B039](../../projects/beacon-authority/DECISIONS.md#b039--at-one-generation-a-cutover-certificate-replaces-one-without));
+  any other is refused with a warning, the first staying. The record is written to
   `data/beacon-cert.dat` before the offer returns and offered again at start. It is dropped, and
   its file removed, once a block commits its generation (or a later one), or when an admin
   rotation leaves it unsigned. A node with no blocks cannot verify it: it keeps a stored one until
@@ -346,6 +348,24 @@ successor. Every node keeps the highest one it sees:
   ([§ Upstreams](#upstreams)). A beacon holding no key the certificate names stands down; one that holds it (a staged rotation)
   commits no block above the cutover that does not commit a certificate; one that holds it but not the
   key in force takes over ([§ Taking over](#taking-over)).
+- **A rotation's bound**
+  ([B038](../../projects/beacon-authority/DECISIONS.md#b038--a-held-rotation-certificate-is-bounded-by-the-lowest-tip-of-its-generation)):
+  a certificate with no cutover bounds nothing by itself. A node holding one keeps the lowest tip
+  of its generation it verifies (this network's, that generation's, signed by the key the
+  certificate names; the block it names is not checked), at height *h*; until a block commits the
+  generation, a tip of an older generation **at *h* or above does not verify**, as with a cutover at
+  *h* − 1, and such an upstream ranks last. *h* only goes down. Every tip the node reads counts: an
+  upstream's `STATUS` (`generationTip`, then `signedTip`), `BLOCK_WAIT` and `BLOCK_ADD` replies. The
+  tip is written to `data/generation-tip.dat` when taken, verified again at start, and dropped with
+  its certificate (a higher one, a replacement at its generation, or one no longer signed); the
+  block that commits the generation keeps it, as the generation in force's. A client checking tips
+  hands it to its trail beside the certificate (`AuthorityTrail::acceptGenerationTip`, after
+  `acceptOutOfBand`); it keeps both and hands them to every trail it builds.
+- **The generation tip a node serves** (`STATUS.generationTip`): the lowest tip it has verified of
+  the highest generation it knows: the one held out of band, else the one in force. The beacon's is
+  the one it signed on the block that committed its certificate (a beacon running since genesis
+  serves its first); relays and miners keep the lowest they verify, and relays serve it. A node of an
+  older build serves none, and one a reader cannot read counts as none.
 
 - **Behind the cutover** (bp2): once the old generation is refused past the cutover, no tip vouches
   for the blocks up to it until the new beacon signs the next one. A node behind it syncs first to
@@ -603,7 +623,7 @@ What the beacon authority adds to the ledger RPC ([LEDGER_TOPOLOGY.md § Realiza
 
 | Request (id) | Change |
 |--------------|--------|
-| `STATUS` (1), beacon and relays | Meta keys, each absent when there is none: `signedTip` (`SignedTip`, versioned bytes), `certificate` (packed `T_BEACON_CERT` record), `equivocation` (`Equivocation`, versioned bytes), `recovery` (packed `RecoveryStatus`), `rewound` (`RewindReport`, versioned bytes), `finalizedHeight` and `finalitySeconds` (numbers; projects/finality), `signedFinal` (`SignedFinal`, versioned bytes, only beside the `signedTip` it names) and `finalFault` (a number; [Signed final block](#signed-final-block)). A syncing node offers `certificate`, then `equivocation`, then checks `signedTip` |
+| `STATUS` (1), beacon and relays | Meta keys, each absent when there is none: `signedTip` (`SignedTip`, versioned bytes), `certificate` (packed `T_BEACON_CERT` record), `equivocation` (`Equivocation`, versioned bytes), `recovery` (packed `RecoveryStatus`), `rewound` (`RewindReport`, versioned bytes), `finalizedHeight` and `finalitySeconds` (numbers; projects/finality), `signedFinal` (`SignedFinal`, versioned bytes, only beside the `signedTip` it names), `finalFault` (a number; [Signed final block](#signed-final-block)) and `generationTip` (`SignedTip`, versioned bytes; [Certificates out of band](#certificates-out-of-band), B038). A syncing node offers `certificate`, then `generationTip` and `signedTip` for its generation tip, then `equivocation`, then checks `signedTip` |
 | `BLOCK_ADD` (1002), `BLOCK_WAIT` (1003) | Reply payload is a packed `TipReply` |
 | `AUTHORITY_PROOF` (1004) | New: [Authority proof](#authority-proof). Answered by nodes holding the chain from genesis |
 | `EQUIVOCATION_ADD` (1005) | New: payload `Equivocation` (versioned bytes), reply a short text; downstream to upstream only ([Equivocation halt](#equivocation-halt)) |

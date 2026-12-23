@@ -2680,10 +2680,13 @@ TEST_F(ChainComposeTest, AuthorityProof_GivesTheConfigInForce) {
   auto& producer = harness_.producer;
   const auto& cfg = harness_.chainConfig; // 10 slots an epoch, finality an hour
   const std::vector<utl::MlDsaKeyPair> rotated = {makeKeyPair(), makeKeyPair(), makeKeyPair()};
-  auto configRecord = [&](uint64_t finality, uint64_t idem, bool byRotated) {
+  auto configRecord = [&](uint64_t finality, uint64_t idem, bool byRotated, const std::string& networkId = "") {
     Chain::GenesisAccountMeta gm;
     gm.config = cfg;
     gm.config.finalitySeconds = finality;
+    if (!networkId.empty()) {
+      gm.config.networkId = networkId;
+    }
     gm.genesis.wallet = producer.getAccount(AccountBuffer::ID_GENESIS).value().wallet;
     gm.genesis.wallet.publicKeys = {rotated[0].publicKey, rotated[1].publicKey, rotated[2].publicKey};
     gm.genesis.wallet.minSignatures = 2;
@@ -2746,6 +2749,13 @@ TEST_F(ChainComposeTest, AuthorityProof_GivesTheConfigInForce) {
   auto refused = AuthorityTrail::replayProof(harness_.genesis.block, twice, 2, 0);
   ASSERT_FALSE(refused.isOk());
   EXPECT_NE(refused.error().message.find("already pending"), std::string::npos) << refused.error().message;
+
+  // Nor does one naming another network id, signed by the admin set in force (beacon-authority B040).
+  Client::AuthorityProof renamed;
+  renamed.steps = {{1, 0, configRecord(7200, 4, false, cfg.networkId + "-other")}};
+  auto refusedId = AuthorityTrail::replayProof(harness_.genesis.block, renamed, 1, 0);
+  ASSERT_FALSE(refusedId.isOk());
+  EXPECT_NE(refusedId.error().message.find("network id is fixed"), std::string::npos) << refusedId.error().message;
 }
 
 // account-watch AW001: transfers to one account, read from final blocks only, page by page, with the
@@ -3036,7 +3046,7 @@ struct ConfigUpdateProbe {
 
 // Slot timing is fixed at genesis (BLOCK_PIPELINE open item D): the slot schedule is set once
 // from it, so a config update may not change slotDuration or slotsPerEpoch either way.
-TEST_F(ChainComposeTest, ConfigUpdate_RefusesSlotTimingChanges) {
+TEST_F(ChainComposeTest, ConfigUpdate_RefusesSlotTimingChanges) { // and the network id (beacon-authority B040)
   auto& producer = harness_.producer;
   producer.setClockOverride(producer.getSlotStartTime(1));
   ConfigUpdateProbe probe(harness_);
@@ -3050,6 +3060,7 @@ TEST_F(ChainComposeTest, ConfigUpdate_RefusesSlotTimingChanges) {
   refused([](auto& c) { c.slotDuration += 1; }, "Slot duration is fixed at genesis");
   refused([](auto& c) { c.slotsPerEpoch += 1; }, "Slots per epoch is fixed at genesis");
   refused([](auto& c) { c.slotsPerEpoch -= 1; }, "Slots per epoch is fixed at genesis");
+  refused([](auto& c) { c.networkId += "-other"; }, "The network id is fixed at genesis"); // B040
   auto other = tryConfig([](auto& c) { c.maxTransactionsPerBlock += 1; });
   EXPECT_TRUE(other.isOk()) << other.error().message;
 }
@@ -3604,6 +3615,161 @@ TEST_F(ChainComposeTest, BeaconCert_SeenOutOfBandBoundsOlderTipsUntilOnChain) {
   ASSERT_TRUE(producer.currentCertificateRecord().has_value());
   EXPECT_EQ(producer.currentCertificateRecord()->data, gen3.data) << "the latest on chain";
   EXPECT_EQ(producer.offerCertificate(gen3).value(), Offer::Older);
+}
+
+// beacon-authority B039: at the generation held out of band, a certificate with a cutover replaces one without, in
+// the chain and in a trail alike; any other second certificate for it is refused, the first staying.
+TEST_F(ChainComposeTest, BeaconCert_AtOneGenerationACutoverReplacesOneWithout) {
+  const auto current = harness_.producer.getAuthority().value();
+  const std::string net = harness_.producer.getNetworkId();
+  const auto genesisTime = harness_.chainConfig.genesisTime;
+  const auto none = BeaconCertificate::kNoCutover;
+  uint64_t idem = 1;
+  std::map<std::string, std::string> keys; // record data → the key it certifies
+  auto certRecord = [&](uint64_t cutover) {
+    BeaconCertificate cert = nextCertificate(current);
+    cert.cutoverHeight = cutover;
+    cert.cutoverHash = cutover == none ? "" : harness_.genesis.hash;
+    auto record = makeBeaconCertRecord(cert, harness_.genesisKey, net, idem++, genesisTime);
+    keys[record.data] = cert.publicKey;
+    return record;
+  };
+  auto tipAt = [&](uint64_t height) {
+    Client::SignedTip tip;
+    tip.networkId = net;
+    tip.generation = current.beacon.generation;
+    tip.height = height;
+    tip.blockHash = "block-" + std::to_string(height);
+    tip.signature = utl::mlDsaSign(testBeaconKey().privateKey, tip.signingMessage()).value();
+    return tip;
+  };
+  using Offer = Chain::CertificateOffer;
+  const auto rotation = certRecord(none);
+  const auto takeover = certRecord(0);
+  const auto keyOf = [&keys](const Ledger::Record& record) { return keys.at(record.data); };
+
+  // The rotation held first: the takeover replaces it.
+  auto& chain = harness_.producer;
+  ASSERT_EQ(chain.offerCertificate(rotation).value(), Offer::Newer);
+  EXPECT_TRUE(chain.verifySignedTip(tipAt(1)).isOk()) << "a rotation bounds nothing";
+  ASSERT_EQ(chain.offerCertificate(takeover).value(), Offer::Newer) << "a cutover over none";
+  ASSERT_TRUE(chain.seenCertificate().has_value());
+  EXPECT_EQ(chain.seenCertificate()->publicKey, keyOf(takeover));
+  EXPECT_EQ(chain.seenCertificateRecord()->data, takeover.data);
+  EXPECT_FALSE(chain.verifySignedTip(tipAt(1)).isOk()) << "the takeover's cutover bounds the generation in force";
+  EXPECT_EQ(chain.offerCertificate(rotation).value(), Offer::Conflict) << "none over a cutover";
+  EXPECT_EQ(chain.offerCertificate(certRecord(0)).value(), Offer::Conflict) << "a cutover over a cutover";
+  EXPECT_EQ(chain.seenCertificate()->publicKey, keyOf(takeover));
+
+  // The takeover held first: the rotation does not replace it.
+  auto& other = harness_.peer;
+  ASSERT_EQ(other.offerCertificate(takeover).value(), Offer::Newer);
+  EXPECT_EQ(other.offerCertificate(rotation).value(), Offer::Conflict);
+  EXPECT_EQ(other.seenCertificate()->publicKey, keyOf(takeover));
+
+  // A trail, as a client checking tips builds one, alike in both orders.
+  for (const bool rotationFirst : {true, false}) {
+    auto trail = AuthorityTrail::fromGenesis(harness_.genesis.block);
+    ASSERT_TRUE(trail.isOk()) << trail.error().message;
+    ASSERT_TRUE(trail.value().acceptOutOfBand(rotationFirst ? rotation : takeover).isOk());
+    ASSERT_TRUE(trail.value().acceptOutOfBand(rotationFirst ? takeover : rotation).isOk());
+    EXPECT_FALSE(trail.value().verifyTip(tipAt(1)).isOk()) << "the takeover held, rotation first: " << rotationFirst;
+    EXPECT_TRUE(trail.value().verifyTip(tipAt(0)).isOk()) << "at the cutover";
+  }
+  auto twoRotations = AuthorityTrail::fromGenesis(harness_.genesis.block);
+  ASSERT_TRUE(twoRotations.isOk());
+  ASSERT_TRUE(twoRotations.value().acceptOutOfBand(rotation).isOk());
+  ASSERT_TRUE(twoRotations.value().acceptOutOfBand(certRecord(none)).isOk());
+  EXPECT_TRUE(twoRotations.value().verifyTip(tipAt(1)).isOk()) << "a second rotation replaces nothing";
+}
+
+// beacon-authority B038: a node holding generation 2's certificate out of band (a rotation: no cutover) keeps the
+// lowest tip of generation 2 it verifies, at h; until a block commits generation 2, generation 1 signs below h only.
+// h only goes down; the tip goes with its certificate, stays when the block commits that certificate, and a trail a
+// client builds takes it alike.
+TEST_F(ChainComposeTest, BeaconCert_AHeldRotationIsBoundedByItsGenerationsLowestTip) {
+  auto& producer = harness_.producer;
+  const auto current = producer.getAuthority().value();
+  const std::string net = producer.getNetworkId();
+  const auto genesisTime = harness_.chainConfig.genesisTime;
+  const auto key2 = makeKeyPair();
+  uint64_t idem = 1;
+  auto certRecord = [&](uint64_t cutover, const std::string& publicKey) {
+    BeaconCertificate cert = nextCertificate(current);
+    cert.publicKey = publicKey;
+    cert.cutoverHeight = cutover;
+    cert.cutoverHash = cutover == BeaconCertificate::kNoCutover ? "" : harness_.genesis.hash;
+    return makeBeaconCertRecord(cert, harness_.genesisKey, net, idem++, genesisTime);
+  };
+  auto tipAt = [&](uint64_t generation, uint64_t height, const utl::MlDsaKeyPair& key) {
+    Client::SignedTip tip;
+    tip.networkId = net;
+    tip.generation = generation;
+    tip.height = height;
+    tip.blockHash = "block-" + std::to_string(height);
+    tip.signature = utl::mlDsaSign(key.privateKey, tip.signingMessage()).value();
+    return tip;
+  };
+  const auto gen1 = [&](uint64_t height) { return tipAt(1, height, testBeaconKey()); };
+  const auto gen2 = [&](uint64_t height) { return tipAt(2, height, key2); };
+  const auto rotation = certRecord(BeaconCertificate::kNoCutover, key2.publicKey);
+
+  ASSERT_EQ(producer.offerGenerationTip(gen1(6)).value(), true) << "the generation in force's, none held";
+  ASSERT_EQ(producer.offerCertificate(rotation).value(), Chain::CertificateOffer::Newer);
+  EXPECT_FALSE(producer.generationTip().has_value()) << "generation 1's tip went: 2 is the highest known";
+  EXPECT_TRUE(producer.verifySignedTip(gen1(9)).isOk()) << "a rotation alone bounds nothing";
+
+  ASSERT_EQ(producer.offerGenerationTip(gen2(5)).value(), true);
+  EXPECT_FALSE(producer.verifySignedTip(gen1(5)).isOk()) << "at h";
+  auto above = producer.verifySignedTip(gen1(9));
+  ASSERT_FALSE(above.isOk()) << "above h";
+  EXPECT_NE(above.error().message.find("at or above block 5"), std::string::npos) << above.error().message;
+  EXPECT_TRUE(producer.verifySignedTip(gen1(4)).isOk()) << "below h";
+  EXPECT_FALSE(producer.mayFollowTip(gen1(5)));
+  EXPECT_TRUE(producer.mayFollowTip(gen1(4)));
+
+  EXPECT_EQ(producer.offerGenerationTip(gen2(7)).value(), false) << "h only goes down";
+  EXPECT_EQ(producer.offerGenerationTip(gen2(5)).value(), false);
+  EXPECT_EQ(producer.offerGenerationTip(gen1(1)).value(), false) << "not the highest generation known";
+  EXPECT_FALSE(producer.offerGenerationTip(tipAt(2, 1, testBeaconKey())).isOk()) << "not the held key";
+  auto elsewhere = gen2(1);
+  elsewhere.networkId = net + "-other";
+  elsewhere.signature = utl::mlDsaSign(key2.privateKey, elsewhere.signingMessage()).value();
+  EXPECT_FALSE(producer.offerGenerationTip(elsewhere).isOk()) << "another network";
+  ASSERT_EQ(producer.generationTip()->height, 5u);
+  ASSERT_EQ(producer.offerGenerationTip(gen2(3)).value(), true) << "lower";
+  EXPECT_FALSE(producer.verifySignedTip(gen1(4)).isOk());
+  EXPECT_TRUE(producer.verifySignedTip(gen1(2)).isOk());
+
+  // A trail a client builds, handed the certificate and the tip, bounds alike.
+  auto trail = AuthorityTrail::fromGenesis(harness_.genesis.block);
+  ASSERT_TRUE(trail.isOk());
+  EXPECT_FALSE(trail.value().acceptGenerationTip(gen2(3)).isOk()) << "no certificate held";
+  ASSERT_TRUE(trail.value().acceptOutOfBand(rotation).isOk());
+  EXPECT_FALSE(trail.value().acceptGenerationTip(gen1(3)).isOk()) << "not the held generation";
+  ASSERT_EQ(trail.value().acceptGenerationTip(gen2(3)).value(), true);
+  EXPECT_EQ(trail.value().acceptGenerationTip(gen2(4)).value(), false);
+  EXPECT_FALSE(trail.value().verifyTip(gen1(3)).isOk());
+  EXPECT_TRUE(trail.value().verifyTip(gen1(2)).isOk());
+  trail.value().setSeenCertificate(std::nullopt);
+  EXPECT_FALSE(trail.value().generationTip().has_value()) << "the tip goes with its certificate";
+
+  // A takeover replacing the rotation (B039) drops the tip with it.
+  auto& other = harness_.peer;
+  ASSERT_EQ(other.offerCertificate(rotation).value(), Chain::CertificateOffer::Newer);
+  ASSERT_EQ(other.offerGenerationTip(gen2(3)).value(), true);
+  ASSERT_EQ(other.offerCertificate(certRecord(0, makeKeyPair().publicKey)).value(), Chain::CertificateOffer::Newer);
+  EXPECT_FALSE(other.generationTip().has_value());
+
+  // The block committing generation 2 keeps the tip: it is the generation in force's now.
+  producer.setClockOverride(producer.getSlotStartTime(1));
+  Ledger::ChainNode block1 = makeNextBlockAtSlot(producer, harness_.genesis, 1, {rotation});
+  ASSERT_TRUE(producer.addBlock(block1).isOk());
+  ASSERT_EQ(producer.getAuthority()->beacon.generation, 2u);
+  EXPECT_FALSE(producer.seenCertificate().has_value());
+  ASSERT_TRUE(producer.generationTip().has_value());
+  EXPECT_EQ(producer.generationTip()->height, 3u);
+  EXPECT_EQ(producer.offerGenerationTip(gen2(1)).value(), true) << "the beacon's own on the commit block, lower";
 }
 
 // beacon-authority bp2b: ranking upstreams. A tip is worth following only if this node could verify

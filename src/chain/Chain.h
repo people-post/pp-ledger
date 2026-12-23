@@ -198,14 +198,15 @@ public:
 
   /** What offerCertificate did with a certificate (beacon-authority ba5c). */
   enum class CertificateOffer {
-    Newer,    ///< the highest generation seen: kept
+    Newer,    ///< the highest generation seen, or one with a cutover replacing one without at it (B039): kept
     Same,     ///< already held
     Older,    ///< not above the one held or the generation in force: ignored
     Conflict, ///< another certificate of the generation held, also admin-signed: the held one stays
   };
   /**
    * A T_BEACON_CERT record from outside the blocks (STATUS, a peer, an operator's file), verified
-   * like verifyBeaconCertificateRecord and kept if it is the highest generation seen. Until a block
+   * like verifyBeaconCertificateRecord and kept if it is the highest generation seen; at the generation held, one with
+   * a cutover replaces one without (beacon-authority B039), and any other is a Conflict. Until a block
    * commits that generation, tips of older generations above its cutover are refused
    * (authorityTrail()). Dropped once a block commits its generation (or a later one), or when an
    * admin rotation leaves it unsigned. In memory only: the caller persists it.
@@ -214,6 +215,18 @@ public:
   /** The certificate held out of band, above the generation in force; none if none is. */
   const std::optional<Ledger::Record>& seenCertificateRecord() const { return seenCertRecord_; }
   const std::optional<BeaconCertificate>& seenCertificate() const { return seenCert_; }
+  /**
+   * A tip read anywhere, for the generation tip (beacon-authority B038): taken when it is of the
+   * highest generation known here — the one held out of band, else the one in force — signed by its
+   * key, and lower than the one held; the block it names is not checked. True when taken. While a
+   * certificate is held, its tip bounds the older generations as a cutover just below it would
+   * (authorityTrail(), mayFollowTip()). Tips of other generations are not taken (false). Kept across
+   * the commit of the held generation; dropped when that generation is no longer the highest known
+   * or its key changes. In memory only: the caller persists it.
+   */
+  Roe<bool> offerGenerationTip(const Client::SignedTip& tip);
+  /** STATUS `generationTip`: the tip offerGenerationTip() kept, if any. */
+  const std::optional<Client::SignedTip>& generationTip() const { return generationTip_; }
   /**
    * The rewind the held certificate orders (beacon-authority bp1, B023): this chain holds blocks
    * above its cutover — signed by a superseded generation past it — so they must go. None when it
@@ -279,7 +292,8 @@ public:
   void setTimeOffsetMs(int64_t offsetMs) { txContext_.consensus.setTimeOffsetMs(offsetMs); }
   /**
    * Whether an upstream serving `tip` is worth following (beacon-authority bp2b, ranking): not of a
-   * generation older than the one in force, not past the cutover of a held certificate, not above
+   * generation older than the one in force, not past the cutover of a held certificate nor at or
+   * above the held generation's tip (B038), not above
    * equivocation evidence held, not of a generation no certificate here names (offer the
    * upstream's certificate first). A cheap pre-check — the sync verifies the tip itself.
    */
@@ -632,6 +646,13 @@ private:
   std::optional<Ledger::Record> seenCertRecord_;
   /** After the authority changed: drop the seen certificate once committed or no longer signed. */
   void refreshSeenCertificate();
+  /** The lowest tip verified of the highest generation known (B038), with the key it was verified by. */
+  std::optional<Client::SignedTip> generationTip_;
+  std::string generationTipKey_;
+  /** The generation and key a generation tip is taken for now: the held certificate's, else the one in force. */
+  std::optional<std::pair<uint64_t, std::string>> generationTipSigner() const;
+  /** Drop the generation tip once its generation is no longer the highest known, or its key changed. */
+  void refreshGenerationTip();
   /** Equivocation evidence held (ba6), not superseded by a later certificate. */
   std::optional<Client::Equivocation> equivocation_;
   /** True once a certificate above `generation` is in force or seen out of band. */

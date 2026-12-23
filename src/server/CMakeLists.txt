@@ -12,6 +12,7 @@ add_library(pp_server STATIC
     CertificateStore.cpp
     EnvConfig.cpp
     EquivocationStore.cpp
+    GenerationTipStore.cpp
     NodeFile.cpp
     Rewind.cpp
     TipSigner.cpp

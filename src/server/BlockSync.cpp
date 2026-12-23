@@ -62,6 +62,13 @@ void BlockSync::onStatus(Client::Roe<Client::BeaconState> result) {
   if (status_.certificate && hooks_.offerCertificate) {
     hooks_.offerCertificate(*status_.certificate);
   }
+  if (hooks_.offerGenerationTip) {
+    for (const auto* tip : {&status_.generationTip, &status_.signedTip}) {
+      if (*tip) {
+        hooks_.offerGenerationTip(**tip);
+      }
+    }
+  }
   if (status_.equivocation && hooks_.offerEquivocation) {
     hooks_.offerEquivocation(*status_.equivocation);
   }
