@@ -964,6 +964,12 @@ on a network, no planned rotation there.
   is unchanged. The tip it holds for a held generation is dropped with the certificate (a block commits N+1 or later,
   a higher certificate replaces it, or
   [B039](#b039--at-one-generation-a-cutover-certificate-replaces-one-without) replaces it at the same generation).
+- **Tip readers too.** The rule lives in `AuthorityTrail`, which nodes use and which a client checking tips itself
+  builds (`verify::authorityAt`) and hands a certificate (`acceptOutOfBand`). The trail takes a tip of the held
+  generation beside the certificate (from `STATUS.generationTip` or any tip read), and `verifyTip` refuses N at *h*
+  and above for every reader alike. Like the certificate, the tip is the caller's to keep: the trail holds it in
+  memory, and a caller that builds a new trail hands both again. A reader that keeps neither is bounded as today, by
+  nothing until a block commits N+1.
 **Rationale:**
 - **The bound the chain already implies.** The block that commits N+1 is the first N+1 signs; N signs up to the block
   below it. A tip of N+1 at *h* puts the commit at *h* or below, so N signs nothing at *h* or above. The node applies
