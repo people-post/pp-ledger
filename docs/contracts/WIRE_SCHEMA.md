@@ -425,7 +425,9 @@ seal a normal block with empty `records` if:
 `currentSlot - tip.slot >= BlockChainConfig.heartbeatSlots`
 
 (`heartbeatSlots == 0` disables). Default at beacon `--init` when the field is
-omitted: `heartbeatSlots = slotsPerEpoch` (about one empty seal per idle epoch).
+omitted: about 5 minutes of slots, `⌈300 / slotDuration⌉` and at most `slotsPerEpoch` (43 at 7 s;
+projects/finality FN011), so on a quiet chain a payment turns final for a client that checks
+within a heartbeat of its `finalAt`. Networks made before it keep theirs until a `T_CONFIG` moves it.
 
 No special record type; fees are zero for the empty body. A **due miner**'s empty
 block is admitted whatever the lag ([Miner registration and liveness](#miner-registration-and-liveness)).
@@ -1166,7 +1168,7 @@ Known answers (`src/program/test/test_vault.cpp`, computed apart from the code):
 `PRODUCER_STATS` (request 1006; `pp-client producers --from A --to B`) counts blocks `[from, to)`
 (block 0 excluded) per account: blocks produced (`slotLeader`), the fees of their transactions,
 and the **misses charged** — the slots it led while due and skipped (§ Miner registration and
-liveness, step 1). Not every empty slot: an idle chain seals about one heartbeat block an epoch, so
+liveness, step 1). Not every empty slot: an idle chain seals a heartbeat block every `heartbeatSlots`, so
 a skipped slot is a miss only for a due leader. A reply covers at most 1,000 blocks
 (`kMaxProducerStatsBlocks`) and stops at the node's tip; `nextBlockId` says where to ask again.
 

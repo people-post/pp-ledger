@@ -81,6 +81,11 @@ inline constexpr uint64_t kCheckpointMinBlocks = 1ULL << 20;
 inline constexpr uint64_t kCheckpointMinAgeSeconds = 365ULL * 24 * 3600;
 inline constexpr uint64_t kMaxValidationTimespanSeconds = 86400;
 inline constexpr uint64_t kMinerDueSeconds = 86400; ///< a day of slots
+/**
+ * About 5 minutes (projects/finality FN011): on a quiet chain, how late a payment turns final for a client that checks
+ * (FN009). Well under the shortest finality bound (an hour, kMinFinalitySeconds).
+ */
+inline constexpr uint64_t kHeartbeatSeconds = 300;
 inline constexpr uint64_t kMinerMaxMissedSlots = 3;
 inline constexpr uint64_t kRecoveryDelaySeconds = 30ULL * 24 * 60 * 60; ///< about a month
 inline constexpr uint64_t kFinalitySeconds = 24ULL * 3600;              ///< a day (FN001)
@@ -88,13 +93,22 @@ inline constexpr uint32_t kProgramCallDepth = 4;                        ///< pro
 inline constexpr uint32_t kProgramMaxPledges = 16;                      ///< reserved (projects/programs PG048)
 /** Genesis miners without a stake share 1/kGenesisMinerStakeShare of the supply. */
 inline constexpr uint64_t kGenesisMinerStakeShare = 10;
+
+/** kHeartbeatSeconds in slots of `slotDuration`, rounded up, and never past an epoch (ConfigPolicy). */
+constexpr uint64_t heartbeatSlots(uint64_t slotDuration, uint64_t slotsPerEpoch) {
+  if (slotDuration == 0) {
+    return slotsPerEpoch;
+  }
+  const uint64_t slots = (kHeartbeatSeconds + slotDuration - 1) / slotDuration;
+  return slots < slotsPerEpoch ? slots : slotsPerEpoch;
+}
 } // namespace defaults
 
 /** Programs as a network starts: none on, the default limits (projects/programs § 12). */
 ProgramsConfig defaultPrograms();
 
 /**
- * The default config of network `networkId`: the defaults above; heartbeats every epoch, miners due
+ * The default config of network `networkId`: the defaults above; a heartbeat about every 5 minutes, miners due
  * after a day of slots, no minting until a config update allows it, no flat new-account fee, no
  * program switched on.
  */

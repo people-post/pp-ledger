@@ -76,8 +76,8 @@ struct FinalBlock {
  * relay that reports it low hold the final block down.
  *
  * So a block turns final only once a tip lands past its `finalAt`, not when the time comes. On a quiet network the
- * next block may be a due miner's (`minerDueAfterSlots`, a day by default) or the next heartbeat (`heartbeatSlots`, an
- * epoch by default); a record the caller sends makes one.
+ * next block may be a due miner's (`minerDueAfterSlots`, a day by default) or the next heartbeat (`heartbeatSlots`:
+ * about 5 minutes on a new network, FN011; an epoch on an older one); a record the caller sends makes one.
  * The caller hands the whole run, from the tip down to the final block: with a day's bound and a block every slot,
  * some 12,000 headers (only headers are hashed, so records may be cleared). A one-shot check; a service that follows
  * the chain keeps the links it checked and probes a few blocks instead.

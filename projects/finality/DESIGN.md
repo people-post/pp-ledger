@@ -195,9 +195,10 @@ release, not a precondition of FN010. F's height, hash and slot compose with eit
 payment at or below F.
 
 **A quiet network (FN009 and FN010 alike).** Finality by the tip advances only when a tip lands past a block's
-`finalAt`. On a quiet chain the next block is the next heartbeat (`heartbeatSlots`, an epoch by default) or a due
-miner's empty block (`minerDueAfterSlots`, a day by default), so a payment can wait about a day past its `finalAt` to
-be final for a client that checks, while a node's own `finalizedHeight`, which reads the node's clock, moves on.
+`finalAt`. On a quiet chain the next block is the next heartbeat (`heartbeatSlots`: about 5 minutes on a new network,
+FN011; an epoch on one made before it) or a due miner's empty block (`minerDueAfterSlots`, a day by default), so on
+an older network a payment can wait about a day past its `finalAt` to be final for a client that checks, while a
+node's own `finalizedHeight`, which reads the node's clock, moves on.
 "The newest tip is too old" cannot be told from "the network is quiet" for as long. The two readings differ on a quiet
 chain by up to one heartbeat, or about a day where a due miner makes the block: a reader should not take the
 difference for a fault.

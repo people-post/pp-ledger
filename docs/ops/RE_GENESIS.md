@@ -43,6 +43,9 @@ new network's accounts are exactly the old network's at block *H*.
 4. **`init-config.json`** in the new beacon's directory: a new `networkId` (not the old one's),
    `systemAccounts` and `recovery` with the new public keys, no `genesisMiners`. Other fields only to
    change the old network's ([CONFIGURATION.md § init-config.json](CONFIGURATION.md#init-configjson-beacon-genesis)).
+   `heartbeatSlots` carries over too: an old network's is often an epoch, made before new networks started at about
+   5 minutes (projects/finality FN011). Name it here (for 7 s slots, `"heartbeatSlots": 43`) for the new network to
+   start at the default.
 5. **`pp-beacon -d <dir> --init --import-state state.snap --genesis-key g1.key --genesis-key g2.key`.**
    Block 0 names the predecessor (with block *H*'s header); blocks 1 … *k* import the accounts; the
    tip at *k* is signed. Then start the beacon and its relays (fresh directories).

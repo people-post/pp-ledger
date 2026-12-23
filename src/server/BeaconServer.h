@@ -166,8 +166,8 @@ private:
     uint64_t checkpointMinBlocks{DEFAULT_CHECKPOINT_MIN_BLOCKS};
     uint64_t checkpointMinAgeSeconds{DEFAULT_CHECKPOINT_MIN_AGE_SECONDS};
     uint64_t maxValidationTimespanSeconds{DEFAULT_MAX_VALIDATION_TIMESPAN_SECONDS};
-    /** Empty-seal lag; default (here and at parse time when omitted) = slotsPerEpoch. */
-    uint64_t heartbeatSlots{DEFAULT_SLOTS_PER_EPOCH};
+    /** Empty-seal lag; default (here and at parse time when omitted): about 5 minutes of slots (FN011). */
+    uint64_t heartbeatSlots{chain_genesis::defaults::heartbeatSlots(DEFAULT_SLOT_DURATION, DEFAULT_SLOTS_PER_EPOCH)};
     /** Genesis issuance cap per epoch (0 = none until a config update allows it). */
     uint64_t maxIssuancePerEpoch{0};
     /** Flat fee per account created after genesis (0 = none). */

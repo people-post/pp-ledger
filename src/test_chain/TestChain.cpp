@@ -286,8 +286,8 @@ struct TestChain::Impl {
         << keySet({reserveKey}) << R"(, "registrar": )" << keySet({registrar.value()}) << R"(, "recycle": )"
         << keySet({recycle.value()}) << "}"
         << R"(, "recovery": )" << keySet({recovery.value()}) << R"(, "slotDuration": )" << options.slotDuration
-        << R"(, "slotsPerEpoch": )" << options.slotsPerEpoch << R"(, "heartbeatSlots": )" << options.slotsPerEpoch
-        << R"(, "finalitySeconds": )"
+        << R"(, "slotsPerEpoch": )" << options.slotsPerEpoch << R"(, "heartbeatSlots": )"
+        << options.heartbeatSlots.value_or(options.slotsPerEpoch) << R"(, "finalitySeconds": )"
         << options.finalitySeconds
         // Never due: a test's jumps in time are no missed slots.
         << R"(, "minerDueAfterSlots": 0)"
