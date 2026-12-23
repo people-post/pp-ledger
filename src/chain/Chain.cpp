@@ -2185,7 +2185,8 @@ Chain::Roe<void> Chain::checkFinalAt(const Ledger::Block& block) const {
   return {};
 }
 
-Chain::Roe<std::optional<uint64_t>> Chain::highestFinalBy(int64_t time, uint64_t through) const {
+Chain::Roe<std::optional<uint64_t>> Chain::highestFinalBy(int64_t time, uint64_t through,
+                                                          std::optional<uint64_t> from) const {
   const uint64_t first = txContext_.ledger.getStartingBlockId();
   if (through < first) {
     return std::optional<uint64_t>{};
@@ -2198,14 +2199,45 @@ Chain::Roe<std::optional<uint64_t>> Chain::highestFinalBy(int64_t time, uint64_t
     return b.value().block.finalAt;
   };
   // finalAt never falls along the chain (a running maximum, FN007): the final blocks are a prefix.
-  auto lowest = finalAt(first);
-  if (!lowest) {
-    return lowest.error();
-  }
-  if (lowest.value() > time) {
-    return std::optional<uint64_t>{};
-  }
   uint64_t lo = first, hi = through;
+  bool started = false;
+  if (from && *from > first && *from <= through) {
+    auto at = finalAt(*from);
+    if (!at) {
+      return at.error();
+    }
+    if (at.value() <= time) {
+      // Up in doubling steps from a block known final, then halve: about twice the log of the distance moved.
+      lo = *from;
+      uint64_t step = 1;
+      while (true) {
+        if (through - lo < step) {
+          hi = through;
+          break;
+        }
+        auto probe = finalAt(lo + step);
+        if (!probe) {
+          return probe.error();
+        }
+        if (probe.value() > time) {
+          hi = lo + step - 1;
+          break;
+        }
+        lo += step;
+        step *= 2;
+      }
+      started = true;
+    }
+  }
+  if (!started) {
+    auto lowest = finalAt(first);
+    if (!lowest) {
+      return lowest.error();
+    }
+    if (lowest.value() > time) {
+      return std::optional<uint64_t>{};
+    }
+  }
   while (lo < hi) {
     const uint64_t mid = lo + (hi - lo + 1) / 2;
     auto f = finalAt(mid);
@@ -2229,7 +2261,8 @@ Chain::Roe<std::optional<uint64_t>> Chain::finalizedHeight() const {
   return highestFinalBy(getConsensusTimestamp(), next - 1);
 }
 
-Chain::Roe<Client::SignedFinal> Chain::finalStatementFor(const Client::SignedTip& tip) const {
+Chain::Roe<Client::SignedFinal> Chain::finalStatementFor(const Client::SignedTip& tip,
+                                                         std::optional<uint64_t> from) const {
   auto tipBlock = readBlock(tip.height);
   if (!tipBlock) {
     return tipBlock.error();
@@ -2243,7 +2276,7 @@ Chain::Roe<Client::SignedFinal> Chain::finalStatementFor(const Client::SignedTip
   statement.tipHeight = tip.height;
   statement.tipHash = tip.blockHash;
   const int64_t tipStart = getSlotStartTime(tipBlock.value().block.slot);
-  auto found = highestFinalBy(tipStart, tip.height);
+  auto found = highestFinalBy(tipStart, tip.height, from);
   if (!found) {
     return found.error();
   }

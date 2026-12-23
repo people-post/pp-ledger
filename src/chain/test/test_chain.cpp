@@ -2618,6 +2618,42 @@ TEST_F(ChainComposeTest, Finality_ABlockKeepsTheBoundItWasCommittedUnder) {
   producer.setClockOverride(std::nullopt);
 }
 
+// FN010: the statement a beacon signs names the block FN009 shows final under the tip, whatever block the search
+// starts from (the last statement's final block, below or above the answer, or none).
+TEST_F(ChainComposeTest, Finality_TheFinalStatementIsTheSameFromAnyStartingBlock) {
+  auto& producer = harness_.producer;
+  const auto& cfg = harness_.chainConfig; // 5 s slots, finality an hour: 720 slots
+  std::vector<Ledger::ChainNode> blocks = {harness_.genesis};
+  for (uint64_t k = 1; k <= 20; ++k) {
+    blocks.push_back(makeNextBlockAtSlot(producer, blocks.back(), 100 * k, {}));
+    ASSERT_TRUE(producer.addBlock(blocks.back()).isOk()) << "block " << k;
+  }
+  ASSERT_EQ(cfg.finalitySeconds, 3600u);
+  for (uint64_t height : {uint64_t{3}, uint64_t{8}, uint64_t{9}, uint64_t{14}, uint64_t{20}}) {
+    Client::SignedTip tip;
+    tip.networkId = producer.getNetworkId();
+    tip.generation = 1;
+    tip.height = height;
+    tip.blockHash = blocks[height].hash;
+    auto plain = producer.finalStatementFor(tip);
+    ASSERT_TRUE(plain.isOk()) << plain.error().message;
+    // Block k (slot 100k) is final under a tip at slot S once 100k + 720 <= S.
+    const uint64_t slot = 100 * height;
+    if (slot >= 720) {
+      ASSERT_TRUE(plain.value().hasFinal) << "tip " << height;
+      EXPECT_EQ(plain.value().finalHeight, (slot - 720) / 100);
+      EXPECT_EQ(plain.value().finalHash, blocks[plain.value().finalHeight].hash);
+    } else {
+      EXPECT_FALSE(plain.value().hasFinal) << "tip " << height;
+    }
+    for (uint64_t from = 0; from <= height; ++from) {
+      auto hinted = producer.finalStatementFor(tip, from);
+      ASSERT_TRUE(hinted.isOk()) << hinted.error().message;
+      EXPECT_TRUE(hinted.value().sameNaming(plain.value())) << "tip " << height << " from " << from;
+    }
+  }
+}
+
 // A client learns the config in force from the authority proof (WIRE_SCHEMA § Config updates): each
 // T_CONFIG it carries is pending until the next epoch, then in force, as the chain has it at every
 // block. One more update while one is pending does not replay.

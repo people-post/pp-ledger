@@ -157,7 +157,8 @@ chain_tx::Roe<std::optional<NamedFinal>> finalOfTip(const AuthorityTrail& trail,
     return std::optional<NamedFinal>();
   }
   // The tip's own block is never final under it: its finalAt is its slot start plus the bound.
-  if (statement.finalHeight >= statement.tipHeight || statement.finalHash.empty()) {
+  constexpr size_t kBlockHashBytes = 32; // raw SHA-256, as a block's hash
+  if (statement.finalHeight >= statement.tipHeight || statement.finalHash.size() != kBlockHashBytes) {
     return refused("The final block's statement names block " + std::to_string(statement.finalHeight) +
                    ", not one below its tip at block " + std::to_string(statement.tipHeight));
   }

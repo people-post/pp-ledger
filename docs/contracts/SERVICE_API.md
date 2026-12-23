@@ -44,7 +44,8 @@ A service follows blocks in order and credits what it sees once it is final:
    service's final block down. An account proof shows the account as of the block the relay chose: take
    one at the checked tip, and read "now" from that tip. A client that keeps no run of blocks (a phone, a
    small node) reads the final block from the beacon's statement beside the tip instead
-   (`STATUS.signedFinal`, `verify::finalOfTip`, FN010): one verified read at any bound. With none served it
+   (`STATUS.signedFinal`, `verify::finalOfTip`, FN010): one verified read at any bound. A relay may show a
+   tip briefly without its statement (until its next sync), so none served never means none final: it
    falls back to `finalUnderTip`, or counts nothing final, never to the relay's number. A service that
    follows the chain needs none: it links the run anyway, and checks a statement against it when one comes.
 3. **Stop** crediting, for a person to look, when:

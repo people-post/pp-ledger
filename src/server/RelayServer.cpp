@@ -175,10 +175,13 @@ void RelayServer::checkHeardFinal() {
 
 FinalStatementCheck::Mine RelayServer::ownFinal() const {
   return [this](const Client::SignedTip& tip) -> std::optional<Client::SignedFinal> {
-    auto mine = relay_.finalStatementFor(tip);
+    auto mine = relay_.finalStatementFor(tip, finalCheck_.lastFinalHeight());
     if (!mine) {
-      log().warning << "Final block statement for the tip at block " << tip.height
-                    << " not checked: " << mine.error().message;
+      if (finalUncheckedWarnedAt_ != tip.height) { // once a tip, not at every STATUS refresh
+        finalUncheckedWarnedAt_ = tip.height;
+        log().warning << "Final block statement for the tip at block " << tip.height
+                      << " not checked: " << mine.error().message;
+      }
       return std::nullopt;
     }
     return mine.value();

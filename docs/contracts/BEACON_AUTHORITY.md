@@ -250,14 +250,18 @@ whose hash is `finalHash`.
   not read, and a rewind that drops the tip drops its statement. A failure to make one is logged; the tip is then
   served without one.
 - **Where it travels:** `STATUS.signedFinal`, only beside the `signedTip` it names. `TipReply` does not carry it.
-  Old readers ignore the key.
+  Old readers ignore the key, and a reader takes a version it does not know as no statement, never as a failed
+  `STATUS` (`SignedFinal::versionOf`); version-1 bytes that do not parse are a broken reply. A relay's tip may
+  briefly show without its statement (one arriving in a `BLOCK_WAIT` reply waits for the next `STATUS` refresh,
+  one sync at most): no statement never means nothing is final.
 - **Relays check it.** A relay keeps the statement heard beside the tip it holds, when that generation's key
   signed it, and checks it against its own headers once it holds the tip's block (`FinalStatementCheck`); it serves
   it only then, unchanged. A statement whose tip's block is not held yet waits: lag is not a mismatch.
 - **A client reads it** with `verify::finalOfTip(trail, tip, statement)`: the tip checked (`verifyTip`), the
-  statement naming exactly that tip, signed by that generation's key, a final block below the tip or none. With no
-  statement served, it falls back to `verify::finalUnderTip` (from the headers), or counts nothing final: never to
-  a relay's `finalizedHeight`.
+  statement naming exactly that tip, signed by that generation's key, a final block below the tip with a 32-byte
+  hash, or none. A client that reads the named block itself checks its hash, height and slot against the
+  statement. With no statement served, it falls back to `verify::finalUnderTip` (from the headers), or counts
+  nothing final: never to a relay's `finalizedHeight`.
 
 **A final equivocation:** two statements, both validly signed by the generation's key, for one tip (network,
 generation, height, hash) naming different final blocks (`hasFinal`, `finalHeight`, `finalHash` or `finalSlot`).

@@ -378,7 +378,12 @@ void Beacon::signFinalOfTip(const BeaconCertificate& cert) {
   if (!tip || (tipSigner_->latestFinal() && tipSigner_->latestFinal()->names(*tip))) {
     return;
   }
-  auto statement = chain_.finalStatementFor(*tip);
+  // The last statement's final block (an older tip's) is where the search starts: final never falls.
+  std::optional<uint64_t> from;
+  if (const auto& last = tipSigner_->latestFinal(); last && last->hasFinal) {
+    from = last->finalHeight;
+  }
+  auto statement = chain_.finalStatementFor(*tip, from);
   if (!statement) {
     log().warning << "No final block statement for the tip at block " << tip->height << ": "
                   << statement.error().message;

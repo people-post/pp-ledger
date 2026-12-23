@@ -371,3 +371,85 @@ TEST_F(FinalStatementCheckTest, TwoStatementsForOneTipNamingDifferentBlocksAreAF
   EXPECT_EQ(check.fault()->other, second);
   EXPECT_EQ(check.faultInForce(tip), std::optional<uint64_t>(1));
 }
+
+namespace {
+
+// Fixed inputs for the known-answer tests below: one statement naming a final block, one naming none.
+Client::SignedFinal fixedStatement(bool hasFinal) {
+  Client::SignedFinal s;
+  s.networkId = "kat";
+  s.generation = 2;
+  s.tipHeight = 0x0102;
+  s.tipHash = std::string(32, '\x11');
+  s.hasFinal = hasFinal;
+  if (hasFinal) {
+    s.finalHeight = 0xff;
+    s.finalHash = std::string(32, '\x22');
+    s.finalSlot = 0x0a0b;
+  }
+  s.signature = "sig";
+  return s;
+}
+
+} // namespace
+
+// The signed bytes and the wire bytes, pinned: a change to either breaks every signature and every reader.
+// Big-endian integers, a u64 length before each string, one byte for the bool.
+TEST(SignedFinalWireTest, SigningAndWireBytesAreFixed) {
+  const std::string tip =
+      "00000000000000036b6174" // networkId "kat"
+      "0000000000000002"       // generation
+      "0000000000000102"       // tipHeight
+      "0000000000000020" +
+      std::string(64, '1'); // tipHash, 32 bytes
+  const std::string named =
+      "01"               // hasFinal
+      "00000000000000ff" // finalHeight
+      "0000000000000020" +
+      std::string(64, '2') + // finalHash, 32 bytes
+      "0000000000000a0b";    // finalSlot
+  const std::string none =
+      "00"
+      "0000000000000000"
+      "0000000000000000" // empty finalHash
+      "0000000000000000";
+  const std::string domain = "70702d6c65646765722f7369676e65642d66696e616c2f7631"; // "pp-ledger/signed-final/v1"
+  const std::string version = "00000001";
+  const std::string signature = "0000000000000003736967"; // "sig"
+
+  auto withFinal = fixedStatement(true);
+  EXPECT_EQ(utl::hexEncode(withFinal.signingMessage()), domain + tip + named);
+  EXPECT_EQ(utl::hexEncode(withFinal.ltsToString()), version + tip + named + signature);
+
+  auto noFinal = fixedStatement(false);
+  EXPECT_EQ(utl::hexEncode(noFinal.signingMessage()), domain + tip + none);
+  EXPECT_EQ(utl::hexEncode(noFinal.ltsToString()), version + tip + none + signature);
+
+  // And the literal, once in full, so a change to the pieces above cannot hide one here.
+  EXPECT_EQ(utl::hexEncode(noFinal.ltsToString()),
+            "0000000100000000000000036b61740000000000000002000000000000010200000000000000201111111111111111111111"
+            "111111111111111111111111111111111111111111000000000000000000000000000000000000000000000000000000000000"
+            "000003736967");
+}
+
+TEST(SignedFinalWireTest, AVersionThisReaderDoesNotKnowReadsAsNoStatement) {
+  Client::BeaconState state;
+  state.signedTip = tipAt(7);
+  state.signedFinal = fixedStatement(true);
+  Client::BeaconState parsed;
+  ASSERT_TRUE(parsed.ltsFromMeta(state.ltsToMeta()).isOk());
+  EXPECT_EQ(parsed.signedFinal, state.signedFinal);
+
+  auto later = state.signedFinal->ltsToString();
+  later[3] = '\x02'; // a version 2 this reader does not know, its body anything
+  later += "more fields";
+  auto meta = state.ltsToMeta();
+  meta.set("signedFinal", later);
+  ASSERT_TRUE(parsed.ltsFromMeta(meta).isOk()) << "the STATUS still reads";
+  EXPECT_FALSE(parsed.signedFinal.has_value());
+  EXPECT_EQ(parsed.signedTip, state.signedTip);
+
+  // Version 1 bytes that do not parse are a broken reply, not a later format.
+  meta.set("signedFinal", state.signedFinal->ltsToString().substr(0, 20));
+  EXPECT_FALSE(parsed.ltsFromMeta(meta).isOk());
+}

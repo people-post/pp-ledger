@@ -95,9 +95,10 @@ struct NamedFinal {
 /**
  * The final block `statement` names under `tip` (projects/finality FN010), with no run of headers: `tip` checked by
  * `trail` (AuthorityTrail::verifyTip), `statement` naming exactly that tip (network, generation, height, hash) and
- * signed by that generation's key, and its fields well formed (a final block below the tip; none with every final
- * field empty). None when the statement names none yet. A block at or below the one named is read as a follower
- * reads one: linked up to its hash, its records checked against its `txRoot` (checkBlocksUnderTip). With no
+ * signed by that generation's key, and its fields well formed (a final block below the tip with a 32-byte hash;
+ * none with every final field empty). None when the statement names none yet. A block at or below the one named is
+ * read as a follower reads one: linked up to its hash, its records checked against its `txRoot`
+ * (checkBlocksUnderTip). A caller that reads the named block itself checks its hash, height and slot against these. With no
  * statement served, fall back to finalUnderTip, or count nothing final: never to a relay's `finalizedHeight`.
  */
 chain_tx::Roe<std::optional<NamedFinal>> finalOfTip(const AuthorityTrail& trail, const Client::SignedTip& tip,

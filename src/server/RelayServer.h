@@ -98,6 +98,8 @@ private:
   UpstreamSignedTip upstreamTip_;
   /** The beacon's statements of the final block, checked against this relay's headers (FN010). */
   FinalStatementCheck finalCheck_;
+  /** The tip whose statement this relay could not check, warned about once. */
+  mutable std::optional<uint64_t> finalUncheckedWarnedAt_;
 };
 
 } // namespace pp::ledger

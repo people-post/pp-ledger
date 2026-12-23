@@ -66,6 +66,10 @@ public:
   std::optional<Client::SignedFinal> served(const std::optional<Client::SignedTip>& tip) const;
   /** The generation withdrawn, while `tip` is not of a later one (STATUS and HEALTH `finalFault`). */
   std::optional<uint64_t> faultInForce(const std::optional<Client::SignedTip>& tip) const;
+  /** The final block of the last statement checked, where this node's own search may start (final never falls). */
+  std::optional<uint64_t> lastFinalHeight() const {
+    return checked_ && checked_->hasFinal ? std::optional<uint64_t>(checked_->finalHeight) : std::nullopt;
+  }
   /** The latest evidence raised here (none after a restart: restore() takes the generation only). */
   const std::optional<FinalFault>& fault() const { return fault_; }
   /** A withdrawal kept before a restart. */

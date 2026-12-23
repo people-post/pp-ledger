@@ -412,9 +412,14 @@ public:
       ar & networkId & generation & tipHeight & tipHash & hasFinal & finalHeight & finalHash & finalSlot & signature;
     }
 
-    /** Versioned bytes (disk, and the `signedFinal` field of STATUS). */
+    /**
+     * Versioned bytes (disk, and the `signedFinal` field of STATUS). A STATUS reader takes a version it does not
+     * know as no statement (BeaconState::ltsFromMeta), so a later version never breaks an older client's STATUS.
+     */
     std::string ltsToString() const;
     bool ltsFromString(const std::string& str);
+    /** The version the bytes start with; none when they are too short to hold one. */
+    static std::optional<uint32_t> versionOf(const std::string& str);
   };
 
   /**

@@ -75,6 +75,17 @@ std::string Client::SignedFinal::ltsToString() const {
   return oss.str();
 }
 
+std::optional<uint32_t> Client::SignedFinal::versionOf(const std::string& str) {
+  std::istringstream iss(str, std::ios::binary);
+  InputArchive ar(iss);
+  uint32_t version = 0;
+  ar & version;
+  if (ar.failed()) {
+    return std::nullopt;
+  }
+  return version;
+}
+
 bool Client::SignedFinal::ltsFromString(const std::string& str) {
   std::istringstream iss(str, std::ios::binary);
   InputArchive ar(iss);
@@ -280,10 +291,13 @@ Client::Roe<bool> Client::BeaconState::ltsFromMeta(const Meta& meta) {
   signedFinal.reset();
   if (auto packed = meta.getOrDefault("signedFinal", std::string{}); !packed.empty()) {
     SignedFinal statement;
-    if (!statement.ltsFromString(packed)) {
+    if (statement.ltsFromString(packed)) {
+      signedFinal = std::move(statement);
+    } else if (SignedFinal::versionOf(packed) == SignedFinal::VERSION) {
       return Error(E_INVALID_RESPONSE, "Invalid signed final block in beacon state");
     }
-    signedFinal = std::move(statement);
+    // Another version: a later format this reader does not know reads as none served, never as a failed STATUS
+    // (the caller falls back to FN009, or counts nothing final).
   }
   finalFault = meta.getNonNegInt("finalFault");
   certificate.reset();
