@@ -12,6 +12,9 @@ on:
         description: The older library tag whose nodes run beside this commit's
         default: lib-v4.5.0
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
