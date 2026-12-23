@@ -472,7 +472,7 @@ void FollowerServer::dTxAdd(const Client::Request& request, const RequestQueue::
     const int64_t now =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     if (auto admitted = follower().checkAdmission(record.value(), now, /*verifySignatures=*/true); !admitted) {
-      replyWith(reply, Roe<std::string>(Error(E_REQUEST, "Transaction refused: " + admitted.error().message)));
+      replyWith(reply, Roe<std::string>(admissionRefusal(admitted.error().code, admitted.error().message)));
       return;
     }
   }

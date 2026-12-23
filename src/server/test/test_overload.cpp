@@ -2,6 +2,7 @@
 #include "server/FollowerServer.h"
 #include "ledger/client/InProcessLedgerTransport.h"
 #include "server/Server.h"
+#include "ledger/chain/ErrorCodes.h"
 #include "ledger/common/BinaryPack.hpp"
 
 #include <gtest/gtest.h>
@@ -178,8 +179,24 @@ TEST(OverloadTest, ADuplicateIdIsNamedAndNotRetried) {
 
 /** Reaches Server::replyWith (static, protected): what every handler's result goes through. */
 struct ReplyProbe : Server {
+  using Server::admissionRefusal;
   using Server::replyWith;
 };
+
+// A relay checking a transaction itself answers a used idempotent id by name, as the beacon does: a
+// sender behind a relay learns it was done, not that it was refused.
+TEST(OverloadTest, AnAdmissionRefusalNamesADuplicateOnEveryNode) {
+  for (const auto& [code, wire] : std::vector<std::pair<int32_t, uint16_t>>{
+           {chain_err::E_TX_DUPLICATE_ID, Client::E_DUPLICATE_ID}, {chain_err::E_TX_SIGNATURE, 1}}) {
+    std::string sent;
+    ReplyProbe::replyWith([&sent](std::string body) { sent = std::move(body); },
+                          Service::Roe<std::string>(ReplyProbe::admissionRefusal(code, "Duplicate idempotent id: 9")));
+    auto response = utl::binaryUnpack<Client::Response>(sent);
+    ASSERT_TRUE(response);
+    EXPECT_EQ(response.value().errorCode, wire) << "chain code " << code;
+    EXPECT_NE(response.value().payload.find("Transaction refused: "), std::string::npos);
+  }
+}
 
 // The server sends the code only for a handler's E_ACCOUNT_NOT_FOUND; a chain code that happens to
 // equal a client code (10 to 14, 20) is not passed on as one.
