@@ -182,7 +182,9 @@ not installed in `RecordHandler`.
   sets it at seal; every node checks it with `stateRoot` and refuses a block with another value. A
   node's **finalized height** is the highest block whose `finalAt` has passed by its calibrated clock;
   a client reads the same from headers a signed tip vouches for, by the tip block's slot start
-  (`verify::finalUnderTip`, projects/finality FN009). Nodes never undo a final block on
+  (`verify::finalUnderTip`, projects/finality FN009), or from the beacon's statement beside the
+  tip, which names that block (`STATUS.signedFinal`, `verify::finalOfTip`, FN010;
+  [BEACON_AUTHORITY.md § Signed final block](BEACON_AUTHORITY.md#signed-final-block)). Nodes never undo a final block on
   their own ([BEACON_AUTHORITY.md § Rewind](BEACON_AUTHORITY.md#rewind)). Code:
   `chain_tx::validateFinality`, `Chain::expectedFinalAt`, `Chain::checkFinalAt`, `Chain::finalizedHeight`.
 - **A genesis renewal carries the config state.** Genesis meta (`GenesisAccountMeta`, version

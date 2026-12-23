@@ -42,7 +42,11 @@ A service follows blocks in order and credits what it sees once it is final:
    lowered one. For such a service the relay's `finalizedHeight` is neither an upper nor a lower bound,
    only a place to start probing: searching only below it lets a relay that reports it low hold the
    service's final block down. An account proof shows the account as of the block the relay chose: take
-   one at the checked tip, and read "now" from that tip.
+   one at the checked tip, and read "now" from that tip. A client that keeps no run of blocks (a phone, a
+   small node) reads the final block from the beacon's statement beside the tip instead
+   (`STATUS.signedFinal`, `verify::finalOfTip`, FN010): one verified read at any bound. With none served it
+   falls back to `finalUnderTip`, or counts nothing final, never to the relay's number. A service that
+   follows the chain needs none: it links the run anyway, and checks a statement against it when one comes.
 3. **Stop** crediting, for a person to look, when:
    - a rewind drops a block at or below the `finalizedHeight` the service last read;
    - the status shows `equivocation` (the beacon key signed two blocks at one height; the relay halts

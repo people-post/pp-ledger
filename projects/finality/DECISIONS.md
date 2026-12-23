@@ -161,11 +161,11 @@ reason shown, never what counts final. A client verifies a statement with the ti
 served, it falls back to FN009, or counts nothing final, never to a relay's `finalizedHeight`. That rule is for a
 client that checks; FN008 stands for a service reading its own relay. The payments at or below the final block need
 no format change: blocks checked against their `txRoot` and `verify::transfersTo` (FN009); a cheaper proof is a later
-decision, not a precondition. A refusal shows in `HEALTH.finalFault` and the gauge `pp_ledger_final_fault`; a statement whose
-tip the relay has not adopted waits (lag is not a mismatch). A node's own `finalizedHeight` moves by its clock, a checking
-client's by blocks, so on a quiet chain the two differ by up to one heartbeat (or about a day where a due miner makes
-the block): not a fault. A short heartbeat (FN011) keeps the difference small. [DESIGN.md](DESIGN.md) § Finality a
-client checks.
+decision, not a precondition. A refusal shows in `HEALTH.finalFault` and the gauge `pp_ledger_final_fault`; a
+statement whose tip the relay has not adopted waits (lag is not a mismatch). A node's own `finalizedHeight` moves by
+its clock, a checking client's by blocks, so on a quiet chain the two differ by up to one heartbeat (or about a day
+where a due miner makes the block): not a fault. A short heartbeat (FN011) keeps the difference small.
+[DESIGN.md](DESIGN.md) § Finality a client checks.
 **Rationale:** FN009 makes the client rebuild the final block from up to 370,000 headers at the 30-day bound. A
 statement makes it one verified read at any bound, with no state in the client. The beacon computes it from headers it
 already signs, every relay can recompute it, and a client that takes the beacon's signature for the chain trusts
