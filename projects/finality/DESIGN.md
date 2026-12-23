@@ -114,7 +114,7 @@ FN008 stands: a service may read `finalizedHeight` from its own relay, which it 
 never a relay's `finalizedHeight`, is for a client that checks: one reading a relay it does not run, or a service
 built so that a wrong relay can stop it but not move its money.
 
-**FN010 (proposed): the beacon names the final block with each tip.**
+**FN010 (accepted): the beacon names the final block with each tip.**
 
 - **The statement** (`Client::SignedFinal`, version 1): `networkId`, `generation`, `tipHeight`, `tipHash`, `hasFinal`,
   `finalHeight`, `finalHash`, `finalSlot`, and an ML-DSA-65 `signature` by the generation's key over
@@ -156,7 +156,7 @@ the beacon re-signs at start. A relay or client that holds both handles it as a 
 statements as the evidence.
 
 **A statement that does not match a relay's headers.** Only the generation's key signs it, and an honest beacon
-computes it from the headers it signed, so a mismatch shows the key misused or the beacon broken. Proposed: refuse
+computes it from the headers it signed, so a mismatch shows the key misused or the beacon broken. The rule: refuse
 and report, not halt. The relay does not pass it on, logs an error-level alert, keeps the statement and the tip in
 `data/final-fault.dat`, and passes no `signedFinal` of that generation afterwards, so its clients fall back (below).
 The chain need not stop: every node checks `finalAt` in each header itself, so blocks are unaffected; only the
@@ -202,7 +202,7 @@ be final for a client that checks, while a node's own `finalizedHeight`, which r
 chain by up to one heartbeat, or about a day where a due miner makes the block: a reader should not take the
 difference for a fault.
 
-**FN011 (proposed): new networks start with a heartbeat of about 5 minutes** (`heartbeatSlots` 43 at 7 s slots,
+**FN011 (accepted): new networks start with a heartbeat of about 5 minutes** (`heartbeatSlots` 43 at 7 s slots,
 from an epoch). The rule behind the number: well under the shortest finality bound (an hour, `kMinFinalitySeconds`)
 and under an hour, since a service may admit a payer for an hour past a payment's `finalAt` and finality by the tip
 must arrive within it. No new mechanism: the default in `defaultConfig` and in the beacon's `--init`. An empty block

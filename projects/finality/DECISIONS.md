@@ -113,7 +113,7 @@ verified-account`: kept, for a one-off check from a node one does not run).
 ## FN009 — A client that takes no node's word reads finality under a signed tip, at the tip's slot start
 
 **Date:** 2026-12-23
-**Status:** Proposed (2026-12-23); accepted on review, as it changes nothing the chain does.
+**Status:** Accepted on review (2026-12-23, built in lib-v7.2.0), as it changes nothing the chain does.
 **Decision:** `verify::finalUnderTip(trail, tip, blocks)` (`ledger/chain/ClientVerify.h`) gives the highest of
 `blocks` that `tip` shows final. It checks first, itself, what it reads: the tip by the authority trail
 (`AuthorityTrail::verifyTip`), then the headers under it (their hashes and links; it reads no record, so a caller may
