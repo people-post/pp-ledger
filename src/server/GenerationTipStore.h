@@ -7,6 +7,7 @@
 #include "common/Module.h"
 #include "common/ResultOrError.hpp"
 
+#include <deque>
 #include <optional>
 #include <string>
 
@@ -40,7 +41,8 @@ public:
 
   /**
    * Offer a tip read from `from` (a STATUS, a block wait, a BLOCK_ADD reply, the beacon's own); persist
-   * it when kept. True when kept; a refusal is logged once per tip.
+   * it when kept. True when kept; a refusal is logged once per tip. Skipped while the chain holds no
+   * block, as nothing can be verified yet.
    */
   bool note(const Client::SignedTip& tip, const std::string& from);
 
@@ -58,8 +60,9 @@ private:
   std::string path_;
   bool stored_{false};
   std::optional<Client::SignedTip> pending_;
-  /** Bytes of the last tip note() reported as refused. */
-  std::string lastRefused_;
+  /** Bytes of the last tips note() reported as refused (a STATUS carries two). */
+  std::deque<std::string> refused_;
+  static constexpr size_t kRefusedKept = 4;
 };
 
 } // namespace pp::ledger

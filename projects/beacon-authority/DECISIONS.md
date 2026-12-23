@@ -997,6 +997,11 @@ Until it is released on a network, no planned rotation there.
   ([B028](#b028--the-leader-carries-the-takeover-certificate-a-cutover-certificate-has-no-window)).
 - **No bound:** a retired key is the operators' to destroy, and the held certificate bounds nothing until it commits.
 
+**Built 2026-12-23 (`lib-v7.8.0`), two points read in the build:** miners keep the tip and bound by it, and serve
+none (a miner serves no tips: its `STATUS` is not the beacon state); beacons and relays serve it. At the block that
+commits the held generation the tip is not dropped: it stays as the tip of the generation now in force (`STATUS`
+serves it), and only the bound on the older generations ends there, the chain bounding them from then on.
+
 ## B039 — At one generation, a cutover certificate replaces one without
 
 **Date:** 2026-12-23
