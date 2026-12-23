@@ -677,7 +677,7 @@ public:
     std::optional<uint64_t> txPoolSenderFull; ///< refused: its payer had its share pooled
     std::optional<uint64_t> txPoolDropped;    ///< removed: could no longer apply after a block
     // Build: what the node runs (docs/contracts/NODE_METRICS.md § Build identity)
-    std::string version; ///< X.Y.Z for a release or candidate; 0.0.0-dev.<commit> for a dev image; <project>-dev else
+    std::string version; ///< X.Y.Z for a release or candidate; <lib>-dev.<commit> for a dev image; <project>-dev else
     std::string commit;  ///< the source commit, or "unknown"
     std::string tag;     ///< the release tag it was built from (vX.Y.Z, vX.Y.Z-rc.N); empty for other builds
     // Process (where the platform tells)

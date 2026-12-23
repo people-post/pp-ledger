@@ -27,11 +27,19 @@ over the ledger RPC, in parallel, and renders the answers (`client/HealthMetrics
 | Build | `version` | `commit` | `tag` |
 |-------|-----------|----------|-------|
 | A release candidate (`vX.Y.Z-rc.N`, built once and promoted to `vX.Y.Z`) | `X.Y.Z` | its commit | `vX.Y.Z-rc.N` |
-| A dev image (release.yml by hand, on main) | `0.0.0-dev.<commit>` | its commit | empty |
+| A dev image (release.yml by hand, on main) | `<lib>-dev.<commit>`, `<lib>` the newest `lib-v*` tag it holds (`7.9.0-dev.0123abcd`) | its commit | empty |
 | Anything else | `<project version>-dev` | `git rev-parse HEAD`, or `unknown` | empty |
 
 The image build has no `.git`: release.yml passes them (`PP_LEDGER_RELEASE_VERSION`, `PP_BUILD_COMMIT`,
 `PP_BUILD_TAG`, Dockerfile build arguments). A release reports its candidate's tag: it is that candidate's image.
+
+A dev image's `version` is on the library line (`lib-v*`); the other rows are on the product line (`vX.Y.Z`, the
+project version). It is a commit at or after that library tag, not the tagged library: the "Pairs passed" rows in
+[RELEASE.md § Networks and formats](../ops/RELEASE.md#networks-and-formats) cover only the tagged commit, so
+`7.9.0-dev.<commit>` is covered by lib-v7.9.0's row only when `<commit>` is lib-v7.9.0's.
+A dev version is not ordered against a tagged one: `7.9.0-dev.<commit>` sorts before `7.9.0` under SemVer, but the
+commit is at or after lib-v7.9.0. No tool compares them by version precedence; a deploy picks a dev image by its
+commit.
 
 ## Per-host exporter
 

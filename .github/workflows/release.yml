@@ -7,7 +7,8 @@ name: release
 #   linux-x64 tarball.
 # - vX.Y.Z on the same commit as a candidate: the release. Nothing is rebuilt: the candidate's image gets the X.Y.Z
 #   (and, for the newest release, latest) tags and the GitHub release gets its tarball.
-# - Run workflow (by hand) on a commit on main: a dev image, 0.0.0-dev.<sha>. Not a release, no tag, no latest.
+# - Run workflow (by hand) on a commit on main: a dev image, <lib>-dev.<sha>, <lib> the newest lib-v* tag the commit
+#   holds. Not a release, no tag, no latest.
 # The guard refuses every other tag (the old release/vX.Y.Z form included), tags whose commit is not on release/X.Y,
 # and dev builds off main.
 
@@ -18,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Git ref to build: a branch, tag or SHA on main (a dev image, 0.0.0-dev.<sha>)'
+        description: 'Git ref to build: a branch, tag or SHA on main (a dev image, <newest lib-v X.Y.Z>-dev.<sha>)'
         required: true
         default: 'main'
 
@@ -62,7 +63,13 @@ jobs:
               exit 1
             fi
             kind="dev"
-            version="0.0.0-dev.$(git rev-parse --short=8 HEAD)"
+            # Named by the newest library tag the commit holds (main's releases are lib-v* tags), so the image says
+            # which library line it runs; 0.0.0 only if it holds none.
+            if ! lib="$(git describe --tags --abbrev=0 --match 'lib-v[0-9]*' HEAD 2>/dev/null)"; then
+              echo "::warning::${commit} holds no lib-v* tag (or the tags were not fetched): the dev image is named 0.0.0-dev.<sha>."
+              lib="lib-v0.0.0"
+            fi
+            version="${lib#lib-v}-dev.$(git rev-parse --short=8 HEAD)"
             image_version="${version}"
             echo "Dev image of ${INPUT_REF} (${commit})"
           else
@@ -162,7 +169,7 @@ jobs:
           context: .
           push: true
           platforms: linux/amd64
-          # Named by the tag (X.Y.Z-rc.<n>, or 0.0.0-dev.<sha>); a release adds X.Y.Z / latest without a rebuild.
+          # Named by the tag (X.Y.Z-rc.<n>, or <lib>-dev.<sha>); a release adds X.Y.Z / latest without a rebuild.
           tags: ${{ env.PP_LEDGER_IMAGE }}:${{ needs.guard.outputs.image_version }}
           labels: |
             org.opencontainers.image.title=pp-ledger
