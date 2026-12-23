@@ -130,6 +130,10 @@ FN007 removed. The tip's slot start is in a header the beacon's signature covers
 caller can't get "final" out of an unchecked answer by mistake. It is a pure function, not a second verifier that
 follows the chain (FN008's concern with the gateway): the same comparison the node makes, with a time a signed tip
 vouches for.
+**Cost:** a block turns final only once a tip lands past its `finalAt`: on a quiet network the next heartbeat (an
+epoch by default), or the next record a caller sends. The blocks must reach down to the final one, some 12,000
+headers at a day's bound with a block every slot: a one-shot check (`pp-client`) or a backstop, not something to
+rebuild at every step. A caller that steps often holds the links it checked and probes few blocks.
 **Alternatives:** The client's clock against `finalAt` (no node's word, but the clock's); a distance in slots (wrong
 after a lowered bound); a type that marks checked blocks (a larger change to `Client`; the call checking for itself
 is the smallest step to the same end).

@@ -57,6 +57,11 @@ struct FinalBlock {
  * The chain's own rule (a program's finalized slot, PROGRAMS § 9.3), the tip's block in place of the one that
  * includes the call: no clock of the client's and no node's word. A stale tip only makes less final. A service that
  * does not take its relay at its word credits only at or below this block.
+ *
+ * So a block turns final only once a tip lands past its `finalAt`, not when the time comes. On a quiet network the
+ * next block may be the next heartbeat (`heartbeatSlots`, an epoch by default); a record the caller sends makes one.
+ * `blocks` must reach down to the final block: with a day's bound and a block every slot, some 12,000 headers. Only
+ * headers are hashed, so a caller may clear their records.
  */
 chain_tx::Roe<std::optional<FinalBlock>> finalUnderTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
                                                        const std::vector<Ledger::ChainNode>& blocks);
