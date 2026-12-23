@@ -170,8 +170,16 @@ void windowOf(const Tx& tx, Summary& summary) {
   }
 }
 
+/** Bytes this build does not read, as people compare them: the size and a short SHA-256, so a same-size change shows. */
+std::string bytesLine(const std::string& bytes) {
+  return std::to_string(bytes.size()) + " bytes, sha256 " + utl::sha256(bytes).substr(0, 16) + "…";
+}
+
+/** Every field of the config, for people: "every signed setting" rests on this (OperationTest guards its count). */
 void describeConfig(const BlockChainConfig& c, Summary& s) {
   auto line = [&s](const std::string& label, uint64_t value) { s.lines.emplace_back(label, groupDigits(value)); };
+  s.lines.emplace_back("Network", c.networkId);
+  line("Genesis time (Unix seconds)", c.genesisTime);
   line("Slot (seconds)", c.slotDuration);
   line("Slots per epoch", c.slotsPerEpoch);
   line("Transactions per block", c.maxTransactionsPerBlock);
@@ -192,6 +200,7 @@ void describeConfig(const BlockChainConfig& c, Summary& s) {
   line("Miner registration fee", c.minerRegistrationFee);
   line("Miner due after (slots)", c.minerDueAfterSlots);
   line("Miner missed slots, most", c.minerMaxMissedSlots);
+  line("Miner re-registration cooldown (epochs)", c.minerReregisterCooldownEpochs);
   line("Checkpoint, least blocks", c.checkpoint.minBlocks);
   line("Checkpoint, least age (seconds)", c.checkpoint.minAgeSeconds);
   auto ids = [](const std::vector<uint64_t>& list) {
@@ -213,8 +222,7 @@ void describeConfig(const BlockChainConfig& c, Summary& s) {
     auto described =
         program ? program->describeParams(entry.bytes) : std::vector<std::pair<std::string, std::string>>{};
     if (described.empty()) {
-      s.lines.emplace_back("Params, program " + std::to_string(entry.program),
-                           std::to_string(entry.bytes.size()) + " bytes");
+      s.lines.emplace_back("Params, program " + std::to_string(entry.program), bytesLine(entry.bytes));
     }
     for (auto& [name, value] : described) {
       s.lines.emplace_back(std::move(name), std::move(value));
@@ -985,7 +993,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       }
       const auto& wallet = meta.genesis.wallet;
       std::string keys = keysLine(wallet.publicKeys, wallet.minSignatures);
-      std::string attachment = std::to_string(meta.genesis.meta.size()) + " bytes";
+      std::string attachment = bytesLine(meta.genesis.meta);
       if (base && base->full) {
         const auto& oldWallet = base->meta.genesis.wallet;
         if (oldWallet.publicKeys != wallet.publicKeys || oldWallet.minSignatures != wallet.minSignatures) {
@@ -993,7 +1001,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         }
         attachment = base->meta.genesis.meta == meta.genesis.meta
                          ? attachment + ", as in force"
-                         : std::to_string(base->meta.genesis.meta.size()) + " bytes → " + attachment + "  [changed]";
+                         : bytesLine(base->meta.genesis.meta) + " → " + attachment + "  [changed]";
       } else {
         keys += " (not compared)";
         attachment += " (not compared)";

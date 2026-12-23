@@ -309,12 +309,12 @@ TEST(OperationTest, AGenesisIsSignedRecordByRecordAndMerged) {
   for (const auto& [label, value] : s.value().lines) {
     reserve = reserve || (label == "Reserve" && value.rfind("1,000,000; keys 1 of 1:", 0) == 0);
     kept = kept || (label == "Commitments a series keeps, most" && value == "30");
-    unknown =
-        unknown || (label == "Params, program " + std::to_string(program::BuiltIn::SERIES + 100) && value == "3 bytes");
+    unknown = unknown || (label == "Params, program " + std::to_string(program::BuiltIn::SERIES + 100) &&
+                          value.rfind("3 bytes, sha256 ", 0) == 0);
   }
   EXPECT_TRUE(reserve);
   EXPECT_TRUE(kept) << "a program describes its own parameters";
-  EXPECT_TRUE(unknown) << "bytes no program here reads show as their size";
+  EXPECT_TRUE(unknown) << "bytes no program here reads show as their size and hash";
 }
 
 TEST(OperationTest, MoreRecordsAreAGenesissAccountsOrABatchsTransfers) {
@@ -720,6 +720,46 @@ TEST(OperationTest, AConfigBeforeThatHidesAChangeDoesNotHideTheSignedValue) {
   EXPECT_EQ(lineOf(checked.value(), "Compared against"), "read by this command") << "its own read, not the file's";
   EXPECT_NE(lineOf(checked.value(), "Admin keys").find("[changed]"), std::string::npos);
   EXPECT_NE(lineOf(checked.value(), "Genesis account attachment").find("[changed]"), std::string::npos);
+}
+
+/** Counts the fields a struct's serialize names (ar & a & b …), top level only. */
+struct FieldCount {
+  size_t n = 0;
+  template <typename T>
+  FieldCount& operator&(T&) {
+    ++n;
+    return *this;
+  }
+};
+
+// From review: "every signed setting" rests on describeConfig printing every config field. A field added to the
+// config (or dropped) fails here until describeConfig shows it and the count is updated.
+TEST(OperationTest, EveryConfigFieldIsShown) {
+  BlockChainConfig config;
+  FieldCount top, checkpoint, programs;
+  config.serialize(top);
+  config.checkpoint.serialize(checkpoint);
+  config.programs.serialize(programs);
+  const char* why = "a config field changed: show it in describeConfig (Operation.cpp), then update this count";
+  EXPECT_EQ(top.n, 21u) << why;
+  EXPECT_EQ(checkpoint.n, 2u) << why;
+  EXPECT_EQ(programs.n, 6u) << why;
+
+  // And the ones a config update can't change are shown too: the reader sees all of what is signed.
+  Keys keys(1);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.minerReregisterCooldownEpochs = 7;
+  next.config.programs.params.push_back({999, "opaque"});
+  auto update = configUpdate(common(keys, 1, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update) << update.error().message;
+  auto shown = summarize(update.value());
+  ASSERT_TRUE(shown);
+  EXPECT_EQ(lineOf(shown.value(), "Network"), "test-net");
+  EXPECT_FALSE(lineOf(shown.value(), "Genesis time (Unix seconds)").empty());
+  EXPECT_EQ(lineOf(shown.value(), "Miner re-registration cooldown (epochs)"), "7");
+  EXPECT_NE(lineOf(shown.value(), "Params, program 999").find("6 bytes, sha256 "), std::string::npos)
+      << "bytes no program here reads: a same-size change shows by its hash";
 }
 
 } // namespace
