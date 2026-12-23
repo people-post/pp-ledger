@@ -507,4 +507,11 @@ pp::Roe<uint64_t> bondIdFor(const prog::series::Terms& terms, uint64_t owner, ui
   return terms.bond;
 }
 
+std::vector<prog::Node> shardNodes(const prog::Tree& tree, uint8_t shardDepth) {
+  if (tree.depth() <= shardDepth) {
+    return {};
+  }
+  return tree.level(shardDepth);
+}
+
 } // namespace program_files
