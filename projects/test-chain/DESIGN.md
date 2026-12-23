@@ -27,11 +27,13 @@ target `pp::ledger_test_chain`, option `PP_LEDGER_BUILD_TEST_CHAIN`):
 ## Using it
 
 - **Sign by its clock.** A test takes the windows of what it signs, and any time it compares with the chain's, from
-  `now()`, never from the wall clock: once moved, the chain runs hours ahead
+  `now()`, never from the wall clock: the chain starts at genesis time and, once moved, runs hours ahead
   ([TK002](DECISIONS.md#tk002--the-tests-clock-is-the-chains)). `Client::submitTransaction` reads the wall clock
   only to cap its retries; a test passes a short `maxWait`.
 - **Its network only.** Its network id (`pp-test-chain` unless set) is no network's, and its keys are the test's:
   nothing it signs holds elsewhere ([TK004](DECISIONS.md#tk004--a-network-id-of-its-own)).
+- **No waiting calls.** A client's calls that wait for the next block (`BLOCK_WAIT`) do not wait here: the test
+  makes the block with `step()`, then reads.
 - **No empty blocks on demand.** `step()` refuses when there is nothing to seal, as a miner would; a long `advance`
   lets the miner take its turn every half epoch, so each epoch gets the beacon's seed reveal.
 

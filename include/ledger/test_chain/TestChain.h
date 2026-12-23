@@ -67,7 +67,8 @@ public:
 
   /**
    * For a Client (Client::setTransport): each request is served at once, on the caller's thread, by the
-   * beacon's handlers. Valid while the chain lives.
+   * beacon's handlers. Valid while the chain lives. A call that waits for the next block (BLOCK_WAIT)
+   * does not wait here: make the block with step(), then read.
    */
   std::unique_ptr<ILedgerTransport> transport();
 
@@ -77,8 +78,9 @@ public:
   const std::vector<Account>& accounts() const;
 
   /**
-   * The chain's clock, Unix seconds. It starts at the wall clock and runs ahead of it once moved: a
-   * test signs its transactions' windows from it, never from the wall clock.
+   * The chain's clock, Unix seconds. It starts at genesis time (the wall clock when create() ran) and
+   * runs ahead of the wall clock once moved: a test signs its transactions' windows from it, never from
+   * the wall clock. Everything counted from genesis (heights, slots, epochs) is the same on every run.
    */
   int64_t now() const;
   /**

@@ -1202,3 +1202,29 @@ TEST(BeaconSeedSubmitTest, WithoutTheSecretItSubmitsNothing) {
     EXPECT_EQ(pooledReveals(server).size(), 1u) << "the staged next secret matches";
   }
 }
+
+// serveNow is for a node the caller drives (the test chain). Once a server was run, its own thread
+// serves requests, and serveNow refuses in every build: two threads in the handlers otherwise.
+TEST(BeaconServerServeNowTest, ServesForTheCallerUntilTheServerWasRun) {
+  SeedSetup setup("pp-ledger-beacon-serve-now-test");
+  Client::Request status;
+  status.type = Client::T_REQ_STATUS;
+  const std::string body = utl::binaryPack(status);
+  {
+    BeaconServer driven;
+    ASSERT_TRUE(driven.openForTest(setup.dir.string(), setup.genesisTime + 5).isOk());
+    auto reply = utl::binaryUnpack<Client::Response>(driven.serveNow(body));
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(reply.value().errorCode, 0) << reply.value().payload;
+  }
+  const auto empty = pp::ledger::test::uniqueTempPath("pp-ledger-beacon-serve-now-empty");
+  std::filesystem::create_directories(empty);
+  BeaconServer ran;
+  EXPECT_FALSE(ran.run(empty.string()).isOk()) << "no chain there: it stops at once";
+  auto reply = utl::binaryUnpack<Client::Response>(ran.serveNow(body));
+  ASSERT_TRUE(reply);
+  EXPECT_NE(reply.value().errorCode, 0);
+  EXPECT_NE(reply.value().payload.find("runs its own loop"), std::string::npos) << reply.value().payload;
+  std::error_code ec;
+  std::filesystem::remove_all(empty, ec);
+}

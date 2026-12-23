@@ -173,6 +173,7 @@ Service::Roe<void> Server::ensureWorkDirectory(const std::string& workDir, const
 }
 
 Service::Roe<void> Server::run(const std::string& workDir) {
+  ranOnce_ = true; // its own thread serves the queue from now on: serveNow refuses
   workDir_ = workDir;
 
   if (useSignatureFile()) {
@@ -977,6 +978,10 @@ void Server::serveRequest(const RequestQueue::Item& item) {
 }
 
 std::string Server::serveNow(const std::string& body) {
+  // Two threads in the handlers otherwise: in every build, not an assert (CI builds Release).
+  if (ranOnce_) {
+    return packResponse(1, "serveNow: " + getServerName() + " runs its own loop; send it requests over the network");
+  }
   std::string out;
   RequestQueue::Item item;
   item.body = body;

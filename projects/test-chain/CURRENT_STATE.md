@@ -2,8 +2,8 @@
 
 | Capability | Status | Notes |
 |------------|--------|-------|
-| Design (tk0) | Proposed (2026-12-23); the go to build it from Hongwei the same day | [DESIGN.md](DESIGN.md), TK001–TK007 |
-| The test chain (tk1) | Built, in review | `pp::ledger_test_chain` (`include/ledger/test_chain/TestChain.h`); `Server::serveNow`; the beacon on its slots' clock. Tests: `test_test_chain` (accounts and programs at the start; a transfer in a block, final once the clock passes its bound; nothing moves by itself; the chain's clock and network id; a long move across epochs) |
+| Design (tk0) | Accepted (2026-12-23): the go to build it Hongwei's; the text settled in review | [DESIGN.md](DESIGN.md), TK001–TK007 |
+| The test chain (tk1) | Built, in review | `pp::ledger_test_chain` (`include/ledger/test_chain/TestChain.h`); `Server::serveNow`; the beacon on its slots' clock. Tests: `test_test_chain` (accounts and programs at the start; a transfer in a block, final once the clock passes its bound; nothing moves by itself; the chain's clock and network id; two runs count the same from genesis; a long move across epochs); `test_beacon_server` (`serveNow` refuses once the server was run) |
 
 ## Known limits
 

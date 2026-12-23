@@ -12,6 +12,8 @@
 #include <chrono>
 #include <memory>
 #include <thread>
+#include <utility>
+#include <vector>
 
 using namespace pp;
 using namespace pp::ledger;
@@ -162,6 +164,50 @@ TEST(TestChainTest, ATransactionGoesByTheChainsClockAndItsNetworkIdOnly) {
   auto taken = client.submitTransaction(transfer(*chain, from, to, 1, chain->now(), chain->networkId()),
                                         std::chrono::seconds(5));
   EXPECT_TRUE(taken) << taken.error().message;
+}
+
+/** What a run counts from genesis: each block's height and slot, the clock's slot. */
+std::vector<std::pair<uint64_t, uint64_t>> countedFromGenesis(TestChain& chain, Client& client) {
+  std::vector<std::pair<uint64_t, uint64_t>> out;
+  auto meta = client.fetchGenesisMeta();
+  EXPECT_TRUE(meta);
+  auto state = client.fetchBeaconState();
+  EXPECT_TRUE(state);
+  for (uint64_t id = 0; state && meta && id < state.value().nextBlockId; ++id) {
+    auto block = client.fetchBlock(id);
+    EXPECT_TRUE(block);
+    out.emplace_back(id, block ? block.value().block.slot : 0);
+  }
+  if (meta) {
+    out.emplace_back(UINT64_MAX, static_cast<uint64_t>(chain.now() - meta.value().config.genesisTime));
+  }
+  return out;
+}
+
+// Two runs of the same test count the same from genesis (heights, slots, the blocks a long move makes):
+// only the absolute times and what the keys sign differ.
+TEST(TestChainTest, TwoRunsCountTheSameFromGenesis) {
+  TestChain::Options options;
+  options.slotsPerEpoch = 1000;
+  std::vector<std::vector<std::pair<uint64_t, uint64_t>>> runs;
+  for (int run = 0; run < 2; ++run) {
+    auto chain = makeChain(options);
+    ASSERT_TRUE(chain);
+    Client client;
+    client.setTransport(chain->transport());
+    const auto sent = client.submitTransaction(
+        transfer(*chain, chain->accounts().at(0), chain->accounts().at(1).id, 5, chain->now(), chain->networkId()),
+        std::chrono::seconds(5));
+    ASSERT_TRUE(sent) << sent.error().message;
+    ASSERT_TRUE(chain->step());
+    ASSERT_TRUE(chain->advance(3 * 7000 + 123));
+    ASSERT_TRUE(chain->finalize());
+    runs.push_back(countedFromGenesis(*chain, client));
+    if (run == 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1100)); // the second starts at another wall time
+    }
+  }
+  EXPECT_EQ(runs[0], runs[1]);
 }
 
 TEST(TestChainTest, ALongMoveKeepsTheChainLiveAcrossEpochs) {

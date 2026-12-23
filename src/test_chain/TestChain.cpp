@@ -354,7 +354,8 @@ struct TestChain::Impl {
     if (auto added = miner->addBlock(block0); !added) {
       return failed("the miner's block 0", added.error().message);
     }
-    setClock(std::max(clock, slotStart(0)));
+    // From genesis exactly: heights, slots and epochs then count the same on every run (TK003).
+    setClock(slotStart(0));
 
     if (auto made = makeAccounts(); !made) {
       return made.error();
