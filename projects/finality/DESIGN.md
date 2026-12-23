@@ -178,7 +178,7 @@ down to the payment's block, each checked against its `txRoot` (`checkBlocksUnde
 checked block by the filter the node's `TRANSFERS_TO` uses (`verify::transfersTo`). Both are in the library now
 (FN009's review). Its cost is the run of blocks again, from the tip down to the payment, which a follower already
 holds and a client fetches once per payment. A cheaper proof for a busy network, an account proof at F or a
-commitment in the account leaf to what it received, is a later decision (FN011): a format change and a major
+commitment in the account leaf to what it received, is a later decision: a format change and a major
 release, not a precondition of FN010. F's height, hash and slot compose with either way, since each shows a
 payment at or below F.
 
@@ -186,11 +186,18 @@ payment at or below F.
 `finalAt`. On a quiet chain the next block is the next heartbeat (`heartbeatSlots`, an epoch by default) or a due
 miner's empty block (`minerDueAfterSlots`, a day by default), so a payment can wait about a day past its `finalAt` to
 be final for a client that checks, while a node's own `finalizedHeight`, which reads the node's clock, moves on.
-"The newest tip is too old" cannot be told from "the network is quiet" for as long. Proposed: a network that takes
-payments sets a short heartbeat, some minutes, well under the finality bound. No new mechanism: a `T_CONFIG`
-(signed by the genesis quorum, in force from the next epoch boundary) or the beacon's `--init` value. Each empty
-block costs its header and one producer signature, about 3.5 KB: some 1 MB a day at 5 minutes. A client then
-reads a tip older than a few heartbeats as stale. The other way, the beacon signing a statement as of a later slot
+"The newest tip is too old" cannot be told from "the network is quiet" for as long. The two readings differ on a quiet
+chain by up to one heartbeat, or about a day where a due miner makes the block: a reader should not take the
+difference for a fault.
+
+**FN011 (proposed): new networks start with a heartbeat of about 5 minutes** (`heartbeatSlots` 43 at 7 s slots,
+from an epoch). The rule behind the number: well under the shortest finality bound (an hour, `kMinFinalitySeconds`)
+and under an hour, since a service may admit a payer for an hour past a payment's `finalAt` and finality by the tip
+must arrive within it. No new mechanism: the default in `defaultConfig` and in the beacon's `--init`. An empty block
+is 3,647 bytes, measured on the test chain (a sealed block with its records removed: header, hash and one producer
+signature): some 287 blocks and 1.05 MB a day, some 380 MB a year, on a chain with nothing else to seal; a busy
+chain makes no extra block. A running network changes by a `T_CONFIG` signed by the genesis quorum, in force from the
+next epoch boundary: an operations matter. A client then reads a tip older than a few heartbeats as stale. The other way, the beacon signing a statement as of a later slot
 on the same tip, makes the statement a function of (tip, slot): a relay must check the slot against its own clock,
 which no block's checks cover, "two statements for one tip" becomes per slot, and it serves FN010 clients only,
 not FN009's. Which heartbeat each network runs is an operations choice.
