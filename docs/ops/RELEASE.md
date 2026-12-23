@@ -246,7 +246,9 @@ out this way; a consensus change waits for rule activation.
 4. Note what each node runs now: `pp-client --host-file <work dir>/listen.multiaddr health` (its `version`, `commit`
    and `tag`; [NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)).
 5. Keep the previous binary or image. Going back is the same steps with it, on the same work directory: a release
-   still writes the old form of anything it can read in a new one until every supported release reads the new.
+   still writes the old form of anything it can read in a new one until every supported release reads the new. Never
+   below the build that made the network's genesis, and going back mixes the network again, so step 2 holds on the
+   way back too ([§ Networks and formats](#networks-and-formats)).
 6. Run every node under a supervisor that starts it again when it exits (systemd `Restart=on-failure`, or
    `restart: unless-stopped` as in [`deploy/compose.yml`](../../deploy/compose.yml)). A relay or a miner whose
    upstream is not back within its startup window (5 minutes) exits non-zero, its log saying why ("onStart() failed:
