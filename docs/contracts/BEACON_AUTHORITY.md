@@ -361,6 +361,14 @@ A tip of the new generation still verifies only along blocks that commit its cer
 certificate bounds the old generation, it does not let a node follow the new one before the chain
 does (the new beacon commits it right after the cutover, [§ Taking over](#taking-over)).
 
+**Open: a reader that never meets the certificate.** These rules bound only a node that holds a
+certificate. A node with no blocks, or a client holding only block 0's hash, is bounded by the
+certificates its upstreams show it. Not decided: a floor the network card would carry (the latest
+certificate, or a minimum generation and height;
+[B038](../../projects/beacon-authority/DECISIONS.md#b038--a-held-rotation-certificate-is-bounded-by-the-lowest-tip-of-its-generation),
+alternatives). Meanwhile the operators destroy a retired key and publish each certificate file
+(`.ppcert`) beside the card; an operator hands it to a node with `pp-client submit-tx`.
+
 ## Upstreams
 
 Relays and miners find the beacon through their upstreams (`UpstreamSet`, beacon-authority bp2b).

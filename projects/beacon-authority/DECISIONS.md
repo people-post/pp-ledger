@@ -938,3 +938,94 @@ its authority proof, an old signed tip at or above *H* and the headers between) 
 now: larger, and the nodes that matter most already hold the old chain. Only the manual
 `check-predecessor` tool (an audit nobody is made to run).
 
+## B038 — A held rotation certificate is bounded by the lowest tip of its generation
+
+**Date:** 2026-12-23
+**Status:** Proposed. Changes what nodes follow: a node release on each network; no format change.
+**Decision:**
+- **The rule.** A node holding a certificate for generation N+1 out of band also keeps the lowest height *h* of a tip
+  signed by that certificate's key (`networkId` the chain's, `generation` N+1, the signature checked against the
+  certificate's key; the block it names is not checked). Until a block commits generation N+1, a tip of generation N
+  or below at *h* or above does not verify: the same effect as a cutover at *h* − 1. *h* only goes down.
+- **What it bounds.** Generation N, on nodes that hold N+1's certificate out of band and have seen one tip of N+1.
+  A certificate with a cutover is bounded by its cutover as before; this gives a rotation certificate (no cutover) a
+  bound too.
+- **Kept with the certificate** (`data/beacon-cert.dat`) and gone with it: dropped when a block commits N+1 or later,
+  when a higher certificate replaces it, or when
+  [B039](#b039--at-one-generation-a-cutover-certificate-replaces-one-without) replaces it at the same generation.
+- **Where tips come from.** Every tip a node already reads: an upstream's `STATUS`, `BLOCK_ADD` replies. A relay
+  serving the certificate serves a tip of its generation once there is one.
+**Rationale:**
+- **The bound the chain already implies.** The block that commits N+1 is the first N+1 signs; N signs up to the block
+  below it. A tip of N+1 at *h* puts the commit at *h* or below, so N signs nothing at *h* or above. The node applies
+  that before it holds the committing block.
+- **A tip of N+1 below its commit block** (only the holder of N+1's key can sign one): nodes holding the certificate
+  wait from *h* to the commit. N+1's tip on the commit block verifies along the blocks (the adoption rule), and they
+  commit the range at once.
+- **Withdrawing N+1.** If the certificate for N+1 must be replaced, the admin set in force certifies N+1 again with a
+  cutover; it replaces the held one (B039) and the bound goes with it. While a recovery is pending the admin set is
+  frozen, so the wait is the recovery's own.
+- **Small.** One height beside the held certificate; the check is the cutover check with another number. No format,
+  no record, no new trust: the key is the one the admins certified.
+**Alternatives:**
+- **A floor in the network card** (the latest certificate, or a minimum generation and height): it would also reach a
+  node with no blocks. Not decided: the card is the anchor that does not change, and a floor would date a published
+  card at every rotation. It stays open
+  ([BEACON_AUTHORITY.md § Certificates out of band](../../docs/contracts/BEACON_AUTHORITY.md#certificates-out-of-band)).
+- **Rotations with a cutover:** the admins would sign after the block they cut at, which a planned rotation does not
+  wait for, and the certificate would lose its window
+  ([B028](#b028--the-leader-carries-the-takeover-certificate-a-cutover-certificate-has-no-window)).
+- **No bound:** a retired key is the operators' to destroy, and the held certificate bounds nothing until it commits.
+
+## B039 — At one generation, a cutover certificate replaces one without
+
+**Date:** 2026-12-23
+**Status:** Proposed. Changes what nodes keep: a node release on each network; no format change.
+**Decision:** A node holding a certificate for generation N+1 with no cutover, offered another valid one for N+1
+**with** a cutover, keeps the new one (a replacement: written to `data/beacon-cert.dat`, logged, forwarded like a
+newer one). Every other second certificate for a held generation stays refused as today (the first stays): one
+without a cutover over any, and one with a cutover over one with a cutover. A beacon whose staged key the
+replacement no longer names stands down; one holding the key it names takes over, as for any held certificate.
+**Rationale:**
+- **What it bounds.** A takeover certificate reaches the nodes that already hold a rotation to the same generation. A
+  block commits a certificate only for exactly the generation in force + 1 (`validateNextBeaconCertificate`), so a
+  takeover while a rotation to N+1 is held is certified at N+1 too.
+- **Why the cutover wins.** A certificate with a cutover names the block the admins vouch for and commits at one
+  height only; one without is a planned rotation. Both are admin-signed; the one that bounds more is the later
+  intention.
+- **N+2 only when staged.** A takeover at N+2 can commit only when N+1 commits at or below its cutover; it is not a
+  way around this rule.
+**Alternatives:** The higher `cutoverHeight` or the later signing time wins (neither says which answers the other);
+the admins certify N+2 and commit N+1 first (two commits where one is needed); keep the first, so that a takeover
+during a rotation waits for the rotation to commit.
+
+## B040 — A config update cannot change the network id
+
+**Date:** 2026-12-23
+**Status:** Proposed. A consensus rule (validation): a node release on each network; activation is the open choice
+below.
+**Decision:** `T_CONFIG` refuses a config whose `networkId` differs from the one in force, as it does for the genesis
+time, the slot duration and slots per epoch (`validateConfigChange`). A network that needs another id is a new network
+(re-genesis, [B030](#b030--re-genesis-a-new-network-that-imports-the-old-state-checked-against-its-state-root)).
+**Rationale:**
+- **One id.** The authority trail (`AuthorityTrail`) checks admin records, certificates, recoveries and tips under
+  the genesis id; the chain checks records and producer signatures under the config's id (`Chain::getNetworkId`).
+  The rule keeps them one id, as the network card and every signature assume. A later admin record could not verify
+  under both ids, so a working network holds no such update, and the rule refuses nothing one holds.
+- **Activation: two options.**
+  1. **At every height, in a node release** (recommended). Costs a running network the release it takes anyway and
+     one check before it (below); no epoch to schedule, no new mechanism. While a network is mixed, old and new nodes
+     differ on one record only the admin quorum signs; the interim gate covers that window.
+  2. **As the first rule switched on by rule activation** (release R3, not started), or with the next consensus
+     change a network takes. No mixed window at all and no history check, as the rule holds from its epoch; costs
+     the wait for R3, with the interim gate in force until then.
+- **Replay is safe** under option 1 when no block of the network holds such an update: replaying every height under
+  the new rule gives the same chain. **Each network checks it** before the release: a relay of the new build joining
+  fresh from genesis reaches the tip (a block against the rule would stop it there, named), or, cheaper, every
+  `T_CONFIG` along the chain names the genesis id.
+- **Interim gate, either way:** no planned rotation and no `T_CONFIG` on a mixed network. Before the rule is in
+  force, the clients check too: `op show` and `op sign` refuse, or flag at the top, a config update whose config names
+  another network than the file's, and `op submit` refuses it.
+**Alternatives:** The authority trail follows the config's id (the id becomes a mutable name every signature depends
+on, and a published card's `networkId` dates); the clients alone refuse it (a quorum with its own tool goes around
+them).
