@@ -147,6 +147,11 @@ public:
    * one. Nothing checks it; a reader must (AuthorityTrail::verifyTip).
    */
   pp::Roe<Client::SignedTip> signTip(const BeaconKey& key, uint64_t height) const;
+  /**
+   * `statement` signed by `key` (its signature replaced), whatever it names: as a beacon that signs wrongly would sign
+   * one (BEACON_AUTHORITY § Signed final block), for a reader to refuse. Its fields are the test's to set.
+   */
+  pp::Roe<Client::SignedFinal> signFinal(const BeaconKey& key, Client::SignedFinal statement) const;
 
 private:
   struct Impl;

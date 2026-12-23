@@ -28,7 +28,8 @@ target `pp::ledger_test_chain`, option `PP_LEDGER_BUILD_TEST_CHAIN`):
   beacon, which restarts with it, and signs from that block on. `certifyNextBeacon(cutover)` makes one the admin set
   signs and sends nowhere: the test holds it out of band, hands it to a reader or keeps it from one; the chain's
   beacon never sees it and goes on signing. `beaconKeys()` and `signTip(key, height)` give a tip any generation's
-  key signs, as a superseded or stolen key would, for a reader to refuse.
+  key signs, as a superseded or stolen key would, and `signFinal(key, statement)` a final statement naming whatever
+  the test sets, as a beacon that signs wrongly would, for a reader to refuse.
 
 ## Using it
 

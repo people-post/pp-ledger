@@ -630,4 +630,13 @@ pp::Roe<Client::SignedTip> TestChain::signTip(const BeaconKey& key, uint64_t hei
   return impl_->signTip(key, height);
 }
 
+pp::Roe<Client::SignedFinal> TestChain::signFinal(const BeaconKey& key, Client::SignedFinal statement) const {
+  auto signature = utl::mlDsaSign(key.privateKey, statement.signingMessage());
+  if (!signature) {
+    return failed("the final statement", signature.error().message);
+  }
+  statement.signature = signature.value();
+  return statement;
+}
+
 } // namespace pp::ledger

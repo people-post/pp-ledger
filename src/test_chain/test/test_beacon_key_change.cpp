@@ -132,6 +132,23 @@ TEST_F(BeaconKeyChangeTest, ARotationInABlockMovesTheTipToTheNewKey) {
   EXPECT_TRUE(hidden->verifyTip(old.value())) << "the certificate kept from it";
   EXPECT_FALSE(hidden->verifyTip(tip)) << "and the new key's tip refused";
 
+  // A statement the new key signs naming another block than the headers show final: signed, so only a reader's own
+  // check of the named block refuses it.
+  Client::SignedFinal wrong;
+  wrong.networkId = chain->networkId();
+  wrong.generation = tip.generation;
+  wrong.tipHeight = tip.height;
+  wrong.tipHash = tip.blockHash;
+  wrong.hasFinal = true;
+  wrong.finalHeight = 1;
+  wrong.finalHash = std::string(32, 'x');
+  wrong.finalSlot = 1;
+  auto signedWrong = chain->signFinal(second, wrong);
+  ASSERT_TRUE(signedWrong) << signedWrong.error().message;
+  EXPECT_TRUE(signedWrong.value().verify(second.publicKey));
+  EXPECT_TRUE(signedWrong.value().names(tip));
+  EXPECT_FALSE(signedWrong.value().verify(first.publicKey));
+
   // A second rotation goes the same way.
   auto again = chain->rotateBeacon();
   ASSERT_TRUE(again) << again.error().message;
