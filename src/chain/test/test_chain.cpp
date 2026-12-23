@@ -3324,11 +3324,16 @@ TEST_F(ChainComposeTest, Finality_ASignedStatementOfTheWrongShapeIsRefused) {
     ASSERT_TRUE(statement.verify(testBeaconKey().publicKey)) << what << ": signed";
     EXPECT_FALSE(verify::finalOfTip(trail.value(), tip, statement).isOk()) << what;
   };
-  for (auto field : {0, 1, 2}) {
-    Client::SignedFinal fields = none; // no final block, but one of a final block's fields
-    (field == 0 ? fields.finalHeight = 1 : field == 1 ? fields.finalSlot = 1 : (fields.finalHash = blocks[1].hash, 0));
-    refused(fields, "no final block but its fields");
-  }
+  // No final block, but one of a final block's fields.
+  Client::SignedFinal withHeight = none;
+  withHeight.finalHeight = 1;
+  refused(withHeight, "no final block but its height");
+  Client::SignedFinal withSlot = none;
+  withSlot.finalSlot = 1;
+  refused(withSlot, "no final block but its slot");
+  Client::SignedFinal withHash = none;
+  withHash.finalHash = blocks[1].hash;
+  refused(withHash, "no final block but its hash");
   Client::SignedFinal atTip = named;
   atTip.finalHeight = tip.height;
   atTip.finalHash = tip.blockHash;
