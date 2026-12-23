@@ -58,6 +58,24 @@ chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std:
   return {};
 }
 
+chain_tx::Roe<std::optional<FinalBlock>> finalUnderTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                       const std::vector<Ledger::ChainNode>& blocks) {
+  if (auto signedTip = trail.verifyTip(tip); !signedTip) {
+    return signedTip.error();
+  }
+  if (auto under = checkBlocksUnderTip(tip, blocks); !under) {
+    return under.error();
+  }
+  const BlockChainConfig& config = trail.config();
+  const int64_t tipTime = config.genesisTime + static_cast<int64_t>(blocks.front().block.slot * config.slotDuration);
+  for (const auto& node : blocks) {
+    if (node.block.finalAt <= tipTime) {
+      return std::optional<FinalBlock>(FinalBlock{node.block.index, node.block.slot, node.hash, node.block.finalAt});
+    }
+  }
+  return std::optional<FinalBlock>();
+}
+
 namespace {
 
 /** A proof's path: the siblings carried, the empty subtree's where the mask leaves them out. */

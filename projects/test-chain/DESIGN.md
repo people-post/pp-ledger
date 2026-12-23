@@ -34,8 +34,9 @@ target `pp::ledger_test_chain`, option `PP_LEDGER_BUILD_TEST_CHAIN`):
   nothing it signs holds elsewhere ([TK004](DECISIONS.md#tk004--a-network-id-of-its-own)).
 - **No waiting calls.** A client's calls that wait for the next block (`BLOCK_WAIT`) do not wait here: the test
   makes the block with `step()`, then reads.
-- **No empty blocks on demand.** `step()` refuses when there is nothing to seal, as a miner would; a long `advance`
-  lets the miner take its turn every half epoch, so each epoch gets the beacon's seed reveal.
+- **No empty blocks on demand.** `step()` refuses when there is nothing to seal, as a miner would, with the code
+  `E_NOTHING_TO_SEAL`, so a test tells it from a failure; a long `advance` lets the miner take its turn every half
+  epoch, so each epoch gets the beacon's seed reveal.
 
 ## What it shows, and what it does not
 

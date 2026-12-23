@@ -1,0 +1,164 @@
+// verify::finalUnderTip on the test chain (projects/finality FN009): what a client that takes no node's word reads as
+// final, from a beacon-signed tip and the headers under it.
+
+#include "ledger/chain/ClientVerify.h"
+#include "ledger/test_chain/TestChain.h"
+
+#include "ledger/client/Client.h"
+#include "ledger/operation/Operation.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace pp;
+using namespace pp::ledger;
+
+namespace {
+
+namespace op = operation;
+
+/** What a verified read brings: the authority trail, the signed tip, and every block under it down to block 0. */
+struct Read {
+  AuthorityTrail trail;
+  Client::SignedTip tip;
+  std::vector<Ledger::ChainNode> blocks;
+};
+
+class ClientFinalityTest : public ::testing::Test {
+protected:
+  std::unique_ptr<TestChain> chain;
+  Client client;
+  Ledger::ChainNode genesis;
+
+  void SetUp() override {
+    TestChain::Options options;
+    options.programsOn = false;
+    auto made = TestChain::create(options);
+    ASSERT_TRUE(made) << made.error().message;
+    chain = std::move(made.value());
+    client.setTransport(chain->transport());
+    auto block0 = client.fetchBlock(0);
+    ASSERT_TRUE(block0) << block0.error().message;
+    genesis = block0.value();
+  }
+
+  /** The tip the beacon signed, the blocks under it, and the trail from the pinned block 0 to it. */
+  std::optional<Read> read() {
+    auto state = client.fetchBeaconState();
+    EXPECT_TRUE(state && state.value().signedTip) << "a signed tip";
+    if (!state || !state.value().signedTip) {
+      return std::nullopt;
+    }
+    const Client::SignedTip tip = *state.value().signedTip;
+    std::vector<Ledger::ChainNode> blocks;
+    for (uint64_t id = tip.height + 1; id-- > 0;) {
+      auto block = client.fetchBlock(id);
+      EXPECT_TRUE(block) << (block ? "" : block.error().message);
+      if (!block) {
+        return std::nullopt;
+      }
+      blocks.push_back(std::move(block.value()));
+    }
+    auto proof = client.fetchAuthorityProof(tip.height);
+    EXPECT_TRUE(proof) << (proof ? "" : proof.error().message);
+    if (!proof) {
+      return std::nullopt;
+    }
+    auto trail =
+        verify::authorityAt(genesis, chain->genesisHash(), proof.value(), tip.height, blocks.front().block.epoch);
+    EXPECT_TRUE(trail) << (trail ? "" : trail.error().message);
+    if (!trail) {
+      return std::nullopt;
+    }
+    return Read{std::move(trail.value()), tip, std::move(blocks)};
+  }
+
+  /** One transfer between the chain's accounts, sealed into the next block. */
+  Ledger::ChainNode transferSealed() {
+    const auto& from = chain->accounts().at(0);
+    op::Common common;
+    common.networkId = chain->networkId();
+    common.genesisHash = chain->genesisHash();
+    common.signers.account = from.id;
+    common.signers.publicKeys = {from.publicKey};
+    common.window = op::windowFrom(chain->now(), 600);
+    common.createdAt = chain->now();
+    auto built = op::transfer(common, chain->accounts().at(1).id, 500, 10'000);
+    EXPECT_TRUE(built && op::sign(built.value(), from.privateKey));
+    auto record = op::signedRecord(built.value());
+    EXPECT_TRUE(record);
+    EXPECT_TRUE(client.submitTransaction(record.value(), std::chrono::seconds(5)));
+    auto block = chain->step();
+    EXPECT_TRUE(block) << (block ? "" : block.error().message);
+    return block ? block.value() : Ledger::ChainNode{};
+  }
+};
+
+TEST_F(ClientFinalityTest, ABlockIsFinalOnceASignedTipPastItsFinalAtVouchesNotByTheClock) {
+  const Ledger::ChainNode block = transferSealed();
+
+  auto first = read();
+  ASSERT_TRUE(first);
+  auto final = verify::finalUnderTip(first->trail, first->tip, first->blocks);
+  ASSERT_TRUE(final) << final.error().message;
+  EXPECT_TRUE(!final.value() || final.value()->height < block.block.index) << "in a block, not final yet";
+
+  // The clock past the block's finalAt, but no tip since: a client knows nothing more.
+  ASSERT_TRUE(chain->finalize());
+  ASSERT_GE(chain->now(), block.block.finalAt);
+  auto same = read();
+  ASSERT_TRUE(same);
+  final = verify::finalUnderTip(same->trail, same->tip, same->blocks);
+  ASSERT_TRUE(final) << final.error().message;
+  EXPECT_TRUE(!final.value() || final.value()->height < block.block.index)
+      << "the tip's own slot start decides, never the clock";
+
+  // A slot on, a block sealed: a tip whose slot starts past the block's finalAt.
+  ASSERT_TRUE(chain->advance(7));
+  const Ledger::ChainNode later = transferSealed();
+  auto next = read();
+  ASSERT_TRUE(next);
+  ASSERT_EQ(next->tip.height, later.block.index);
+  final = verify::finalUnderTip(next->trail, next->tip, next->blocks);
+  ASSERT_TRUE(final) << final.error().message;
+  ASSERT_TRUE(final.value());
+  EXPECT_GE(final.value()->height, block.block.index) << "final under the later tip";
+  EXPECT_LT(final.value()->height, later.block.index) << "the tip itself is not final yet";
+  const auto& found = next->blocks.at(next->tip.height - final.value()->height);
+  EXPECT_EQ(final.value()->hash, found.hash);
+  EXPECT_EQ(final.value()->slot, found.block.slot);
+  EXPECT_EQ(final.value()->finalAt, found.block.finalAt);
+  const auto& above = next->blocks.at(next->tip.height - final.value()->height - 1);
+  EXPECT_GT(above.block.finalAt, final.value()->finalAt) << "the one above it is not final by the tip";
+}
+
+TEST_F(ClientFinalityTest, ItReadsOnlyWhatItCheckedItself) {
+  transferSealed();
+  auto r = read();
+  ASSERT_TRUE(r);
+  ASSERT_TRUE(verify::finalUnderTip(r->trail, r->tip, r->blocks));
+
+  // A tip the beacon did not sign: its block hash changed, the signature over it no longer holds.
+  Client::SignedTip forged = r->tip;
+  forged.blockHash[0] = static_cast<char>(forged.blockHash[0] ^ 1);
+  EXPECT_FALSE(verify::finalUnderTip(r->trail, forged, r->blocks)) << "an unsigned tip";
+
+  // Blocks that are not the tip's: the tip's own left out.
+  std::vector<Ledger::ChainNode> below(r->blocks.begin() + 1, r->blocks.end());
+  EXPECT_FALSE(verify::finalUnderTip(r->trail, r->tip, below)) << "not from the tip down";
+
+  // A header whose finalAt a relay moved earlier: its hash no longer holds.
+  std::vector<Ledger::ChainNode> moved = r->blocks;
+  moved.at(1).block.finalAt = 0;
+  EXPECT_FALSE(verify::finalUnderTip(r->trail, r->tip, moved)) << "a finalAt changed";
+
+  EXPECT_FALSE(verify::finalUnderTip(r->trail, r->tip, {})) << "no blocks";
+}
+
+} // namespace
