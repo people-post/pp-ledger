@@ -151,8 +151,16 @@ needs a node release on each network.
 **Decision:** With each tip it signs, the beacon signs a statement naming the final block as of the tip block's slot
 start (FN009's rule): `Client::SignedFinal` v1 over `"pp-ledger/signed-final/v1"`, served beside the tip under a new
 `STATUS` key `signedFinal`. Relays check it against their own headers and pass it on unchanged. A mismatch is
-refused and reported, not a halt. A client verifies it with the tip (`verify::finalOfTip`); with none served, it falls
-back to FN009, or counts nothing final, never to a relay's `finalizedHeight`. [DESIGN.md](DESIGN.md) § Finality a
+refused and reported, not a halt; so are two validly signed statements for one tip that name different final blocks
+(a final equivocation, a provable fault of the key). A relay that withdrew statements after a fault serves
+`STATUS.finalFault` (the generation), so a client tells it from a relay that serves none; the flag changes the
+reason shown, never what counts final. A client verifies a statement with the tip (`verify::finalOfTip`); with none
+served, it falls back to FN009, or counts nothing final, never to a relay's `finalizedHeight`. That rule is for a
+client that checks; FN008 stands for a service reading its own relay. The payments at or below the final block need
+no format change: blocks checked against their `txRoot` and `verify::transfersTo` (FN009); a cheaper proof is a later
+decision (FN011), not a precondition. A refusal shows in `HEALTH.finalFault` and the gauge `pp_ledger_final_fault`; a statement whose
+tip the relay has not adopted waits (lag is not a mismatch). On a quiet network a network that takes payments sets a
+short heartbeat (some minutes; a config value, no new mechanism), so finality by the tip keeps moving. [DESIGN.md](DESIGN.md) § Finality a
 client checks.
 **Rationale:** FN009 makes the client rebuild the final block from up to 370,000 headers at the 30-day bound. A
 statement makes it one verified read at any bound, with no state in the client. The beacon computes it from headers it
