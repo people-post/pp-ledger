@@ -899,7 +899,6 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                  {"If it ends, its balances go to", accountName(tx.onEnd)},
                  {"Capacity (bytes)", groupDigits(tx.capacity)},
                  {"Fee", groupDigits(tx.fee)}};
-      s.detail.push_back(s.lines.size() - 2); // the capacity
       const program::Lines terms = program ? program->describeTerms(tx.meta) : program::Lines{};
       if (terms.empty()) {
         s.lines.emplace_back(
@@ -1029,6 +1028,10 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       }
       Summary will;
       describeConfig(meta.config, will);
+      // Only a baseline from the chain (full) may fold a setting as detail: the file's own configBefore is its
+      // author's word, and a changed value copied into it must not hide the change.
+      const bool fromChain = base && base->full;
+      size_t changed = 0;
       if (!base) {
         s.headline = "Change the chain's config from the next epoch: every setting it signs is listed, none compared";
         s.lines = std::move(will.lines);
@@ -1038,7 +1041,6 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       } else {
         Summary was;
         describeConfig(base->meta.config, was);
-        size_t changed = 0;
         auto mark = [&changed](const std::string& old, const std::string& now) {
           ++changed;
           return old + " → " + now + "  [changed]";
@@ -1049,7 +1051,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
             s.lines.emplace_back(label, mark("(none)", value));
           } else {
             s.lines.emplace_back(label, old->second == value ? value : mark(old->second, value));
-            if (old->second == value) {
+            if (fromChain && old->second == value) {
               markDetail(s); // as in force: nothing to decide on
             }
           }
@@ -1067,7 +1069,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       const auto& wallet = meta.genesis.wallet;
       std::string keys = keysLine(wallet.publicKeys, wallet.minSignatures);
       std::string attachment = bytesLine(meta.genesis.meta);
-      if (base && base->full) {
+      if (fromChain) {
         const auto& oldWallet = base->meta.genesis.wallet;
         if (oldWallet.publicKeys != wallet.publicKeys || oldWallet.minSignatures != wallet.minSignatures) {
           keys = keysLine(oldWallet.publicKeys, oldWallet.minSignatures) + " → " + keys + "  [changed]";
@@ -1083,21 +1085,21 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       }
       // A config update replaces the admin keys and the genesis account's attachment too, not only the config.
       s.lines.emplace_back("Admin keys", keys);
-      if (base && base->full && !keysChanged) {
+      if (fromChain && !keysChanged) {
         markDetail(s);
       }
       s.lines.emplace_back("Genesis account attachment", attachment);
-      if (base && base->full && !attachmentChanged) {
+      if (fromChain && !attachmentChanged) {
         markDetail(s);
       }
-      if (base) {
-        size_t changed = 0;
-        for (const auto& line : s.lines) {
-          changed += line.second.find("  [changed]") != std::string::npos ? 1 : 0;
-        }
-        s.headline = "Change the chain's config from the next epoch: " + std::to_string(changed) +
-                     (changed == 1 ? " change" : " changes") + " against " +
-                     (base->full ? "the config in force" : "the config the file names (not checked)");
+      if (fromChain) {
+        const size_t all = changed + (keysChanged ? 1 : 0) + (attachmentChanged ? 1 : 0);
+        s.headline = "Change the chain's config from the next epoch: " + std::to_string(all) +
+                     (all == 1 ? " change" : " changes") + " against the config in force";
+      } else if (base) {
+        s.headline =
+            "Change the chain's config from the next epoch: compared only against the config the file "
+            "names (its creator's word, not checked); every setting it signs is listed";
       }
       break;
     }
@@ -1113,12 +1115,12 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
           {"Beacon key", fingerprint(cert.publicKey)},
           {"Cutover",
            cert.hasCutover() ? "block " + groupDigits(cert.cutoverHeight) + " (blocks after it are dropped)" : "none"},
-          {"Dial hints", std::to_string(cert.dialHints.size())},
-          {"Seed anchor", cert.hasSeedChain()
-                              ? utl::hexEncode(cert.seedAnchor) + ", epoch " + std::to_string(cert.seedAnchorEpoch) +
-                                    ", " + std::to_string(cert.seedChainLength) + " epochs"
-                              : "none"}};
-      s.detail.push_back(3); // the dial hints
+          {"Dial hints", std::to_string(cert.dialHints.size())}};
+      markDetail(s);
+      s.lines.emplace_back("Seed anchor", cert.hasSeedChain() ? utl::hexEncode(cert.seedAnchor) + ", epoch " +
+                                                                    std::to_string(cert.seedAnchorEpoch) + ", " +
+                                                                    std::to_string(cert.seedChainLength) + " epochs"
+                                                              : "none");
       s.headline = "Certify beacon key " + fingerprint(cert.publicKey) + " as generation " +
                    std::to_string(cert.generation) +
                    (cert.hasCutover() ? ", dropping the blocks after " + groupDigits(cert.cutoverHeight) : "");

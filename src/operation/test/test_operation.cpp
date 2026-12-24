@@ -831,21 +831,16 @@ TEST(OperationTest, OnlyWhatNothingDecidesOnIsDetail) {
   BlockChainConfig before = next.config;
   before.heartbeatSlots = 60;
 
-  // Against the config it replaces: the settings left as they are are detail; the change, the count and whose
-  // baseline it is decide, and so do the admin keys and attachment, which this baseline did not compare.
+  // Against the file's own configBefore, its creator's word: nothing folds, as a changed value copied into it would
+  // fold the change, and the headline names no count.
   auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, before);
   ASSERT_TRUE(update);
   auto shown = summarize(update.value());
   ASSERT_TRUE(shown) << shown.error().message;
-  EXPECT_FALSE(isDetail(shown.value(), "Heartbeat slots"));
-  EXPECT_TRUE(isDetail(shown.value(), "Block bytes"));
-  // The file's own network line, put first after the marks were made, is not taken for the setting below it.
-  ASSERT_EQ(shown.value().lines.front().first, "Network");
-  EXPECT_EQ(std::count(shown.value().detail.begin(), shown.value().detail.end(), 0u), 0);
-  EXPECT_FALSE(isDetail(shown.value(), "Settings changed"));
-  EXPECT_FALSE(isDetail(shown.value(), "Compared against"));
-  EXPECT_FALSE(isDetail(shown.value(), "Admin keys"));
-  EXPECT_NE(shown.value().headline.find("1 change against the config the file names (not checked)"), std::string::npos)
+  EXPECT_TRUE(shown.value().detail.empty());
+  EXPECT_FALSE(isDetail(shown.value(), "Block bytes"));
+  EXPECT_EQ(shown.value().headline.find("change "), std::string::npos) << shown.value().headline;
+  EXPECT_NE(shown.value().headline.find("its creator's word, not checked"), std::string::npos)
       << shown.value().headline;
 
   // Compared with nothing: every setting decides.
@@ -854,8 +849,72 @@ TEST(OperationTest, OnlyWhatNothingDecidesOnIsDetail) {
   auto all = summarize(whole.value());
   ASSERT_TRUE(all);
   EXPECT_TRUE(all.value().detail.empty());
-  for (size_t i : shown.value().detail) {
-    EXPECT_LT(i, shown.value().lines.size());
+}
+
+// Against the config in force, read by the signer: what it leaves as it is folds, and the count takes in the admin
+// keys and attachment too.
+TEST(OperationTest, AgainstTheConfigInForceWhatStaysIsDetail) {
+  Keys keys(3);
+  GenesisAccountMeta inForce;
+  inForce.config.networkId = "test-net";
+  inForce.config.heartbeatSlots = 60;
+  inForce.genesis.wallet.publicKeys = keys.publicKeys();
+  inForce.genesis.wallet.minSignatures = 2;
+  inForce.genesis.meta = "attachment";
+  GenesisAccountMeta next = inForce;
+  next.config.heartbeatSlots = 43;
+  next.genesis.meta = "another attachment";
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update);
+  auto shown = summarize(update.value(), ConfigBaseline{inForce, true, "read by this command"});
+  ASSERT_TRUE(shown) << shown.error().message;
+  const Summary& s = shown.value();
+  EXPECT_FALSE(isDetail(s, "Heartbeat slots"));
+  EXPECT_TRUE(isDetail(s, "Block bytes"));
+  EXPECT_TRUE(isDetail(s, "Admin keys")) << "as in force";
+  EXPECT_FALSE(isDetail(s, "Genesis account attachment"));
+  EXPECT_FALSE(isDetail(s, "Settings changed"));
+  EXPECT_FALSE(isDetail(s, "Compared against"));
+  // The file's own network line, put first after the marks were made, is not taken for the setting below it.
+  ASSERT_EQ(s.lines.front().first, "Network");
+  EXPECT_EQ(std::count(s.detail.begin(), s.detail.end(), 0u), 0);
+  EXPECT_NE(s.headline.find("2 changes against the config in force"), std::string::npos) << s.headline;
+  for (size_t i : s.detail) {
+    ASSERT_LT(i, s.lines.size());
+    EXPECT_EQ(s.lines[i].second.find("[changed]"), std::string::npos) << s.lines[i].first;
+  }
+}
+
+// A file naming another network gets two lines put first: the marks move with the lines they were made for.
+TEST(OperationTest, TheRefusedLinesPutFirstDoNotMoveTheDetail) {
+  Keys keys(1);
+  GenesisAccountMeta inForce;
+  inForce.config.networkId = "test-net";
+  inForce.genesis.wallet.publicKeys = keys.publicKeys();
+  inForce.genesis.wallet.minSignatures = 1;
+  auto update = configUpdate(common(keys, 1, AccountIds::ID_GENESIS), inForce);
+  ASSERT_TRUE(update) << update.error().message;
+  Operation edited = update.value();
+  auto tx = utl::binaryUnpack<Ledger::TxConfig>(edited.record.data);
+  ASSERT_TRUE(tx);
+  GenesisAccountMeta other = inForce;
+  other.config.networkId = "other-net";
+  tx.value().meta = other.ltsToString();
+  edited.record.data = utl::binaryPack(tx.value());
+
+  auto shown = summarize(edited, ConfigBaseline{inForce, true, "read by this command"});
+  ASSERT_TRUE(shown) << shown.error().message;
+  const Summary& s = shown.value();
+  ASSERT_GE(s.lines.size(), 2u);
+  EXPECT_EQ(s.lines[0].first, "NOT FOR THIS NETWORK");
+  EXPECT_EQ(s.lines[1].first, "Network");
+  EXPECT_EQ(s.headline.rfind("REFUSED, not for this network: ", 0), 0u) << s.headline;
+  EXPECT_TRUE(isDetail(s, "Block bytes"));
+  EXPECT_TRUE(isDetail(s, "Admin keys"));
+  for (size_t i : s.detail) {
+    ASSERT_LT(i, s.lines.size());
+    EXPECT_GE(i, 2u);
+    EXPECT_EQ(s.lines[i].second.find("[changed]"), std::string::npos) << s.lines[i].first;
   }
 }
 

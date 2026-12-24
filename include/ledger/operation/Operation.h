@@ -171,7 +171,8 @@ struct Summary {
   /**
    * Indexes into `lines` that are detail: a screen may show them on request. Every other line decides and is always
    * shown. A line is detail only when nothing a signer decides on is in it (a setting a config update leaves as in
-   * force, a program account's capacity); a warning never is. Empty: every line decides.
+   * force, compared against the chain's own config, not the file's word; a beacon certificate's dial hints); a
+   * warning never is. Empty: every line decides.
    */
   std::vector<size_t> detail;
   /** The record's validity window (Unix seconds); 0 when it has none. */
