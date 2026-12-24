@@ -191,6 +191,7 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   | `lib-v4.5.0` | `lib-v7.7.0` (`5fb9670`) | [51321571477](https://github.com/people-post/pp-ledger/actions/runs/51321571477) | 2026-12-23 |
   | `lib-v4.5.0` | `lib-v7.8.0` (`2f06b88`) | [51373234859](https://github.com/people-post/pp-ledger/actions/runs/51373234859) | 2026-12-23 |
   | `lib-v4.5.0` | `lib-v7.9.0` (`70f03cb`) | [51383104613](https://github.com/people-post/pp-ledger/actions/runs/51383104613) | 2026-12-23 |
+  | `lib-v4.5.0` | `lib-v7.10.0` (`4d86c58`) | [51472029271](https://github.com/people-post/pp-ledger/actions/runs/51472029271) | 2026-12-24 |
 
   What a passed run covers for config updates: one made by `op config-set` that changes the heartbeat slots (its one
   setting at each row's newer library), pending across a genesis renewal and in force from its epoch at a checkpoint,
@@ -246,7 +247,10 @@ out this way; a consensus change waits for rule activation.
 4. Note what each node runs now: `pp-client --host-file <work dir>/listen.multiaddr health` (its `version`, `commit`
    and `tag`; [NODE_METRICS.md § Build identity](../contracts/NODE_METRICS.md#build-identity)).
 5. Keep the previous binary or image. Going back is the same steps with it, on the same work directory: a release
-   still writes the old form of anything it can read in a new one until every supported release reads the new.
+   still writes the old form of anything it can read in a new one until every supported release reads the new. Never
+   below the build that made the network's genesis; once programs are on, never off the library major that switched
+   them on, nor below its minor that names them. Going back mixes the network again, so step 2 holds on the way back
+   too ([§ Networks and formats](#networks-and-formats)).
 6. Run every node under a supervisor that starts it again when it exits (systemd `Restart=on-failure`, or
    `restart: unless-stopped` as in [`deploy/compose.yml`](../../deploy/compose.yml)). A relay or a miner whose
    upstream is not back within its startup window (5 minutes) exits non-zero, its log saying why ("onStart() failed:
