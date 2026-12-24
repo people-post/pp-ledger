@@ -1045,7 +1045,9 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       const bool fromChain = base && base->full;
       size_t changed = 0;
       if (!base) {
-        s.headline = "Change the chain's config from the next epoch: every setting it signs is listed, none compared";
+        s.headline =
+            "Change the chain's config from the next epoch: every setting it signs is listed; "
+            "the file names no config to compare them with";
         s.lines = std::move(will.lines);
         s.lines.emplace_back("Compared against",
                              "nothing: run `op show FILE --genesis-hash H` with a node of your own "
@@ -1205,8 +1207,23 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       s.headline = "A transaction of type " + std::to_string(op.record.type) + ", which this tool cannot read";
       break;
   }
-  s.lines.insert(s.lines.begin(), {"Network", op.networkId});
-  size_t above = 1;
+  // The network first, said once: a genesis or a config update lists its config's network among the settings, and
+  // when that is the file's own it moves up rather than being said twice. It never folds: the signature binds it.
+  const auto own = std::find_if(s.lines.begin(), s.lines.end(), [&op](const auto& line) {
+    return line.first == "Network" && line.second == op.networkId;
+  });
+  size_t above = 0;
+  if (own == s.lines.end()) {
+    s.lines.insert(s.lines.begin(), {"Network", op.networkId});
+    above = 1;
+  } else {
+    const size_t at = static_cast<size_t>(own - s.lines.begin());
+    std::rotate(s.lines.begin(), own, own + 1);
+    s.detail.erase(std::remove(s.detail.begin(), s.detail.end(), at), s.detail.end());
+    for (auto& index : s.detail) {
+      index += index < at ? 1 : 0;
+    }
+  }
   if (auto network = checkConfigNetwork(op); !network) {
     // First, above everything: this tool neither signs nor submits it.
     s.title = "REFUSED: " + s.title;
