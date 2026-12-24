@@ -5,7 +5,9 @@
 #include "ledger/chain/Types.h"
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Challenge.h"
 #include "ledger/program/Series.h"
+#include "ledger/program/Vault.h"
 #include "ledger/common/Utilities.h"
 
 #include "crypto/MlDsa.h"
@@ -601,9 +603,15 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
   ASSERT_TRUE(callShown);
   bool method = false;
   for (const auto& [label, value] : callShown.value().lines) {
-    method = method || (label == "Method" && value == "commit");
+    method = method ||
+             (label == "Method" && value == std::to_string(program::series::M_COMMIT) + " (the file says: commit)");
   }
   EXPECT_TRUE(method) << "shown as the program the file names";
+  EXPECT_NE(callShown.value().headline.find(
+                ": method " + std::to_string(program::series::M_COMMIT) + " (the file says: " +
+                program::Registry::builtIn().find(program::BuiltIn::SERIES)->name() + " commit), paying "),
+            std::string::npos)
+      << "the signed number first; the name only as the file's reading: " << callShown.value().headline;
   Operation unnamed = call.value();
   unnamed.program = 0;
   callShown = summarize(unnamed);
@@ -613,6 +621,9 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
     method = method || (label == "Method" && value == std::to_string(program::series::M_COMMIT));
   }
   EXPECT_TRUE(method) << "with no program named, the method's number";
+  EXPECT_NE(callShown.value().headline.find(": method " + std::to_string(program::series::M_COMMIT) + ", paying "),
+            std::string::npos)
+      << callShown.value().headline;
 
   Operation transferNamingAProgram = transfer(common(keys, 2, alice), alice + 9, 1, 1).value();
   transferNamingAProgram.program = program::BuiltIn::SERIES;
@@ -757,6 +768,9 @@ TEST(OperationTest, AConfigBeforeThatHidesAChangeDoesNotHideTheSignedValue) {
   EXPECT_EQ(lineOf(checked.value(), "Settings changed"), "2");
   EXPECT_EQ(lineOf(checked.value(), "Compared against"), "read by this command") << "its own read, not the file's";
   EXPECT_NE(lineOf(checked.value(), "Admin keys").find("[changed]"), std::string::npos);
+  EXPECT_NE(checked.value().headline.find("4 changes against the config in force, one replaces the admin keys"),
+            std::string::npos)
+      << checked.value().headline;
   EXPECT_NE(lineOf(checked.value(), "Genesis account attachment").find("[changed]"), std::string::npos);
 }
 
@@ -798,6 +812,145 @@ TEST(OperationTest, EveryConfigFieldIsShown) {
   EXPECT_EQ(lineOf(shown.value(), "Miner re-registration cooldown (epochs)"), "7");
   EXPECT_NE(lineOf(shown.value(), "Params, program 999").find("6 bytes, sha256 "), std::string::npos)
       << "bytes no program here reads: a same-size change shows by its hash";
+}
+
+bool isDetail(const Summary& s, const std::string& label) {
+  for (size_t i : s.detail) {
+    if (i < s.lines.size() && s.lines[i].first == label) {
+      return true;
+    }
+  }
+  return false;
+}
+
+TEST(OperationTest, AHeadlineSaysWhatItDoesWithWhatDecidesIt) {
+  Keys keys(2);
+  auto send = transfer(common(keys, 2, AccountIds::ID_RESERVE), AccountIds::ID_FIRST_USER + 3, 1'500, 1);
+  ASSERT_TRUE(send);
+  auto s = summarize(send.value());
+  ASSERT_TRUE(s) << s.error().message;
+  EXPECT_EQ(s.value().headline, "Send 1,500 from Reserve to Account " + std::to_string(AccountIds::ID_FIRST_USER + 3));
+  EXPECT_TRUE(s.value().detail.empty()) << "every line of a transfer decides";
+
+  auto minted = mint(common(keys, 2, std::nullopt), 1'234'567, 0);
+  ASSERT_TRUE(minted);
+  EXPECT_EQ(summarize(minted.value()).value().headline, "Mint 1,234,567 new tokens to the Reserve");
+}
+
+TEST(OperationTest, OnlyWhatNothingDecidesOnIsDetail) {
+  Keys keys(3);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.heartbeatSlots = 43;
+  BlockChainConfig before = next.config;
+  before.heartbeatSlots = 60;
+
+  // Against the file's own configBefore, its creator's word: nothing folds, as a changed value copied into it would
+  // fold the change, and the headline names no count.
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, before);
+  ASSERT_TRUE(update);
+  auto shown = summarize(update.value());
+  ASSERT_TRUE(shown) << shown.error().message;
+  EXPECT_TRUE(shown.value().detail.empty());
+  EXPECT_FALSE(isDetail(shown.value(), "Block bytes"));
+  EXPECT_EQ(shown.value().headline.find("change "), std::string::npos) << shown.value().headline;
+  EXPECT_NE(shown.value().headline.find("its creator's word, not checked"), std::string::npos)
+      << shown.value().headline;
+
+  // Compared with nothing: every setting decides.
+  auto whole = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(whole);
+  auto all = summarize(whole.value());
+  ASSERT_TRUE(all);
+  EXPECT_TRUE(all.value().detail.empty());
+}
+
+// Against the config in force, read by the signer: what it leaves as it is folds, and the count takes in the admin
+// keys and attachment too.
+TEST(OperationTest, AgainstTheConfigInForceWhatStaysIsDetail) {
+  Keys keys(3);
+  GenesisAccountMeta inForce;
+  inForce.config.networkId = "test-net";
+  inForce.config.heartbeatSlots = 60;
+  inForce.genesis.wallet.publicKeys = keys.publicKeys();
+  inForce.genesis.wallet.minSignatures = 2;
+  inForce.genesis.meta = "attachment";
+  GenesisAccountMeta next = inForce;
+  next.config.heartbeatSlots = 43;
+  next.genesis.meta = "another attachment";
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update);
+  auto shown = summarize(update.value(), ConfigBaseline{inForce, true, "read by this command"});
+  ASSERT_TRUE(shown) << shown.error().message;
+  const Summary& s = shown.value();
+  EXPECT_FALSE(isDetail(s, "Heartbeat slots"));
+  EXPECT_TRUE(isDetail(s, "Block bytes"));
+  EXPECT_TRUE(isDetail(s, "Admin keys")) << "as in force";
+  EXPECT_FALSE(isDetail(s, "Genesis account attachment"));
+  EXPECT_FALSE(isDetail(s, "Settings changed"));
+  EXPECT_FALSE(isDetail(s, "Compared against"));
+  // The file's own network line, put first after the marks were made, is not taken for the setting below it.
+  ASSERT_EQ(s.lines.front().first, "Network");
+  EXPECT_EQ(std::count(s.detail.begin(), s.detail.end(), 0u), 0);
+  EXPECT_NE(s.headline.find("2 changes against the config in force"), std::string::npos) << s.headline;
+  EXPECT_EQ(s.headline.find("admin keys"), std::string::npos) << "unchanged, so not named: " << s.headline;
+  for (size_t i : s.detail) {
+    ASSERT_LT(i, s.lines.size());
+    EXPECT_EQ(s.lines[i].second.find("[changed]"), std::string::npos) << s.lines[i].first;
+  }
+}
+
+// A file naming another network gets two lines put first: the marks move with the lines they were made for.
+TEST(OperationTest, TheRefusedLinesPutFirstDoNotMoveTheDetail) {
+  Keys keys(1);
+  GenesisAccountMeta inForce;
+  inForce.config.networkId = "test-net";
+  inForce.genesis.wallet.publicKeys = keys.publicKeys();
+  inForce.genesis.wallet.minSignatures = 1;
+  auto update = configUpdate(common(keys, 1, AccountIds::ID_GENESIS), inForce);
+  ASSERT_TRUE(update) << update.error().message;
+  Operation edited = update.value();
+  auto tx = utl::binaryUnpack<Ledger::TxConfig>(edited.record.data);
+  ASSERT_TRUE(tx);
+  GenesisAccountMeta other = inForce;
+  other.config.networkId = "other-net";
+  tx.value().meta = other.ltsToString();
+  edited.record.data = utl::binaryPack(tx.value());
+
+  auto shown = summarize(edited, ConfigBaseline{inForce, true, "read by this command"});
+  ASSERT_TRUE(shown) << shown.error().message;
+  const Summary& s = shown.value();
+  ASSERT_GE(s.lines.size(), 2u);
+  EXPECT_EQ(s.lines[0].first, "NOT FOR THIS NETWORK");
+  EXPECT_EQ(s.lines[1].first, "Network");
+  EXPECT_EQ(s.headline.rfind("REFUSED, not for this network: ", 0), 0u) << s.headline;
+  EXPECT_TRUE(isDetail(s, "Block bytes"));
+  EXPECT_TRUE(isDetail(s, "Admin keys"));
+  for (size_t i : s.detail) {
+    ASSERT_LT(i, s.lines.size());
+    EXPECT_GE(i, 2u);
+    EXPECT_EQ(s.lines[i].second.find("[changed]"), std::string::npos) << s.lines[i].first;
+  }
+}
+
+// The program a file names is its creator's word, and method numbers overlap: a vault withdraw (2) under the
+// challenge program reads as its settle (2). Neither the headline nor the lines state that reading as fact.
+TEST(OperationTest, AMethodNameIsTheFilesReadingBesideTheSignedNumber) {
+  static_assert(program::vault::M_WITHDRAW == program::challenge::M_SETTLE, "the overlap this test is about");
+  Keys keys(2);
+  const uint64_t alice = AccountIds::ID_FIRST_USER + 1;
+  auto call = programCall(common(keys, 2, alice), AccountIds::ID_FIRST_USER + 7, program::BuiltIn::CHALLENGE,
+                          program::vault::M_WITHDRAW, "", 0, {}, 2);
+  ASSERT_TRUE(call) << call.error().message;
+  auto shown = summarize(call.value());
+  ASSERT_TRUE(shown) << shown.error().message;
+  const std::string number = std::to_string(program::vault::M_WITHDRAW);
+  EXPECT_NE(shown.value().headline.find(": method " + number + " (the file says: "), std::string::npos)
+      << shown.value().headline;
+  EXPECT_EQ(lineOf(shown.value(), "Method"), number + " (the file says: settle)");
+  for (const auto& [label, value] : shown.value().lines) {
+    EXPECT_NE(value, "settle") << label << ": the reading stated bare";
+  }
 }
 
 } // namespace
