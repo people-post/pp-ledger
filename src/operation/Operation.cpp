@@ -914,8 +914,16 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       const program::Program* program = op.program ? program::Registry::builtIn().find(op.program) : nullptr;
       const program::Lines call = program ? program->describeCall(tx.method, tx.meta) : program::Lines{};
       s.title = "Call a program account";
-      s.headline = "Call " + accountName(tx.toWalletId) + " from " + accountName(tx.fromWalletId) + ", paying " +
-                   groupDigits(tx.amount) + " into it";
+      // The method decides as much as the amount: a slash, a settle and a claim must not read alike.
+      std::string method = "method " + std::to_string(tx.method);
+      for (const auto& [label, value] : call) {
+        if (label == "Method") {
+          method = value;
+          break;
+        }
+      }
+      s.headline = "Call " + accountName(tx.toWalletId) + " from " + accountName(tx.fromWalletId) + ": " + method +
+                   ", paying " + groupDigits(tx.amount) + " into it";
       s.lines = {{"Account", accountName(tx.toWalletId)}, {"Called by", accountName(tx.fromWalletId)}};
       if (call.empty()) {
         s.lines.emplace_back("Method", std::to_string(tx.method));
@@ -1094,8 +1102,12 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       }
       if (fromChain) {
         const size_t all = changed + (keysChanged ? 1 : 0) + (attachmentChanged ? 1 : 0);
+        // Who controls the chain is named, not only counted.
         s.headline = "Change the chain's config from the next epoch: " + std::to_string(all) +
-                     (all == 1 ? " change" : " changes") + " against the config in force";
+                     (all == 1 ? " change" : " changes") + " against the config in force" +
+                     (!keysChanged ? ""
+                      : all == 1   ? ", which replaces the admin keys"
+                                   : ", one replaces the admin keys");
       } else if (base) {
         s.headline =
             "Change the chain's config from the next epoch: compared only against the config the file "

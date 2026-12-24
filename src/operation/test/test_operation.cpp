@@ -604,6 +604,7 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
     method = method || (label == "Method" && value == "commit");
   }
   EXPECT_TRUE(method) << "shown as the program the file names";
+  EXPECT_NE(callShown.value().headline.find(": commit, paying "), std::string::npos) << callShown.value().headline;
   Operation unnamed = call.value();
   unnamed.program = 0;
   callShown = summarize(unnamed);
@@ -613,6 +614,9 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
     method = method || (label == "Method" && value == std::to_string(program::series::M_COMMIT));
   }
   EXPECT_TRUE(method) << "with no program named, the method's number";
+  EXPECT_NE(callShown.value().headline.find(": method " + std::to_string(program::series::M_COMMIT) + ", paying "),
+            std::string::npos)
+      << callShown.value().headline;
 
   Operation transferNamingAProgram = transfer(common(keys, 2, alice), alice + 9, 1, 1).value();
   transferNamingAProgram.program = program::BuiltIn::SERIES;
@@ -757,6 +761,9 @@ TEST(OperationTest, AConfigBeforeThatHidesAChangeDoesNotHideTheSignedValue) {
   EXPECT_EQ(lineOf(checked.value(), "Settings changed"), "2");
   EXPECT_EQ(lineOf(checked.value(), "Compared against"), "read by this command") << "its own read, not the file's";
   EXPECT_NE(lineOf(checked.value(), "Admin keys").find("[changed]"), std::string::npos);
+  EXPECT_NE(checked.value().headline.find("4 changes against the config in force, one replaces the admin keys"),
+            std::string::npos)
+      << checked.value().headline;
   EXPECT_NE(lineOf(checked.value(), "Genesis account attachment").find("[changed]"), std::string::npos);
 }
 
@@ -879,6 +886,7 @@ TEST(OperationTest, AgainstTheConfigInForceWhatStaysIsDetail) {
   ASSERT_EQ(s.lines.front().first, "Network");
   EXPECT_EQ(std::count(s.detail.begin(), s.detail.end(), 0u), 0);
   EXPECT_NE(s.headline.find("2 changes against the config in force"), std::string::npos) << s.headline;
+  EXPECT_EQ(s.headline.find("admin keys"), std::string::npos) << "unchanged, so not named: " << s.headline;
   for (size_t i : s.detail) {
     ASSERT_LT(i, s.lines.size());
     EXPECT_EQ(s.lines[i].second.find("[changed]"), std::string::npos) << s.lines[i].first;
