@@ -5,7 +5,9 @@
 #include "ledger/chain/Types.h"
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Challenge.h"
 #include "ledger/program/Series.h"
+#include "ledger/program/Vault.h"
 #include "ledger/common/Utilities.h"
 
 #include "crypto/MlDsa.h"
@@ -601,10 +603,15 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
   ASSERT_TRUE(callShown);
   bool method = false;
   for (const auto& [label, value] : callShown.value().lines) {
-    method = method || (label == "Method" && value == "commit");
+    method = method ||
+             (label == "Method" && value == std::to_string(program::series::M_COMMIT) + " (the file says: commit)");
   }
   EXPECT_TRUE(method) << "shown as the program the file names";
-  EXPECT_NE(callShown.value().headline.find(": commit, paying "), std::string::npos) << callShown.value().headline;
+  EXPECT_NE(callShown.value().headline.find(
+                ": method " + std::to_string(program::series::M_COMMIT) + " (the file says: " +
+                program::Registry::builtIn().find(program::BuiltIn::SERIES)->name() + " commit), paying "),
+            std::string::npos)
+      << "the signed number first; the name only as the file's reading: " << callShown.value().headline;
   Operation unnamed = call.value();
   unnamed.program = 0;
   callShown = summarize(unnamed);
@@ -923,6 +930,26 @@ TEST(OperationTest, TheRefusedLinesPutFirstDoNotMoveTheDetail) {
     ASSERT_LT(i, s.lines.size());
     EXPECT_GE(i, 2u);
     EXPECT_EQ(s.lines[i].second.find("[changed]"), std::string::npos) << s.lines[i].first;
+  }
+}
+
+// The program a file names is its creator's word, and method numbers overlap: a vault withdraw (2) under the
+// challenge program reads as its settle (2). Neither the headline nor the lines state that reading as fact.
+TEST(OperationTest, AMethodNameIsTheFilesReadingBesideTheSignedNumber) {
+  static_assert(program::vault::M_WITHDRAW == program::challenge::M_SETTLE, "the overlap this test is about");
+  Keys keys(2);
+  const uint64_t alice = AccountIds::ID_FIRST_USER + 1;
+  auto call = programCall(common(keys, 2, alice), AccountIds::ID_FIRST_USER + 7, program::BuiltIn::CHALLENGE,
+                          program::vault::M_WITHDRAW, "", 0, {}, 2);
+  ASSERT_TRUE(call) << call.error().message;
+  auto shown = summarize(call.value());
+  ASSERT_TRUE(shown) << shown.error().message;
+  const std::string number = std::to_string(program::vault::M_WITHDRAW);
+  EXPECT_NE(shown.value().headline.find(": method " + number + " (the file says: "), std::string::npos)
+      << shown.value().headline;
+  EXPECT_EQ(lineOf(shown.value(), "Method"), number + " (the file says: settle)");
+  for (const auto& [label, value] : shown.value().lines) {
+    EXPECT_NE(value, "settle") << label << ": the reading stated bare";
   }
 }
 

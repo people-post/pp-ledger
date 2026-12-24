@@ -914,11 +914,12 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       const program::Program* program = op.program ? program::Registry::builtIn().find(op.program) : nullptr;
       const program::Lines call = program ? program->describeCall(tx.method, tx.meta) : program::Lines{};
       s.title = "Call a program account";
-      // The method decides as much as the amount: a slash, a settle and a claim must not read alike.
+      // The signed method number, always; a name only as the file's reading: the program is the creator's word,
+      // unsigned, and method numbers overlap across programs.
       std::string method = "method " + std::to_string(tx.method);
       for (const auto& [label, value] : call) {
         if (label == "Method") {
-          method = value;
+          method += " (the file says: " + program->name() + " " + value + ")";
           break;
         }
       }
@@ -932,7 +933,10 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         // The creator's word for the program: checked against the node on submit.
         s.lines.emplace_back("Program (as the creator says)", std::to_string(op.program) + ", " + program->name());
         for (const auto& [label, value] : call) {
-          s.lines.emplace_back(label, value);
+          // The signed number beside the name read under the creator's program, so the line states no unsigned
+          // reading as fact.
+          s.lines.emplace_back(
+              label, label == "Method" ? std::to_string(tx.method) + " (the file says: " + value + ")" : value);
         }
       }
       s.lines.emplace_back("Paid into it", groupDigits(tx.amount));
