@@ -889,7 +889,7 @@ TEST(OperationTest, AgainstTheConfigInForceWhatStaysIsDetail) {
   EXPECT_FALSE(isDetail(s, "Genesis account attachment"));
   EXPECT_FALSE(isDetail(s, "Settings changed"));
   EXPECT_FALSE(isDetail(s, "Compared against"));
-  // The file's own network line, put first after the marks were made, is not taken for the setting below it.
+  // The network setting, as in force, moves first and never folds: the signature binds it.
   ASSERT_EQ(s.lines.front().first, "Network");
   EXPECT_EQ(std::count(s.detail.begin(), s.detail.end(), 0u), 0);
   EXPECT_NE(s.headline.find("2 changes against the config in force"), std::string::npos) << s.headline;
@@ -930,6 +930,46 @@ TEST(OperationTest, TheRefusedLinesPutFirstDoNotMoveTheDetail) {
     ASSERT_LT(i, s.lines.size());
     EXPECT_GE(i, 2u);
     EXPECT_EQ(s.lines[i].second.find("[changed]"), std::string::npos) << s.lines[i].first;
+  }
+}
+
+// A genesis and a config update list their config's network among the settings: the file's network is said once,
+// first, and a config update's network line never folds, while the settings after it keep their marks.
+TEST(OperationTest, TheNetworkIsSaidOnceAndFirst) {
+  auto count = [](const Summary& s) {
+    return std::count_if(s.lines.begin(), s.lines.end(), [](const auto& l) { return l.first == "Network"; });
+  };
+  Keys admins(3);
+  auto start = genesis(genesisRecords(admins), "launch", 1'800'000'000);
+  ASSERT_TRUE(start) << start.error().message;
+  auto started = summarize(start.value());
+  ASSERT_TRUE(started) << started.error().message;
+  EXPECT_EQ(count(started.value()), 1);
+  EXPECT_EQ(started.value().lines.front(), (std::pair<std::string, std::string>{"Network", "test-net"}));
+
+  Keys keys(2);
+  GenesisAccountMeta inForce;
+  inForce.config.networkId = "test-net";
+  inForce.config.heartbeatSlots = 60;
+  inForce.genesis.wallet.publicKeys = keys.publicKeys();
+  inForce.genesis.wallet.minSignatures = 2;
+  GenesisAccountMeta next = inForce;
+  next.config.heartbeatSlots = 43;
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update) << update.error().message;
+  for (const auto& shown : {summarize(update.value()), summarize(update.value(), ConfigBaseline{inForce, true, "x"})}) {
+    ASSERT_TRUE(shown) << shown.error().message;
+    const Summary& s = shown.value();
+    EXPECT_EQ(count(s), 1);
+    EXPECT_EQ(s.lines.front(), (std::pair<std::string, std::string>{"Network", "test-net"}));
+    EXPECT_FALSE(isDetail(s, "Network"));
+  }
+  auto against = summarize(update.value(), ConfigBaseline{inForce, true, "x"});
+  EXPECT_TRUE(isDetail(against.value(), "Block bytes"));
+  EXPECT_FALSE(isDetail(against.value(), "Heartbeat slots"));
+  for (size_t i : against.value().detail) {
+    ASSERT_LT(i, against.value().lines.size());
+    EXPECT_EQ(against.value().lines[i].second.find("[changed]"), std::string::npos) << against.value().lines[i].first;
   }
 }
 
