@@ -31,7 +31,10 @@ protected:
    */
   Service::Roe<void> onStart() override;
 
-  void onSignedTip(const Client::SignedTip& tip) override { noteSignedTip(tip); }
+  void onSignedTip(const Client::SignedTip& tip) override {
+    noteSignedTip(tip);
+    refreshFinalOfTip();
+  }
   /** The held signed tip may no longer verify (a new certificate's cutover, equivocation evidence). */
   void onTrustChanged() override { dropHeldTipIfInvalid(); }
   void onSynced() override {
@@ -49,8 +52,16 @@ private:
   constexpr static const char* FILE_FINAL_FAULT = "final-fault.dat";
   void initHandlers();
   void dTxPull(const Client::Request& request, const RequestQueue::Reply& reply);
-  /** Refresh registry version / network id from the beacon, without blocking. */
+  /**
+   * Refresh registry version / network id, and the statement of the final block, from the beacon, without blocking.
+   * Asked while one is out, it runs again once that one answers (the answer may predate what asked).
+   */
   void startBeaconStateRefresh();
+  /**
+   * Fetch the statement of the final block (FN010) for a held tip that has none passed on yet: one moved by a reply
+   * that does not carry it (BLOCK_WAIT, BLOCK_ADD, REGISTER), with no sync after it to refresh STATUS.
+   */
+  void refreshFinalOfTip();
 
   Client::BeaconState buildStateResponse() const;
   /** At start, once the relay has loaded: add the certificates' dial hints, rank and wait for it. */
@@ -91,6 +102,7 @@ private:
 
   Relay relay_;
   bool beaconStateRefreshInFlight_{false};
+  bool beaconStateRefreshAgain_{false};
 
   uint64_t registryVersion_{0};
   std::string networkId_;

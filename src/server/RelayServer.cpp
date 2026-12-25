@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <utility>
 #include <vector>
 
 namespace pp::ledger {
@@ -121,12 +122,14 @@ Service::Roe<void> RelayServer::onStart() {
 
 void RelayServer::startBeaconStateRefresh() {
   if (beaconStateRefreshInFlight_) {
+    beaconStateRefreshAgain_ = true;
     return;
   }
   beaconStateRefreshInFlight_ = true;
   client_.fetchBeaconStateAsync(
       completeOnServerThread<Client::BeaconState>([this](Client::Roe<Client::BeaconState> status) {
         beaconStateRefreshInFlight_ = false;
+        const bool again = std::exchange(beaconStateRefreshAgain_, false);
         if (!status) {
           log().warning << "Failed to refresh beacon state: " << status.error().message;
           return;
@@ -143,7 +146,19 @@ void RelayServer::startBeaconStateRefresh() {
         }
         noteSignedTip(status.value().signedTip);
         noteSignedFinal(status.value().signedFinal);
+        if (again) {
+          refreshFinalOfTip(); // only while the held tip still has no statement: one more at most
+        }
       }));
+}
+
+void RelayServer::refreshFinalOfTip() {
+  const auto& tip = upstreamTip_.latest();
+  if (!tip || tip->height >= relay_.getNextBlockId() || finalCheck_.served(tip)) {
+    return; // no tip, its block not held yet (the sync that brings it refreshes), or passed on already
+  }
+  // Where none can be served (a beacon that signs none, a withdrawn generation) this is one STATUS a tip: meant.
+  startBeaconStateRefresh();
 }
 
 void RelayServer::noteSignedFinal(const std::optional<Client::SignedFinal>& statement) {
@@ -354,6 +369,7 @@ void RelayServer::dBlockAdd(const Client::Request& request, const RequestQueue::
           relay_.addBlock(block); // Don't care about the result
         }
         noteSignedTip(result.value().tip());                  // after the block: it may certify the tip's generation
+        refreshFinalOfTip();                                  // the reply carries no statement, and no sync follows
         reply(packResponse(utl::binaryPack(result.value()))); // the beacon's reply, unchanged
       }),
       *budget);
@@ -419,6 +435,7 @@ void RelayServer::dRegister(const Client::Request& request, const RequestQueue::
           networkId_ = state.value().networkId;
         }
         noteSignedTip(state.value().signedTip);
+        refreshFinalOfTip();
         reply(packResponse(utl::binaryPack(state.value().ltsToMeta())));
       }),
       *budget);
