@@ -31,7 +31,15 @@ This directory contains automated workflows for building, testing, and releasing
 - **Runner:** `ubuntu-24.04`
 - **Candidate:** builds the `Dockerfile` once, pushes `ghcr.io/<owner>/pp-ledger:X.Y.Z-rc.<n>`, runs the image smoke on it, attests provenance, publishes a prerelease with the linux-x64 tarball
 - **Release:** no build; re-tags the candidate's image `X.Y.Z` (and `latest` for the newest release) and releases its tarball
-- **Dev image:** `<lib>-dev.<sha>` from main (`<lib>` the newest `lib-v*` tag it holds), untagged
+- **Dev image:** `<lib>-dev.<sha>` from main (`<lib>` the newest `lib-v*` tag it holds), untagged; attested after its smoke, as a candidate is
+
+### deploy.yml
+
+**Runs a network's chosen image on its nodes** ([deploy/README.md § Networks](../../deploy/README.md#networks))
+
+- **Trigger:** push of a tag `deploy/devnet/YYYY-MM-DD.N` on a commit on main
+- **Environment:** `devnet` (protected; deployment tags `deploy/devnet/*`). Its variables name the role, where the nodes read their image, their regions and their apply; the workflow names none of them
+- **Steps:** reads `deploy/networks/devnet.json` at the tagged commit (`scripts/deploy/network_image.py`); checks the tag still names its digest and that release.yml attested the image; writes `{"tag","digest"}` where the nodes read it; starts the nodes' apply in each region and waits (`scripts/deploy/apply_associations.sh`)
 
 ### backport.yml, release-branch-pr.yml, release-issue.yml
 

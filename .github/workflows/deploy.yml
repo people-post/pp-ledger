@@ -1,0 +1,139 @@
+name: deploy
+
+# Runs the image a network's file names on that network's nodes (deploy/README.md § Networks).
+# Only a tag deploy/devnet/YYYY-MM-DD.N on a commit on main deploys: it reads deploy/networks/devnet.json at that commit,
+# checks that the tag still names the file's digest and that release.yml attested the image (it attests only after the
+# image smoke passed), writes the choice where the nodes read it, and starts their apply and waits for it.
+# Everything about the hosting comes from the protected environment's variables, none from this file:
+#   DEPLOY_ROLE_ARN    the role the job assumes (OIDC)
+#   IMAGE_OBJECT       where the nodes read the chosen image (an s3:// URL)
+#   NODE_REGIONS       the regions the nodes run in, space separated
+#   APPLY_ASSOCIATION  the name of the nodes' apply association in each region
+on:
+  push:
+    tags:
+      - 'deploy/devnet/*'
+
+# One deploy of a network at a time, queued: a cancelled one can leave nodes half applied.
+concurrency:
+  group: deploy-devnet
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PP_LEDGER_IMAGE: ghcr.io/${{ github.repository_owner }}/pp-ledger
+  NETWORK: devnet
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: devnet
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write      # the role, by OIDC
+      attestations: read   # the image's provenance
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: The tag is deploy/devnet/YYYY-MM-DD.N, on main
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^deploy/devnet/[0-9]{4}-[0-9]{2}-[0-9]{2}\.[1-9][0-9]*$ ]]; then
+            echo "::error::${GITHUB_REF_NAME} is not deploy/devnet/YYYY-MM-DD.N"
+            exit 1
+          fi
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} (${GITHUB_SHA}) is not on main"
+            exit 1
+          fi
+
+      - name: Read the network's image
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="deploy/networks/${NETWORK}.json"
+          python3 scripts/deploy/network_image.py --print "${file}" > "${RUNNER_TEMP}/image.json"
+          echo "tag=$(python3 scripts/deploy/network_image.py --field tag "${file}")" >> "$GITHUB_OUTPUT"
+          echo "digest=$(python3 scripts/deploy/network_image.py --field digest "${file}")" >> "$GITHUB_OUTPUT"
+          cat "${RUNNER_TEMP}/image.json"
+
+      - name: The tag still names that digest
+        shell: bash
+        env:
+          TAG: ${{ steps.image.outputs.tag }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          published="$(docker buildx imagetools inspect "${PP_LEDGER_IMAGE}:${TAG}" --format '{{json .Manifest}}' \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])')"
+          if [[ "${published}" != "${DIGEST}" ]]; then
+            echo "::error::${PP_LEDGER_IMAGE}:${TAG} is ${published}, the file says ${DIGEST}"
+            exit 1
+          fi
+
+      - name: release.yml attested the image (its smoke passed)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          gh attestation verify "oci://${PP_LEDGER_IMAGE}@${DIGEST}" --repo "${GITHUB_REPOSITORY}" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+
+      - name: The deploy's variables are set
+        id: vars
+        shell: bash
+        env:
+          DEPLOY_ROLE_ARN: ${{ vars.DEPLOY_ROLE_ARN }}
+          IMAGE_OBJECT: ${{ vars.IMAGE_OBJECT }}
+          NODE_REGIONS: ${{ vars.NODE_REGIONS }}
+          APPLY_ASSOCIATION: ${{ vars.APPLY_ASSOCIATION }}
+        run: |
+          set -euo pipefail
+          for v in DEPLOY_ROLE_ARN IMAGE_OBJECT NODE_REGIONS APPLY_ASSOCIATION; do
+            [[ -n "${!v}" ]] || { echo "::error::the environment ${NETWORK} has no variable ${v}"; exit 1; }
+          done
+          [[ "${IMAGE_OBJECT}" == s3://* ]] || { echo "::error::IMAGE_OBJECT is not an s3:// URL"; exit 1; }
+          read -r first _ <<< "${NODE_REGIONS}"
+          echo "first_region=${first}" >> "$GITHUB_OUTPUT"
+
+      - name: Assume the deploy role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          role-session-name: pp-ledger-deploy-${{ github.run_id }}
+          aws-region: ${{ steps.vars.outputs.first_region }}
+
+      - name: Write the image the nodes run
+        shell: bash
+        env:
+          IMAGE_OBJECT: ${{ vars.IMAGE_OBJECT }}
+        run: aws s3 cp "${RUNNER_TEMP}/image.json" "${IMAGE_OBJECT}" --content-type application/json
+
+      - name: Apply on every node and wait
+        shell: bash
+        env:
+          NODE_REGIONS: ${{ vars.NODE_REGIONS }}
+          APPLY_ASSOCIATION: ${{ vars.APPLY_ASSOCIATION }}
+        run: |
+          # shellcheck disable=SC2086
+          scripts/deploy/apply_associations.sh "${APPLY_ASSOCIATION}" ${NODE_REGIONS}
+
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          TAG: ${{ steps.image.outputs.tag }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          echo "${NETWORK}: \`${PP_LEDGER_IMAGE}:${TAG}\` (\`${DIGEST}\`), ${JOB_STATUS}." >> "$GITHUB_STEP_SUMMARY"
