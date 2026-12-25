@@ -5,28 +5,30 @@
 #include "common/io/Json.h"
 #include "crypto/MlDsa.h"
 #include "crypto/PeerId.h"
+#include "crypto/Secret.h"
 #include "ledger/common/Utilities.h"
 
 #include <mldsa_native.h>
 
 #include <array>
+#include <optional>
+#include <span>
 #include <sstream>
 
 namespace pp::ledger {
 namespace network {
 namespace {
 
-pp::amp::MshIdentity IdentityFromPrivateKeyBytes(const std::string& private_key) {
-  pp::amp::MshIdentity identity;
+/** The ML-DSA-65 public key of `private_key`; nothing unless it is an ML-DSA-65 private key. */
+std::optional<pp::amp::ByteVector> PublicKeyOf(const std::string& private_key) {
   if (private_key.size() != utl::kMlDsaPrivateKeyBytes) {
-    return identity;
+    return std::nullopt;
   }
-  identity.ml_dsa_secret_key.assign(private_key.begin(), private_key.end());
-  identity.ml_dsa_public_key.resize(utl::kMlDsaPublicKeyBytes);
-  if (mldsa_pk_from_sk(identity.ml_dsa_public_key.data(), reinterpret_cast<const uint8_t*>(private_key.data())) != 0) {
-    identity.ml_dsa_public_key.clear();
+  pp::amp::ByteVector public_key(utl::kMlDsaPublicKeyBytes);
+  if (mldsa_pk_from_sk(public_key.data(), reinterpret_cast<const uint8_t*>(private_key.data())) != 0) {
+    return std::nullopt;
   }
-  return identity;
+  return public_key;
 }
 
 } // namespace
@@ -50,18 +52,25 @@ pp::amp::PeerLinkBudgets ServingNodeLinkBudgets() {
 }
 
 pp::Roe<LedgerAmpConfig> LedgerAmpConfigFromPrivateKey(const std::string& private_key_raw, uint16_t udp_port) {
-  auto identity = IdentityFromPrivateKeyBytes(private_key_raw);
-  if (identity.ml_dsa_public_key.size() != utl::kMlDsaPublicKeyBytes) {
+  auto public_key = PublicKeyOf(private_key_raw);
+  if (!public_key) {
     return pp::Error("failed to derive ML-DSA public key from secret key");
   }
-
-  auto peer_id = pp::crypto::PeerIdFromMlDsaPublicKey(identity.ml_dsa_public_key);
+  auto peer_id = pp::crypto::PeerIdFromMlDsaPublicKey(*public_key);
   if (!peer_id) {
     return peer_id.error();
   }
+  // Amp signs with a signer that holds its own copy of the key, wiped when the last copy of the identity goes; the
+  // caller's bytes stay the caller's.
+  const auto* bytes = reinterpret_cast<const uint8_t*>(private_key_raw.data());
+  auto identity = pp::amp::MshIdentity::FromSecretKey(
+      pp::crypto::SecretBytes::CopyOf(std::span<const uint8_t>(bytes, private_key_raw.size())), std::move(*public_key));
+  if (!identity) {
+    return identity.error();
+  }
 
   LedgerAmpConfig config;
-  config.identity = std::move(identity);
+  config.identity = std::move(identity.value());
   config.local_peer_id = std::move(*peer_id);
   config.link_config = DefaultLedgerLinkConfig();
   config.udp_port = udp_port;
@@ -69,11 +78,11 @@ pp::Roe<LedgerAmpConfig> LedgerAmpConfigFromPrivateKey(const std::string& privat
 }
 
 pp::Roe<std::string> PublicKeyFromPrivateKey(const std::string& private_key_raw) {
-  auto identity = IdentityFromPrivateKeyBytes(private_key_raw);
-  if (identity.ml_dsa_public_key.size() != utl::kMlDsaPublicKeyBytes) {
+  auto public_key = PublicKeyOf(private_key_raw);
+  if (!public_key) {
     return pp::Error("not an ML-DSA-65 private key");
   }
-  return std::string(identity.ml_dsa_public_key.begin(), identity.ml_dsa_public_key.end());
+  return std::string(public_key->begin(), public_key->end());
 }
 
 pp::Roe<std::string> ParseBeaconMultiaddrString(const std::string& value) {

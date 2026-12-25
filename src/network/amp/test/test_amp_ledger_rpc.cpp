@@ -3,6 +3,7 @@
 #include "ledger/network/InFlightLimit.h"
 #include "ledger/network/LedgerAmpRuntime.h"
 #include "ledger/network/LedgerRpcProtocol.h"
+#include "ledger/network/amp/AmpIdentity.h"
 #include "amp/L1/Clock.h"
 #include "amp/L1/MemoryDatagramIo.h"
 #include "amp/L1/OsUdpDatagramIo.h"
@@ -13,11 +14,14 @@
 #include "amp/link/Types.h"
 #include "ledger/client/Client.h"
 #include "crypto/MlDsa.h"
+#include "crypto/Secret.h"
 #include "ledger/common/BinaryPack.hpp"
+#include "ledger/common/Utilities.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -75,10 +79,15 @@ struct RpcHarness {
     if (!alice_keys || !bob_keys) {
       return pp::Error("keygen failed");
     }
-    h->alice.ml_dsa_secret_key = std::move(alice_keys->secret_key);
-    h->alice.ml_dsa_public_key = std::move(alice_keys->public_key);
-    h->bob.ml_dsa_secret_key = std::move(bob_keys->secret_key);
-    h->bob.ml_dsa_public_key = std::move(bob_keys->public_key);
+    auto alice = pp::amp::MshIdentity::FromSecretKey(pp::crypto::SecretBytes::Take(std::move(alice_keys->secret_key)),
+                                                     std::move(alice_keys->public_key));
+    auto bob = pp::amp::MshIdentity::FromSecretKey(pp::crypto::SecretBytes::Take(std::move(bob_keys->secret_key)),
+                                                   std::move(bob_keys->public_key));
+    if (!alice || !bob) {
+      return pp::Error("identity failed");
+    }
+    h->alice = std::move(alice.value());
+    h->bob = std::move(bob.value());
 
     auto id_a = DeriveTestPeerId(h->alice.ml_dsa_public_key);
     auto id_b = DeriveTestPeerId(h->bob.ml_dsa_public_key);
@@ -944,9 +953,13 @@ pp::Roe<pp::ledger::network::LedgerAmpConfig> TestAmpConfig() {
   if (!keys) {
     return pp::Error("keygen failed");
   }
+  auto identity = pp::amp::MshIdentity::FromSecretKey(pp::crypto::SecretBytes::Take(std::move(keys->secret_key)),
+                                                      std::move(keys->public_key));
+  if (!identity) {
+    return identity.error();
+  }
   pp::ledger::network::LedgerAmpConfig cfg;
-  cfg.identity.ml_dsa_secret_key = std::move(keys->secret_key);
-  cfg.identity.ml_dsa_public_key = std::move(keys->public_key);
+  cfg.identity = std::move(identity.value());
   auto id = DeriveTestPeerId(cfg.identity.ml_dsa_public_key);
   if (!id) {
     return id.error();
@@ -1306,4 +1319,29 @@ TEST_F(AmpLedgerRpcTest, OsUdpConcurrentLargeRoundTrips) {
   for (int round = 0; round < 10; ++round) {
     ExpectEchoes(transport, {90 * 1024, 90 * 1024 + 1, 90 * 1024 + 2, 90 * 1024 + 3});
   }
+}
+
+// A node's identity gives Amp a signer and no key: the signer signs Amp's identity message with the node's key and
+// refuses any other bytes.
+TEST(LedgerAmpIdentityTest, ItIsASignerThatSignsOnlyAmpsIdentityMessage) {
+  const auto key = pp::ledger::utl::mlDsaGenerate();
+  ASSERT_TRUE(key) << key.error().message;
+  const auto config = pp::ledger::network::LedgerAmpConfigFromPrivateKey(key->privateKey, 0);
+  ASSERT_TRUE(config) << config.error().message;
+  ASSERT_TRUE(config->identity.sign);
+  EXPECT_TRUE(config->identity.ml_dsa_secret_key.empty());
+  EXPECT_EQ(std::string(config->identity.ml_dsa_public_key.begin(), config->identity.ml_dsa_public_key.end()),
+            key->publicKey);
+
+  pp::amp::ByteVector message(pp::amp::kMshIdentitySignMessageBytes, 0x5a);
+  std::copy(pp::amp::kMshIdentitySignPrefix.begin(), pp::amp::kMshIdentitySignPrefix.end(), message.begin());
+  const auto signature = config->identity.sign(message);
+  ASSERT_TRUE(signature) << signature.error().message;
+  const auto verified = pp::crypto::MlDsa::Verify(config->identity.ml_dsa_public_key, message, *signature);
+  ASSERT_TRUE(verified) << verified.error().message;
+  EXPECT_TRUE(*verified);
+
+  message.push_back(0);
+  EXPECT_FALSE(config->identity.sign(message)) << "one byte more than Amp's identity message";
+  EXPECT_FALSE(pp::ledger::network::LedgerAmpConfigFromPrivateKey(key->privateKey.substr(1), 0)) << "a short key";
 }
