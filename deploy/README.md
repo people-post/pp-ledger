@@ -63,7 +63,8 @@ A network we run takes its image from a file here, `networks/<network>.json` (on
   release.yml's attestation; then the choice is handed to the nodes and the job waits until every node has applied it.
   A node restarts only when its image changes; the network is mixed until the last one has.
 - Who may push the tag, and where and how the nodes read the choice, are the protected environment's settings, not
-  this repository's.
+  this repository's. An operator's hold on the hosting side overrides the file: a deploy that goes green but leaves the
+  nodes on their image (their `health` `version`) means a hold is in place.
 
 ## Monitoring
 
