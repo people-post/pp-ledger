@@ -45,6 +45,26 @@ TEST(NodeHealthTest, RoundTripsThroughMeta) {
   EXPECT_FALSE(got.lastSyncAgeSeconds);
 }
 
+TEST(NodeHealthTest, ReadinessAndItsReasonAreSetTogether) {
+  auto h = relayHealth(false);
+  h.setReadiness("not ready"); // what a node starts each report with
+  EXPECT_FALSE(h.ready);
+  EXPECT_EQ(h.notReady, "not ready");
+
+  h.setReadiness({});
+  EXPECT_TRUE(h.ready);
+  EXPECT_EQ(h.notReady, ""); // a ready node gives no reason
+
+  Client::NodeHealth got;
+  ASSERT_TRUE(got.ltsFromMeta(h.ltsToMeta()));
+  EXPECT_TRUE(got.ready);
+  EXPECT_EQ(got.notReady, "");
+
+  h.setReadiness("3 blocks behind the upstream");
+  EXPECT_FALSE(h.ready);
+  EXPECT_EQ(h.notReady, "3 blocks behind the upstream");
+}
+
 TEST(NodeHealthTest, AStaleReportIsNeitherLiveNorReady) {
   auto h = relayHealth(true);
   EXPECT_TRUE(h.readyNow());

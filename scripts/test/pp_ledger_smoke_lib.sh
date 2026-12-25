@@ -881,8 +881,9 @@ assert_l0d_ready() {
       sleep 1
     done
     grep -q "\"role\": \"${name%%[0-9]*}\"" <<<"$out" || die "L-SMOKE-L0d: ${name} health: ${out}"
+    ! grep -q '"notReady"' <<<"$out" || die "L-SMOKE-L0d: ${name} is ready and still gives a reason: ${out}"
   done
-  echo -e "${GREEN}✓ L-SMOKE-L0d: beacon, relay and ${NUM_MINERS} miner(s) ready (pp-client health)${NC}"
+  echo -e "${GREEN}✓ L-SMOKE-L0d: beacon, relay and ${NUM_MINERS} miner(s) ready, none giving a reason (pp-client health)${NC}"
 }
 
 assert_l0a_pids_alive() {
