@@ -301,13 +301,13 @@ void FollowerServer::fillHealth(Client::NodeHealth& health) const {
                            ? *health.upstreamNextBlockId - health.nextBlockId
                            : 0;
   if (health.halted) {
-    health.notReady = "halted on equivocation evidence";
+    health.setReadiness("halted on equivocation evidence");
   } else if (!synced) {
-    health.notReady = "not synced from the upstream";
+    health.setReadiness("not synced from the upstream");
   } else if (lag > kReadyLagBlocks) {
-    health.notReady = std::to_string(lag) + " blocks behind the upstream";
+    health.setReadiness(std::to_string(lag) + " blocks behind the upstream");
   } else {
-    health.ready = true;
+    health.setReadiness({});
   }
 }
 

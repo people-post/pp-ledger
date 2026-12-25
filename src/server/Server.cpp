@@ -268,8 +268,7 @@ void Server::fillHealth(Client::NodeHealth& health) const {
     health.halted = core_->getEquivocation().has_value();
     health.recoveryPending = core_->getRecoveryStatus().has_value();
   }
-  health.ready = false;
-  health.notReady = serving_ ? "not ready" : "starting";
+  health.setReadiness(serving_ ? "not ready" : "starting");
   for (const auto& [type, count] : requestCounts_) {
     health.requests.push_back(count);
   }

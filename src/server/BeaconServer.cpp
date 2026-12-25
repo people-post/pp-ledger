@@ -1656,11 +1656,11 @@ void BeaconServer::fillHealth(Client::NodeHealth& health) const {
     return;
   }
   if (health.standingDown) {
-    health.notReady = "stood down: another beacon key is certified";
+    health.setReadiness("stood down: another beacon key is certified");
   } else if (health.halted) {
-    health.notReady = "halted on equivocation evidence";
+    health.setReadiness("halted on equivocation evidence");
   } else {
-    health.ready = true;
+    health.setReadiness({});
   }
 }
 

@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pp::ledger {
@@ -622,11 +623,17 @@ public:
     /** Not published for this long: the server thread is stuck. */
     static constexpr int64_t kStaleAfterMs = 30000;
 
+    /** Ready when whyNot is empty, else not ready for that reason: the one way a node sets ready and notReady. */
+    void setReadiness(std::string whyNot) {
+      ready = whyNot.empty();
+      notReady = std::move(whyNot);
+    }
+
     std::string role;      ///< beacon | relay | miner
     std::string peerId;    ///< the node's network identity
     std::string networkId; ///< the chain's
     bool ready{false};
-    std::string notReady; ///< why not, when !ready
+    std::string notReady; ///< why not, when !ready; empty when ready (setReadiness sets both)
     uint64_t nextBlockId{0};
     std::optional<uint64_t> upstreamNextBlockId; ///< relay: from the upstream's signed tip
     std::optional<int64_t> lastSyncAgeSeconds;   ///< relay, miner: since the last successful sync
