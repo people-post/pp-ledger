@@ -25,6 +25,7 @@ namespace network {
 
 /** Slim AMP runtime for standalone pp-ledger servers (no product L4). */
 struct LedgerAmpConfig {
+  /** The node's public key and a signer holding its private key (LedgerAmpConfigFromPrivateKey); no key field is set. */
   pp::amp::MshIdentity identity;
   std::string local_peer_id;
   pp::amp::PeerLinkConfig link_config{};

@@ -5,8 +5,8 @@
 include(PpFetchPin)
 
 #      repo                 tag             used by
-pp_pin(pp-cpp-common        TAG v1.14.1)    # the runtime, Value / Meta / JSON, logging, Roe, serialization; tests: pp_fuzz_target (CS027)
-pp_pin(pp-cpp-crypto        TAG v2.1.2)     # sodium, ML-KEM / ML-DSA, SHA-256
-pp_pin(pp-cpp-amp           TAG v9.9.1)     # the Amp links the RPC runs on (docs/contracts/AMP_TRANSPORT.md)
-pp_pin(pp-cpp-core          TAG v7.4.1)     # apps: the card alone, and pp-http's HTTP (cmake/PpCppCore.cmake)
+pp_pin(pp-cpp-common        TAG v1.17.0)    # the runtime, Value / Meta / JSON, logging, Roe, serialization; tests: pp_fuzz_target (CS027)
+pp_pin(pp-cpp-crypto        TAG v2.5.0)     # sodium, ML-KEM / ML-DSA, SHA-256
+pp_pin(pp-cpp-amp           TAG v9.17.0)    # the Amp links the RPC runs on (docs/contracts/AMP_TRANSPORT.md)
+pp_pin(pp-cpp-core          TAG v9.0.0)     # apps: the card alone, and pp-http's HTTP (cmake/PpCppCore.cmake)
 pp_pin(pp-cpp-third-party   TAG v1.2.1)     # tests: googletest
