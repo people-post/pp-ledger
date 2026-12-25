@@ -26,7 +26,11 @@ pp::amp::PeerLinkConfig DefaultLedgerLinkConfig();
  */
 pp::amp::PeerLinkBudgets ServingNodeLinkBudgets();
 
-/** ML-DSA identity + peer id from a raw ML-DSA-65 secret key (4032 bytes). */
+/**
+ * A node's Amp identity and peer id from a raw ML-DSA-65 secret key (4032 bytes). The identity holds the public key and
+ * a signer (amp's MshIdentity::FromSecretKey) with its own copy of the key, wiped when the last copy of the identity
+ * goes; its `ml_dsa_secret_key` stays empty. The caller's bytes stay the caller's.
+ */
 pp::Roe<LedgerAmpConfig> LedgerAmpConfigFromPrivateKey(const std::string& private_key_raw, uint16_t udp_port);
 
 /** The raw ML-DSA-65 public key of a raw private key (mldsa-native derives it). */
