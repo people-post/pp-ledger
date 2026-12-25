@@ -48,6 +48,23 @@ docker compose up -d
 `../scripts/test/pp_ledger_local_test.sh run --suite image` runs exactly this flow (own project,
 subnet and ports) and checks readiness, chain growth, the HTTP API and a clean stop.
 
+## Networks
+
+A network we run takes its image from a file here, `networks/<network>.json` (only `devnet.json` so far):
+`{"tag": "<image tag>", "digest": "sha256:…"}`, the digest the tag names when the file is written
+(`scripts/deploy/network_image.py` checks the form, in CI too).
+
+- **Changing it is a PR.** The image is one release.yml built and attested (the attestation comes only after its image
+  smoke passed), and its library's pair with the library that made the network's genesis passed
+  ([RELEASE.md § Networks and formats](../docs/ops/RELEASE.md#networks-and-formats)). Going back is the same, never
+  below the build that made the genesis.
+- **Merging changes nothing running.** A tag `deploy/devnet/YYYY-MM-DD.N` on main deploys the file as that commit
+  holds it ([deploy.yml](../.github/workflows/deploy.yml)): the tag must still name the digest and the image must carry
+  release.yml's attestation; then the choice is handed to the nodes and the job waits until every node has applied it.
+  A node restarts only when its image changes; the network is mixed until the last one has.
+- Who may push the tag, and where and how the nodes read the choice, are the protected environment's settings, not
+  this repository's.
+
 ## Monitoring
 
 A Grafana dashboard and how to feed it (pp-http `--metrics-only` beside each node, scraped by a collector):

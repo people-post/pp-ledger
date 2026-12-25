@@ -8,7 +8,7 @@ name: release
 # - vX.Y.Z on the same commit as a candidate: the release. Nothing is rebuilt: the candidate's image gets the X.Y.Z
 #   (and, for the newest release, latest) tags and the GitHub release gets its tarball.
 # - Run workflow (by hand) on a commit on main: a dev image, <lib>-dev.<sha>, <lib> the newest lib-v* tag the commit
-#   holds. Not a release, no tag, no latest.
+#   holds, attested once its image smoke passed (as a candidate is). Not a release, no tag, no latest.
 # The guard refuses every other tag (the old release/vX.Y.Z form included), tags whose commit is not on release/X.Y,
 # and dev builds off main.
 
@@ -210,8 +210,9 @@ jobs:
             pp-beacon pp-relay pp-miner pp-client pp-http
           ls -lh dist
 
+      # Candidates and dev images alike, after the smoke: an attestation from this workflow is what says the image
+      # passed it (deploy.yml checks it before a network runs an image).
       - name: Build provenance (image)
-        if: needs.guard.outputs.kind == 'candidate'
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ env.PP_LEDGER_IMAGE }}
