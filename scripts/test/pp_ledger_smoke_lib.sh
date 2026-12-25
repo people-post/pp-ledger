@@ -955,6 +955,44 @@ wait_for_blocks() {
   return 1
 }
 
+# L-SMOKE-FINAL (projects/finality FN010): the relay passes on the beacon's statement of the final block with each
+# tip, not only with the tip it held at its last sync: $1 tips in a row each show one beside them, within $2 seconds.
+# Blocks reach the relay as a miner's BLOCK_ADD, whose reply carries the tip and no statement. A beacon that serves
+# no statement (an older one) has none to pass on: skipped.
+assert_relay_final_each_tip() {
+  local want=$1 max_wait=${2:-60}
+  local out h has prev="" prev_seen=0 run=0 seen=""
+  out=$(run_pp_client -b --host "$(beacon_multiaddr)" status 2>/dev/null) || true
+  if ! grep -q '"signedFinal"' <<<"$out"; then
+    echo -e "${YELLOW}L-SMOKE-FINAL: the beacon serves no statement of the final block: skipped${NC}"
+    return 0
+  fi
+  local deadline=$((SECONDS + max_wait))
+  while ((SECONDS < deadline)); do
+    out=$(run_pp_client -b --host "$(relay_multiaddr)" status 2>/dev/null) || out=""
+    h=$(sed -n 's/^Signed tip: block \([0-9]*\),.*/\1/p' <<<"$out")
+    if [[ -n "$h" ]]; then
+      has=0
+      grep -q '"signedFinal"' <<<"$out" && has=1
+      if [[ "$h" != "$prev" ]]; then
+        if [[ -n "$prev" ]]; then
+          seen+=" ${prev}:${prev_seen}"
+          if ((prev_seen == 1 && h == prev + 1)); then run=$((run + 1)); else run=0; fi
+        fi
+        prev=$h
+        prev_seen=0
+      fi
+      ((has == 1)) && prev_seen=1
+      if ((run + prev_seen >= want)); then
+        echo -e "${GREEN}✓ L-SMOKE-FINAL: the relay shows the beacon's statement beside ${want} tips in a row (to block ${h})${NC}"
+        return 0
+      fi
+    fi
+    sleep 0.2
+  done
+  die "L-SMOKE-FINAL: the relay did not show a statement beside ${want} tips in a row in ${max_wait}s (tip:shown${seen} ${prev}:${prev_seen})"
+}
+
 wait_for_tip_increase() {
   local start_tip=$1
   local max_wait=${2:-120}

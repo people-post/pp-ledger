@@ -252,8 +252,9 @@ whose hash is `finalHash`.
 - **Where it travels:** `STATUS.signedFinal`, only beside the `signedTip` it names. `TipReply` does not carry it.
   Old readers ignore the key, and a reader takes a version it does not know as no statement, never as a failed
   `STATUS` (`SignedFinal::versionOf`); version-1 bytes that do not parse are a broken reply. A relay's tip may
-  briefly show without its statement (one arriving in a `BLOCK_WAIT` reply waits for the next `STATUS` refresh,
-  one sync at most): no statement never means nothing is final.
+  briefly show without its statement: a tip from a reply that does not carry one (`BLOCK_WAIT`, `BLOCK_ADD`,
+  `REGISTER`) has it fetched with a `STATUS` refresh once the relay holds the tip's block. No statement never
+  means nothing is final.
 - **Relays check it.** A relay keeps the statement heard beside the tip it holds, when that generation's key
   signed it, and checks it against its own headers once it holds the tip's block (`FinalStatementCheck`); it serves
   it only then, unchanged. A statement whose tip's block is not held yet waits: lag is not a mismatch.

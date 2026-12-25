@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# L-SMOKE-L1: beacon→relay→miner tip advances after tx inject; a miner registers; a miner runs on a
-# producer key alone; an operation file (signed apart by the reserve holders, merged) creates an account;
-# the programs switched on and run end to end (run_programs_scenario).
+# L-SMOKE-L1: beacon→relay→miner tip advances after tx inject; the relay passes on the beacon's statement of
+# the final block with each tip; a miner registers; a miner runs on a producer key alone; an operation file
+# (signed apart by the reserve holders, merged) creates an account; the programs switched on and run end to
+# end (run_programs_scenario).
 # Uses short slots + tx inject (see docs/ops/TEST_STRATEGY.md).
 #
 # Usage:
@@ -37,6 +38,9 @@ if [[ "$end_tip" -le "$start_tip" ]]; then
   die "L-SMOKE-L1: tip did not increase (start=$start_tip end=$end_tip)"
 fi
 
+# The statement of the final block follows each tip through the relay (FN010).
+assert_relay_final_each_tip 4 60
+
 # Miner registration: a funded user account (alice, from the inject) opts in.
 register_miner_account $((1 << 30)) "${TEST_DIR}/keys/alice.key" 120 ||
   die "L-SMOKE-L1: miner registration did not land"
@@ -61,4 +65,4 @@ run_domain_scenario
 run_account_recovery_scenario
 run_programs_scenario
 
-echo -e "${GREEN}L-SMOKE-L1 PASSED (nextBlockId $start_tip → $end_tip; miner registered; producer key; operation file; batch; verified account; token issuer; domains; account recovery; programs)${NC}"
+echo -e "${GREEN}L-SMOKE-L1 PASSED (nextBlockId $start_tip → $end_tip; statement with each tip; miner registered; producer key; operation file; batch; verified account; token issuer; domains; account recovery; programs)${NC}"
