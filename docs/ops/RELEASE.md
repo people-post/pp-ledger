@@ -55,9 +55,10 @@ image smoke. No tag, no GitHub release, never `latest`.
 |-----|----|--------------|
 | `lib-vX.Y.Z` | `main` (or a release branch, for a fix a consumer's release branch needs) | Nothing runs and nothing is published: a pin for consumers. Semver on the library's API (`include/ledger/`, the CMake targets, `pp::ledger`) |
 
-A library release bumps the version in the feature PR (its last commit), not in a PR of its own. Once every check of
-that PR passed, tag its merge commit (annotated): `git tag -a lib-vX.Y.Z <merge commit> -m "pp-ledger library X.Y.Z"
-&& git push origin lib-vX.Y.Z`. A ruleset keeps `lib-v*` tags from being moved or deleted.
+A library release has no version commit: no file names the library's version, the tag does (a dev image takes the
+nearest `lib-v*` tag, release.yml). Once every check of the feature PR passed, tag its merge commit (annotated):
+`git tag -a lib-vX.Y.Z <merge commit> -m "pp-ledger library X.Y.Z" && git push origin lib-vX.Y.Z`. A ruleset keeps
+`lib-v*` tags from being moved or deleted.
 
 **Pins** ([RL013](../../projects/release/DECISIONS.md#rl013--the-library-has-its-own-tags-lib-vxyz-consumers-pin-those)):
 a consumer's `main` pins any `lib-v*` tag; its release branches pin only one whose commit a released
@@ -192,6 +193,7 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   | `lib-v4.5.0` | `lib-v7.8.0` (`2f06b88`) | [51373234859](https://github.com/people-post/pp-ledger/actions/runs/51373234859) | 2026-12-23 |
   | `lib-v4.5.0` | `lib-v7.9.0` (`70f03cb`) | [51383104613](https://github.com/people-post/pp-ledger/actions/runs/51383104613) | 2026-12-23 |
   | `lib-v4.5.0` | `lib-v7.10.0` (`4d86c58`) | [51472029271](https://github.com/people-post/pp-ledger/actions/runs/51472029271) | 2026-12-24 |
+  | `lib-v4.5.0` | `lib-v7.11.0` (`e239802`) | [51813430453](https://github.com/people-post/pp-ledger/actions/runs/51813430453) | 2026-12-25 |
 
   What a passed run covers for config updates: one made by `op config-set` that changes the heartbeat slots (its one
   setting at each row's newer library), pending across a genesis renewal and in force from its epoch at a checkpoint,
