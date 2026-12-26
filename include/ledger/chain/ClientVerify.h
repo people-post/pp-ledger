@@ -147,6 +147,7 @@ struct ProvenAccount {
   uint64_t accountId{0};
   uint64_t blockId{0};
   std::optional<Client::Wallet> wallet;
+  /** Its last registration or renewal's block: a change made in place (a program call) leaves it. */
   uint64_t lastWriteBlockId{0};
   std::string attachmentHash;
 };
