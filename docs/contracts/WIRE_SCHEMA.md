@@ -1250,6 +1250,20 @@ A client can know an account without believing the node that tells it (a wallet'
    recomputes the leaf (§ Commitments) and the root along the path, and compares it with that block's
    `stateRoot` (`verify::checkAccountProof`). An absent account's leaf is the empty one: absence is
    proven too.
+6. **Its attachment** (`UserAccount.meta`: what a program keeps there, read with the program's own
+   reader): held to the proof's `attachmentHash` (`verify::checkAttachment`). One fetched apart from the
+   proof can be newer than it, and is then refused: ask again.
+
+`verify::readAccount` (`ledger/chain/CheckedRead.h`) does all six through one node's `Client`. A
+checked tip still leaves one thing to the node: which tip it shows. `verify::tipTime` gives the tip
+block's slot and that slot's start, for a client to compare with its own clock.
+
+A transfer listed by `TX_TO_ACCOUNT` is the node's word until it is checked. `verify::checkTransfer`
+finds it in a block under a checked tip: its type, token, sender, amount, fee and meta, and its
+`finalAt` when the listing gives one. It is final when that block's `finalAt` is at or before the
+tip block's slot start. Given `STATUS.signedFinal`, the run goes down from the block the statement
+names, and a transfer at or below that block is final (FN010). What a listing leaves out stays the
+node's choice.
 
 A node refuses `ACCOUNT_PROOF` while its account state is ahead of its tip (a block being sealed); a
 proof above the latest signed tip waits for the next one. `pp-client verified-account ID

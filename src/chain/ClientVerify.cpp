@@ -42,12 +42,13 @@ namespace {
  * `blocks`' headers are the chain the tip signs: each hashes to its hash, links to the one below, the first is the
  * tip's. Bodies unchecked: for what reads headers only (finalUnderTip), never for what reads records.
  */
-chain_tx::Roe<void> checkHeadersUnderTip(const Client::SignedTip& tip, const std::vector<Ledger::ChainNode>& blocks) {
+chain_tx::Roe<void> checkHeadersDownFrom(uint64_t height, const std::string& hash, const std::string& whose,
+                                         const std::vector<Ledger::ChainNode>& blocks) {
   if (blocks.empty()) {
     return refused("No blocks to check");
   }
-  if (blocks.front().block.index != tip.height || blocks.front().hash != tip.blockHash) {
-    return refused("The first block is not the signed tip's");
+  if (blocks.front().block.index != height || blocks.front().hash != hash) {
+    return refused("The first block is not " + whose);
   }
   for (size_t i = 0; i < blocks.size(); ++i) {
     const auto& node = blocks[i];
@@ -65,6 +66,50 @@ chain_tx::Roe<void> checkHeadersUnderTip(const Client::SignedTip& tip, const std
   return {};
 }
 
+chain_tx::Roe<void> checkHeadersUnderTip(const Client::SignedTip& tip, const std::vector<Ledger::ChainNode>& blocks) {
+  return checkHeadersDownFrom(tip.height, tip.blockHash, "the signed tip's", blocks);
+}
+
+/** The start of `slot`, Unix seconds: slot timing is fixed at genesis. */
+int64_t slotStart(const BlockChainConfig& config, uint64_t slot) {
+  return config.genesisTime + static_cast<int64_t>(slot * config.slotDuration);
+}
+
+/** `block`'s records are the ones its header commits. */
+chain_tx::Roe<void> checkRecords(const Ledger::ChainNode& node) {
+  if (chain_block::calculateTxRoot(node.block.records) != node.block.txRoot) {
+    return refused("Block " + std::to_string(node.block.index) +
+                   "'s records are not the ones its header commits (txRoot): one left out, added or changed");
+  }
+  return {};
+}
+
+/**
+ * The transfer `listed` names in `block` (records checked already): a transfer to `accountId` at its index with every
+ * listed field; its `finalAt` too when listed (0 in a version-1 listing).
+ */
+chain_tx::Roe<Client::TransferTo> listedIn(const Ledger::ChainNode& block, const Client::TransferTo& listed,
+                                           uint64_t accountId) {
+  if (block.block.index != listed.height) {
+    return refused("The last block is " + std::to_string(block.block.index) + ", not the transfer's block " +
+                   std::to_string(listed.height));
+  }
+  for (auto& t : transfersTo(block, accountId)) {
+    if (t.index != listed.index) {
+      continue;
+    }
+    if (t.type != listed.type || t.tokenId != listed.tokenId || t.fromAccountId != listed.fromAccountId ||
+        t.amount != listed.amount || t.fee != listed.fee || t.meta != listed.meta ||
+        (listed.finalAt != 0 && t.finalAt != listed.finalAt)) {
+      return refused("Block " + std::to_string(listed.height) + "'s record " + std::to_string(listed.index) +
+                     " is not the transfer listed");
+    }
+    return std::move(t);
+  }
+  return refused("Block " + std::to_string(listed.height) + " has no transfer to account " + std::to_string(accountId) +
+                 " at record " + std::to_string(listed.index));
+}
+
 } // namespace
 
 chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std::vector<Ledger::ChainNode>& blocks) {
@@ -72,9 +117,8 @@ chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std:
     return headers;
   }
   for (const auto& node : blocks) {
-    if (chain_block::calculateTxRoot(node.block.records) != node.block.txRoot) {
-      return refused("Block " + std::to_string(node.block.index) +
-                     "'s records are not the ones its header commits (txRoot): one left out, added or changed");
+    if (auto records = checkRecords(node); !records) {
+      return records;
     }
   }
   return {};
@@ -126,8 +170,7 @@ chain_tx::Roe<std::optional<FinalBlock>> finalUnderTip(const AuthorityTrail& tra
   if (auto under = checkHeadersUnderTip(tip, blocks); !under) {
     return under.error();
   }
-  const BlockChainConfig& config = trail.config();
-  const int64_t tipTime = config.genesisTime + static_cast<int64_t>(blocks.front().block.slot * config.slotDuration);
+  const int64_t tipTime = slotStart(trail.config(), blocks.front().block.slot);
   for (const auto& node : blocks) {
     if (node.block.finalAt <= tipTime) {
       return std::optional<FinalBlock>(FinalBlock{node.block.index, node.block.slot, node.hash, node.block.finalAt});
@@ -163,6 +206,81 @@ chain_tx::Roe<std::optional<NamedFinal>> finalOfTip(const AuthorityTrail& trail,
                    ", not one below its tip at block " + std::to_string(statement.tipHeight));
   }
   return std::optional<NamedFinal>(NamedFinal{statement.finalHeight, statement.finalSlot, statement.finalHash});
+}
+
+chain_tx::Roe<TipTime> tipTime(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                               const Ledger::ChainNode& tipBlock) {
+  if (auto signedTip = trail.verifyTip(tip); !signedTip) {
+    return signedTip.error();
+  }
+  if (auto block = checkHeadersUnderTip(tip, {tipBlock}); !block) {
+    return block.error();
+  }
+  return TipTime{tipBlock.block.slot, slotStart(trail.config(), tipBlock.block.slot)};
+}
+
+chain_tx::Roe<CheckedTransfer> checkTransfer(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                             const std::vector<Ledger::ChainNode>& blocks,
+                                             const Client::TransferTo& listed, uint64_t accountId) {
+  if (auto signedTip = trail.verifyTip(tip); !signedTip) {
+    return signedTip.error();
+  }
+  if (auto under = checkHeadersUnderTip(tip, blocks); !under) {
+    return under.error();
+  }
+  if (auto records = checkRecords(blocks.back()); !records) {
+    return records.error();
+  }
+  auto transfer = listedIn(blocks.back(), listed, accountId);
+  if (!transfer) {
+    return transfer.error();
+  }
+  const bool final = blocks.back().block.finalAt <= slotStart(trail.config(), blocks.front().block.slot);
+  return CheckedTransfer{std::move(transfer.value()), final};
+}
+
+chain_tx::Roe<CheckedTransfer> checkTransfer(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                             const Client::SignedFinal& statement,
+                                             const std::vector<Ledger::ChainNode>& blocks,
+                                             const Client::TransferTo& listed, uint64_t accountId) {
+  auto named = finalOfTip(trail, tip, statement);
+  if (!named) {
+    return named.error();
+  }
+  if (!named.value()) {
+    return refused("The final block's statement names no final block yet: nothing is final under this tip");
+  }
+  if (named.value()->height < listed.height) {
+    return refused("Block " + std::to_string(listed.height) + " is above the final block the statement names (" +
+                   std::to_string(named.value()->height) + "): not final under this tip");
+  }
+  if (auto down = checkHeadersDownFrom(named.value()->height, named.value()->hash,
+                                       "the final block the statement names", blocks);
+      !down) {
+    return down.error();
+  }
+  if (blocks.front().block.slot != named.value()->slot) {
+    return refused("The final block's slot is not the one the statement names");
+  }
+  if (auto records = checkRecords(blocks.back()); !records) {
+    return records.error();
+  }
+  auto transfer = listedIn(blocks.back(), listed, accountId);
+  if (!transfer) {
+    return transfer.error();
+  }
+  return CheckedTransfer{std::move(transfer.value()), true};
+}
+
+chain_tx::Roe<void> checkAttachment(const ProvenAccount& account, const std::string& attachment) {
+  if (!account.wallet) {
+    return refused("The proof shows no account " + std::to_string(account.accountId) + ": it has no attachment");
+  }
+  if (AccountBuffer::attachmentHashOf(attachment) != account.attachmentHash) {
+    return refused("Account " + std::to_string(account.accountId) +
+                   "'s attachment is not the one its proof commits (attachmentHash)");
+  }
+  return {};
 }
 
 namespace {
