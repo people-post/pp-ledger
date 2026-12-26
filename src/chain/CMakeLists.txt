@@ -30,6 +30,7 @@ add_library(pp_chain STATIC
     DomainAssignTxHandler.cpp
     AuthorityTrail.cpp
     ClientVerify.cpp
+    CheckedRead.cpp
     BeaconCertTxHandler.cpp
     BeaconSeedTxHandler.cpp
     RecoveryTxHandler.cpp

@@ -104,6 +104,44 @@ struct NamedFinal {
 chain_tx::Roe<std::optional<NamedFinal>> finalOfTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
                                                     const Client::SignedFinal& statement);
 
+/** When a checked tip is: its block's slot and that slot's start (Unix seconds); slot timing is fixed at genesis. */
+struct TipTime {
+  uint64_t slot{0};
+  int64_t time{0};
+};
+/**
+ * The slot and time of `tip`'s block: `tip` checked by `trail` (AuthorityTrail::verifyTip), `tipBlock` the block it
+ * signs (height, and the hash recomputed from its header). A node chooses which signed tip it shows, and an old one
+ * still verifies: a caller bounds how old a tip it reads from by comparing `time` with its own clock.
+ */
+chain_tx::Roe<TipTime> tipTime(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                               const Ledger::ChainNode& tipBlock);
+/** A transfer as the chain shows it, once checked, and whether the checked tip shows it final. */
+struct CheckedTransfer {
+  Client::TransferTo transfer;
+  bool final{false};
+};
+/**
+ * A transfer a node listed (TX_TO_ACCOUNT) checked against the chain: `blocks` run from the tip's block down to the
+ * transfer's (`listed.height`), `tip` checked by `trail`, the headers linked under it, the transfer's block's records
+ * the ones its header commits, and at `listed.index` a transfer to `accountId` with every listed field (its `finalAt`
+ * too, when listed). Final by the same rule as finalUnderTip: its block's `finalAt` at or before the tip block's slot
+ * start. A listing is the node's word until checked; what it leaves out is never checkable short of reading every
+ * block. Headers above the transfer's block may have their records cleared.
+ */
+chain_tx::Roe<CheckedTransfer> checkTransfer(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                             const std::vector<Ledger::ChainNode>& blocks,
+                                             const Client::TransferTo& listed, uint64_t accountId);
+/**
+ * As above, with the beacon's statement of the final block (FN010) in place of the run from the tip: `blocks` run
+ * from the block `statement` names (finalOfTip) down to the transfer's, so the transfer is final. Refused when the
+ * statement names none yet, or a block below the transfer's: under this tip it is not final, and the run from the
+ * tip (the form above) says so.
+ */
+chain_tx::Roe<CheckedTransfer> checkTransfer(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                             const Client::SignedFinal& statement,
+                                             const std::vector<Ledger::ChainNode>& blocks,
+                                             const Client::TransferTo& listed, uint64_t accountId);
 /** An account as a proof shows it, once checked: none when the account does not exist. */
 struct ProvenAccount {
   uint64_t accountId{0};
@@ -122,6 +160,12 @@ struct ProvenAccount {
 chain_tx::Roe<ProvenAccount> checkAccountProof(const Ledger::Block& block, const Client::AccountProof& proof,
                                                uint64_t accountId);
 
+/**
+ * `attachment` (the account's `UserAccount.meta`, as a node served it) is the one `account`'s proof commits: it hashes
+ * to the leaf's `attachmentHash`. A program account's state (its program, terms and storage: ProgramAccount) is its
+ * attachment, so this is the check before reading it. Refused when the proof shows no account.
+ */
+chain_tx::Roe<void> checkAttachment(const ProvenAccount& account, const std::string& attachment);
 /** A domain as a proof shows it, once checked (projects/domains): no account when nobody has it. */
 struct ProvenDomain {
   std::string domain;
