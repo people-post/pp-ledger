@@ -1,8 +1,9 @@
 #ifndef PP_LEDGER_CHAIN_CHECKED_READ_H
 #define PP_LEDGER_CHAIN_CHECKED_READ_H
 
-// Reads from one node that take none of its word (WIRE_SCHEMA § Account proofs): each fetches what it needs through
-// `Client` and checks it with verify:: (ClientVerify.h), from the genesis hash the caller pinned.
+// Reads from one node, checked back to the genesis hash the caller pinned (WIRE_SCHEMA § Account proofs): each fetches
+// what it needs through `Client` and checks it with verify:: (ClientVerify.h). What stays the node's choice is which
+// signed tip it shows.
 
 #include "ledger/chain/AuthorityTrail.h"
 #include "ledger/chain/ClientVerify.h"
