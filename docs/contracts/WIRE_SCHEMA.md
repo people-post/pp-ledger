@@ -1245,7 +1245,10 @@ A client can know an account without believing the node that tells it (a wallet'
    `verify::transfersTo`, the filter `TRANSFERS_TO` uses.
 5. **The account**: `ACCOUNT_PROOF` (request 2003, payload `uint64 accountId`) answers with the account
    in the state root of the node's tip block — `blockId`, `stateRoot`, whether present, the leaf's fields
-   (`wallet`, the last write's `blockId`, `attachmentHash`) and the path's siblings, the empty subtree's
+   (`wallet`; `lastWriteBlockId`, the block of the account's last whole rewrite: its registration, a
+   renewal, a self-update (record 4), or for genesis a config update (record 3). A program call, miner
+   state, a domain or an account recovery change it in place and leave it as it was, so it does not say
+   when the account last changed; `attachmentHash` follows every change) and the path's siblings, the empty subtree's
    left out (`siblingMask` bit *h*: `siblings` carries height *h*'s, leaf level first). The client
    recomputes the leaf (§ Commitments) and the root along the path, and compares it with that block's
    `stateRoot` (`verify::checkAccountProof`). An absent account's leaf is the empty one: absence is

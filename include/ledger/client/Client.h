@@ -740,7 +740,9 @@ public:
 
   /**
    * An account's leaf in block `blockId`'s state root (AccountStateTree, depth 64): the account's
-   * wallet, last write and attachment hash (what the leaf hashes), or its absence; and the path's
+   * wallet, the block of its last whole rewrite (`lastWriteBlockId`: registration, renewal, self-update, or a
+   * config update for genesis; a program call, miner state, a domain or an account recovery leaves it) and
+   * attachment hash (what the leaf hashes), or its absence; and the path's
    * siblings — those of the empty subtree left out (`siblingMask` bit h set: `siblings` carries
    * height h's, leaf level first).
    */
