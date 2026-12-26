@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +27,57 @@ using namespace pp::ledger;
 namespace {
 
 namespace op = operation;
+
+/**
+ * The test chain's transport with answers rewritten, as a node may give them: its STATUS's signed tip at `tipHeight`
+ * (the signature left as it was), every account proof of block `proofBlock`, and an authority proof asked up to
+ * `tipHeight` answered up to the real tip, so a reader gets past it.
+ */
+class RewritingTransport : public ILedgerTransport {
+public:
+  RewritingTransport(std::unique_ptr<ILedgerTransport> inner, uint64_t tipHeight, uint64_t proofBlock)
+      : inner_(std::move(inner)), tipHeight_(tipHeight), proofBlock_(proofBlock) {}
+
+  Roe<std::string> roundTrip(const std::string& requestBody, std::chrono::milliseconds timeout) override {
+    auto request = utl::binaryUnpack<Client::Request>(requestBody);
+    if (request && request.value().type == Client::T_REQ_AUTHORITY_PROOF &&
+        request.value().payload == utl::binaryPack(tipHeight_)) {
+      Client::Request real = request.value();
+      real.payload = utl::binaryPack(realTip_);
+      return inner_->roundTrip(utl::binaryPack(real), timeout);
+    }
+    auto reply = inner_->roundTrip(requestBody, timeout);
+    if (!reply || !request) {
+      return reply;
+    }
+    auto response = utl::binaryUnpack<Client::Response>(reply.value());
+    if (!response || response.value().errorCode != 0) {
+      return reply;
+    }
+    if (request.value().type == Client::T_REQ_STATUS) {
+      auto meta = utl::binaryUnpack<Meta>(response.value().payload);
+      Client::BeaconState state;
+      if (meta && state.ltsFromMeta(meta.value()) && state.signedTip) {
+        realTip_ = state.signedTip->height;
+        state.signedTip->height = tipHeight_;
+        response.value().payload = utl::binaryPack(state.ltsToMeta());
+      }
+    } else if (request.value().type == Client::T_REQ_ACCOUNT_PROOF) {
+      auto proof = utl::binaryUnpack<Client::AccountProof>(response.value().payload);
+      if (proof) {
+        proof.value().blockId = proofBlock_;
+        response.value().payload = utl::binaryPack(proof.value());
+      }
+    }
+    return utl::binaryPack(response.value());
+  }
+
+private:
+  std::unique_ptr<ILedgerTransport> inner_;
+  uint64_t tipHeight_;
+  uint64_t proofBlock_;
+  uint64_t realTip_{0};
+};
 
 /** A checked tip: the trail to it, the tip, and the blocks from it down to block 0. */
 struct Read {
@@ -295,4 +347,17 @@ TEST_F(ClientCheckedReadsTest, AnAccountIsReadFromThePinnedGenesisHashAndNothing
   std::string other = chain->genesisHash();
   other[0] = static_cast<char>(other[0] ^ 1);
   EXPECT_FALSE(verify::readAccount(client, other, id)) << "another chain's genesis hash";
+}
+
+TEST_F(ClientCheckedReadsTest, ATipHeightAtTheTopOfTheRangeIsRefusedNotWrapped) {
+  transferSealed(500);
+  const uint64_t id = chain->accounts().at(1).id;
+  constexpr uint64_t kTop = std::numeric_limits<uint64_t>::max();
+  for (const uint64_t proofBlock : {kTop, kTop - 1, kTop - 64}) {
+    Client rewritten;
+    rewritten.setTransport(std::make_unique<RewritingTransport>(chain->transport(), kTop, proofBlock));
+    auto read = verify::readAccount(rewritten, chain->genesisHash(), id);
+    ASSERT_FALSE(read) << "a tip at height 2^64-1 with a proof of block " << proofBlock;
+    EXPECT_EQ(read.error().code, chain_err::E_BLOCK_NOT_FOUND) << read.error().message;
+  }
 }

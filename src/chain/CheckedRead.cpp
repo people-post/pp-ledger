@@ -45,13 +45,18 @@ chain_tx::Roe<CheckedAccount> readAccount(Client& client, const std::string& gen
     return refused("The proof is of block " + std::to_string(proof.value().blockId) + ", more than " +
                    std::to_string(mostBlocksBelowTip) + " below the signed tip: ask again");
   }
-  std::vector<Ledger::ChainNode> blocks; // the tip's block down to the proof's
-  for (uint64_t id = tip.height + 1; id-- > proof.value().blockId;) {
+  // The tip's block down to the proof's: counted down from the tip's height, which is the node's word until the tip
+  // is checked, so nothing here may wrap (blockId <= tip.height, held above).
+  std::vector<Ledger::ChainNode> blocks;
+  for (uint64_t id = tip.height;; --id) {
     auto block = client.fetchBlock(id);
     if (!block) {
       return unanswered("Block " + std::to_string(id), block.error().message);
     }
     blocks.push_back(std::move(block.value()));
+    if (id == proof.value().blockId) {
+      break;
+    }
   }
   auto authority = client.fetchAuthorityProof(tip.height);
   if (!authority) {
