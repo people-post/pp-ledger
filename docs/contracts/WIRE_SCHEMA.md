@@ -567,7 +567,8 @@ so proven like a balance ([Account proofs](#account-proofs)): `Wallet.recovery` 
 signed by its keys) may name it while the account has none: `publicKeys` (1–32 distinct ML-DSA-65
 keys), `minSignatures` (1 … their number), `delaySeconds` ≥ half an epoch (`slotDuration ×
 slotsPerEpoch / 2`); never for a system account, never the pending fields
-(`AccountPolicy::validateRecoverySet`). Once it has a set, every update and renewal carries
+(`AccountPolicy::validateRecoverySet`). At creation the opening account signs, not the new account's
+keys: the opener chooses its keys, threshold and set. Once it has a set, every update and renewal carries
 `recovery` unchanged: the account's keys neither change nor remove it.
 
 **`T_ACCOUNT_RECOVERY` (21)** — `TxAccountRecovery`: `walletId`, `fee`, `meta`

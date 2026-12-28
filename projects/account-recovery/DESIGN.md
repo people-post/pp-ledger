@@ -31,7 +31,8 @@ Part of the account's wallet, as its keys are — so in the account's leaf, prov
 | `delaySeconds` | From an announcement to the earliest its keys take over: at least half an epoch (AR008) |
 | `pending` | An announcement waiting: the account's next keys, `applyEpoch`, `announcedAt` (its block) |
 
-**The account's keys name the first set** (`T_NEW_USER`, or their own `T_USER_UPDATE`). After that
+**The first set is named at creation by the opener** (`T_NEW_USER`, signed by the opening account, which
+chooses the new account's keys too), **or later by the account's keys** (their own `T_USER_UPDATE`). After that
 **only the set changes itself** (AR006): the account's keys can neither change nor remove it. Every
 account but genesis may have one — user, issued and the system accounts reserve, registrar, fee and
 recycle (AR009); genesis has the genesis recovery set in the chain authority instead.

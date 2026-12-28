@@ -73,7 +73,11 @@ replaces or removes it. If too many of the set's keys are lost to act, it stays 
 **Superseded by:** [WIRE_SCHEMA.md § Account recovery](../../docs/contracts/WIRE_SCHEMA.md#account-recovery) (normative; this entry keeps the why).
 **Rationale:** An authority above the keys that the keys could replace is no authority: a thief
 would replace it first. The first naming by the keys is safe — whoever holds them controls an account
-without a set already.
+without a set already. At creation it is the opener, not the account's keys, who names the set: the
+opening account signs `T_NEW_USER` and chooses the new account's keys, threshold and set alike. An
+opener can keep a hand on an account it opens for someone else that way (its own key as the set, or
+beside the owner's key), and the chain takes the opening as made (#282): the owner's wallet checks a
+new account before money goes in.
 **Alternatives:** The account's keys propose a new set after a long delay the set may veto (a way out
 when the set's keys are lost; left out until asked for).
 
