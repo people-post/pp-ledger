@@ -283,7 +283,8 @@ jobs:
   # asks for this one instead of each build.
   # GCC 12, as Debian 12 has it, with warnings as errors: the oldest compiler the library is built with. Its standard
   # library is older than the other jobs' and its warnings at -O2 and up differ, so a fault only it sees shows here, not
-  # first where the library is built with it. Not among the jobs `required` waits for.
+  # first where the library is built with it. Informational for now: not among the jobs `required` waits for, so a red
+  # run here does not gate a merge.
   gcc12:
     needs: changes
     if: needs.changes.outputs.build_os != '[]'
