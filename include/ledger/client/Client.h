@@ -893,9 +893,10 @@ public:
   };
 
   /**
-   * One transfer from the account (version 3, AW005): a T_DEFAULT it paid, or a T_NEW_USER it opened
-   * and funded. A transfer from the account to itself is listed among both. What it pays into a
-   * program (a T_PROGRAM_CREATE's funding, a T_PROGRAM_CALL's amount) is not listed.
+   * One transfer from the account (version 3, AW005): a T_DEFAULT it paid another account, or a
+   * T_NEW_USER it opened and funded. A transfer from the account to itself is listed among the
+   * transfers to it only. What it pays into a program (a T_PROGRAM_CREATE's funding, a
+   * T_PROGRAM_CALL's amount) is not listed.
    */
   struct TransferFrom {
     /** Its block, and its record's position in the block: together they name it. */

@@ -55,8 +55,9 @@ chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std:
 std::vector<Client::TransferTo> transfersTo(const Ledger::ChainNode& block, uint64_t accountId);
 
 /**
- * The transfers from `accountId` in `block`: its `T_DEFAULT` records the account pays and its `T_NEW_USER` records the
- * account opens and funds, in record order, each with the block's height and `finalAt` and its record's index. The
+ * The transfers from `accountId` in `block`: its `T_DEFAULT` records the account pays another account and its
+ * `T_NEW_USER` records the account opens and funds, in record order, each with the block's height and `finalAt` and its
+ * record's index. A transfer to the account itself is among transfersTo's only: a record is in one list at most. The
  * filter the node's TRANSFERS_TO request uses for `alsoFrom` (version 3, projects/account-watch AW005). As with
  * transfersTo, read it only from a block checkBlocksUnderTip passed, or a node's own, and what a program's records
  * move is not listed: the funding of a T_PROGRAM_CREATE, the amount of a T_PROGRAM_CALL.

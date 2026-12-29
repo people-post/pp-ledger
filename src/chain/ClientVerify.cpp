@@ -239,7 +239,9 @@ std::vector<Client::TransferFrom> transfersFrom(const Ledger::ChainNode& block, 
     Client::TransferFrom t;
     if (record.type == Ledger::T_DEFAULT) {
       auto tx = utl::binaryUnpack<Ledger::TxDefault>(record.data);
-      if (!tx || tx.value().fromWalletId != accountId) {
+      // A transfer to the account itself (the chain refuses one) is listed among the transfers to it only: a record
+      // is in one list at most, so a page's rows are never more bytes than its blocks.
+      if (!tx || tx.value().fromWalletId != accountId || tx.value().toWalletId == accountId) {
         continue;
       }
       t.tokenId = tx.value().tokenId;

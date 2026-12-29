@@ -91,9 +91,12 @@ reader: nothing they read is ever taken back.
 **Date:** 2026-12-29
 **Status:** Accepted (Hongwei, 2026-12-29)
 **Decision:** `TX_TO_ACCOUNT` version 3 adds `alsoFrom` to the request. With it, the reply lists the transfers from
-the account in the same blocks too (`transfersFrom`): each `T_DEFAULT` the account pays (any token) and each
-`T_NEW_USER` it opens and funds, named by `(height, index)`, with its token, the account paid, amount, fee, `meta` and
-its block's `finalAt`. The bounds, the paging and the `rewound` check are AW001's and AW004's.
+the account in the same blocks too (`transfersFrom`): each `T_DEFAULT` the account pays another account (any token)
+and each `T_NEW_USER` it opens and funds, named by `(height, index)`, with its token, the account paid, amount, fee,
+`meta` and its block's `finalAt`. The bounds, the paging and the `rewound` check are AW001's and AW004's.
+- A record is in one list at most: a transfer from the account to itself (the chain refuses one) is among the
+  transfers to it only. So a block's rows take fewer bytes than the block, and a page, which takes its first block
+  whole, always fits one message.
 - Versions 1 and 2 are unchanged, and a node answers in the request's version. `Client::fetchTransfersTo` sends the
   lowest version that carries what is asked, so a reader that does not ask for the transfers from the account still
   reads from a node built before version 3, and one that does is refused there (and can fall back to the transfers

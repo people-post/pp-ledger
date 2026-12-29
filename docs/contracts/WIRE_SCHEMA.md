@@ -1227,7 +1227,9 @@ index ‖ u16 type ‖ u64 tokenId ‖ u64 toAccountId ‖ u64 amount ‖ u64 fe
 - **From the account** (version 3, `alsoFrom`; AW005): in the same blocks, each `T_DEFAULT` whose `fromWalletId` is
   the account (any token) and each `T_NEW_USER` it opens and funds, in block order, then record order, with the
   account paid (`toAccountId`) and its block's `finalAt`. The bounds and paging are the same: a page's bytes count
-  both lists. A transfer from the account to itself is in both.
+  both lists. A transfer from the account to itself (the chain refuses one) is listed among the transfers to it only:
+  a record is in one list at most, so a block's rows take fewer bytes than the block, and a page whose first block is
+  taken whole fits one message.
 - **Not listed**, in either list: what a program's records move — the funding of a `T_PROGRAM_CREATE`, the amount of
   a `T_PROGRAM_CALL`, what a call's effects pay an account — and the fees of other records. The lists are the
   transfers to the account and from it, not everything that changed its balance.
