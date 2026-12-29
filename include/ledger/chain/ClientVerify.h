@@ -48,7 +48,9 @@ chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std:
  * funding it, in record order, each with the block's height and `finalAt` and its record's index. The same filter
  * the node's TRANSFERS_TO request uses (WIRE_SCHEMA § Transfers to an account), so a client counts what the chain
  * means. Read it only from a block checkBlocksUnderTip passed, or a node's own: a relay's block whose body is
- * unchecked may have a record left out.
+ * unchecked may have a record left out. Not listed, here or in transfersFrom: what a program's records move (the
+ * funding of a T_PROGRAM_CREATE, the amount of a T_PROGRAM_CALL, what a call's effects pay an account) and the fees of
+ * other records.
  */
 std::vector<Client::TransferTo> transfersTo(const Ledger::ChainNode& block, uint64_t accountId);
 
@@ -56,7 +58,8 @@ std::vector<Client::TransferTo> transfersTo(const Ledger::ChainNode& block, uint
  * The transfers from `accountId` in `block`: its `T_DEFAULT` records the account pays and its `T_NEW_USER` records the
  * account opens and funds, in record order, each with the block's height and `finalAt` and its record's index. The
  * filter the node's TRANSFERS_TO request uses for `alsoFrom` (version 3, projects/account-watch AW005). As with
- * transfersTo, read it only from a block checkBlocksUnderTip passed, or a node's own.
+ * transfersTo, read it only from a block checkBlocksUnderTip passed, or a node's own, and what a program's records
+ * move is not listed: the funding of a T_PROGRAM_CREATE, the amount of a T_PROGRAM_CALL.
  */
 std::vector<Client::TransferFrom> transfersFrom(const Ledger::ChainNode& block, uint64_t accountId);
 

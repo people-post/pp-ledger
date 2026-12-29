@@ -1228,6 +1228,9 @@ index ‖ u16 type ‖ u64 tokenId ‖ u64 toAccountId ‖ u64 amount ‖ u64 fe
   the account (any token) and each `T_NEW_USER` it opens and funds, in block order, then record order, with the
   account paid (`toAccountId`) and its block's `finalAt`. The bounds and paging are the same: a page's bytes count
   both lists. A transfer from the account to itself is in both.
+- **Not listed**, in either list: what a program's records move — the funding of a `T_PROGRAM_CREATE`, the amount of
+  a `T_PROGRAM_CALL`, what a call's effects pay an account — and the fees of other records. The lists are the
+  transfers to the account and from it, not everything that changed its balance.
 - **Refused** for a block the node does not hold (before its first, or above its tip), and for `afterHash` with
   `fromHeight` 0.
 

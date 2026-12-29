@@ -132,8 +132,11 @@ gone. The same transfer sent again can come back in another block with a later `
 **`alsoFrom=1`** (projects/account-watch AW005) adds `transfersFrom`: the transfers from account `id` in the same
 blocks, `{height, index, type, tokenId, to, amount, fee, meta, finalAt, final}`, each `T_DEFAULT` it pays (any token)
 and each `T_NEW_USER` it opens and funds. It is for showing an account's own history; a service counting what it was
-paid reads `transfers` only. A relay node built before this refuses it (`502`); a pp-http built before this ignores
-`alsoFrom`, and its reply has no `transfersFrom`: read a missing list as not asked, never as none.
+paid reads `transfers` only. Neither list has what a program's records move (the funding of a `T_PROGRAM_CREATE`, the
+amount of a `T_PROGRAM_CALL`, what a call's effects pay an account) or the fees of other records: they are the
+transfers to the account and from it, not everything that changed its balance. A relay node built before this
+refuses it (`502`); a pp-http built before this ignores `alsoFrom`, and its reply has no `transfersFrom`: read a
+missing list as not asked, never as none.
 
 ## Compatibility
 

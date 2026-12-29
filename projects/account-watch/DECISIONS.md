@@ -103,8 +103,11 @@ its block's `finalAt`. The bounds, the paging and the `rewound` check are AW001'
 - A client checks a listed transfer from the account as one to it: `verify::checkTransferFrom`, with the filter the
   node uses (`verify::transfersFrom`).
 - pp-http takes `alsoFrom=1` and adds `transfersFrom`; `pp-client transfers-to --also-from`.
+- **Not listed**, in either list: what a program's records move — the funding of a `T_PROGRAM_CREATE`, the amount of
+  a `T_PROGRAM_CALL`, what a call's effects pay an account — and the fees of other records. The two lists are the
+  transfers to the account and from it, not everything that changed its balance.
 
-**Rationale:** A wallet shows an account's history: what came in and what went out, each line proven in its block
+**Rationale:** A wallet shows an account's history: the transfers to it and from it, each line proven in its block
 under a tip it checked. The transfers to the account are listed already; the transfers from it come from the same
 blocks, read by the same scan, so the read adds no state, no format on the chain and no second request. An opt-in
 keeps every other reader's reply as it was.
@@ -115,4 +118,7 @@ keeps every other reader's reply as it was.
 - The wallet's own record of what it sent: it misses what another wallet sent from the same account.
 - Every record that changes the account (a key update, a renewal): those are not transfers, and a renewal is no record
   at all. Left out; the history says it lists transfers.
+- Program rows, both directions: a payment into a program account (a creation's funding, a call's amount) and what
+  a call's effects pay an account (per token, signed, several accounts a record). One side alone would show a
+  deposit leaving and never its withdrawal coming back. Left for a later version, with a design of its own.
 
