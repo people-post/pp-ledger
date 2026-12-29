@@ -1185,21 +1185,24 @@ before the node's first (a node started at a checkpoint).
 
 ## Transfers to an account
 
-`TX_TO_ACCOUNT` (request 3006; `pp-client transfers-to --account A --from H [--after HASH] [--through-tip]`; pp-http
-`/api/chain/accounts/{id}/transfers`, [SERVICE_API.md](SERVICE_API.md); projects/account-watch AW001, AW004) reads
-the transfers to one account in **final** blocks, from a height on, for a service that counts what it was paid — or,
-asked to (version 2), up to the tip, each with when its block is final.
+`TX_TO_ACCOUNT` (request 3006; `pp-client transfers-to --account A --from H [--after HASH] [--through-tip]
+[--also-from]`; pp-http `/api/chain/accounts/{id}/transfers`, [SERVICE_API.md](SERVICE_API.md); projects/account-watch
+AW001, AW004, AW005) reads the transfers to one account in **final** blocks, from a height on, for a service that
+counts what it was paid — or, asked to (version 2), up to the tip, each with when its block is final; and, asked to
+(version 3), the transfers from the account in the same blocks, for a wallet that shows the account's history.
 
-Request (`Client::TransfersToRequest`, binary-packed): `u32 version (1 or 2) ‖ u64 accountId ‖ u64 fromHeight ‖ Bytes
-afterHash`, and in version 2 `‖ bool throughTip`. `afterHash` is the 32-byte hash of block `fromHeight - 1` as the
-reader holds it, or empty (a first read, no check). Another version is refused; `Client::fetchTransfersTo` sends
-version 1 unless `throughTip` is set.
+Request (`Client::TransfersToRequest`, binary-packed): `u32 version (1, 2 or 3) ‖ u64 accountId ‖ u64 fromHeight ‖
+Bytes afterHash`, in version 2 and above `‖ bool throughTip`, and in version 3 `‖ bool alsoFrom`. `afterHash` is the
+32-byte hash of block `fromHeight - 1` as the reader holds it, or empty (a first read, no check). Another version is
+refused; `Client::fetchTransfersTo` sends version 3 when `alsoFrom` is set, else 2 when `throughTip` is, else 1.
 
 Reply (`Client::TransfersToResponse`), in the request's version: `u32 version ‖ Str networkId ‖ Bytes genesisHash ‖
 bool hasFinalized ‖ u64 finalizedHeight ‖ bool rewound ‖ transfers ‖ u64 nextHeight ‖ Bytes lastHash`, each transfer
 `u64 height ‖ u64 index ‖ u16 type ‖ u64 tokenId ‖ u64 fromAccountId ‖ u64 amount ‖ u64 fee ‖ Bytes meta`; in version
-2 then `‖ i64[] finalAt`, one a transfer in their order (a reply with another count is malformed): its block's
-`finalAt`, the Unix second from which it is final.
+2 and above then `‖ i64[] finalAt`, one a transfer in their order (a reply with another count is malformed): its
+block's `finalAt`, the Unix second from which it is final. In version 3 then `‖ transfersFrom`, each `u64 height ‖ u64
+index ‖ u16 type ‖ u64 tokenId ‖ u64 toAccountId ‖ u64 amount ‖ u64 fee ‖ Bytes meta ‖ i64 finalAt` (empty unless
+`alsoFrom` was asked).
 
 - **Which records:** a `T_DEFAULT` whose `toWalletId` is the account (any token), and the `T_NEW_USER` that opened it,
   in block order, then record order. `(height, index)` names a transfer: `index` is the record's position in its
@@ -1221,6 +1224,10 @@ bool hasFinalized ‖ u64 finalizedHeight ‖ bool rewound ‖ transfers ‖ u64
   Rewind](BEACON_AUTHORITY.md#rewind)): a reader keeps this cursor apart from the final one and, on `rewound`, reads
   the tail again from the final one. A transfer it no longer lists is gone; the same transfer sent again can come
   back in another block, with a later `finalAt`.
+- **From the account** (version 3, `alsoFrom`; AW005): in the same blocks, each `T_DEFAULT` whose `fromWalletId` is
+  the account (any token) and each `T_NEW_USER` it opens and funds, in block order, then record order, with the
+  account paid (`toAccountId`) and its block's `finalAt`. The bounds and paging are the same: a page's bytes count
+  both lists. A transfer from the account to itself is in both.
 - **Refused** for a block the node does not hold (before its first, or above its tip), and for `afterHash` with
   `fromHeight` 0.
 
@@ -1243,7 +1250,7 @@ A client can know an account without believing the node that tells it (a wallet'
    header only, so a node could otherwise serve a true header with a record left out
    (`verify::checkBlocksUnderTip`). Neither `committee` nor `producerSignatures` is covered: a client
    reads neither from a node's block. The transfers to an account in a checked block are
-   `verify::transfersTo`, the filter `TRANSFERS_TO` uses.
+   `verify::transfersTo`, the filter `TRANSFERS_TO` uses; those from it, `verify::transfersFrom`.
 5. **The account**: `ACCOUNT_PROOF` (request 2003, payload `uint64 accountId`) answers with the account
    in the state root of the node's tip block — `blockId`, `stateRoot`, whether present, the leaf's fields
    (`wallet`; `lastWriteBlockId`, the block of the account's last whole rewrite: its registration, a
@@ -1266,8 +1273,8 @@ A transfer listed by `TX_TO_ACCOUNT` is the node's word until it is checked. `ve
 finds it in a block under a checked tip: its type, token, sender, amount, fee and meta, and its
 `finalAt` when the listing gives one. It is final when that block's `finalAt` is at or before the
 tip block's slot start. Given `STATUS.signedFinal`, the run goes down from the block the statement
-names, and a transfer at or below that block is final (FN010). What a listing leaves out stays the
-node's choice.
+names, and a transfer at or below that block is final (FN010). `verify::checkTransferFrom` checks one
+listed among `transfersFrom` the same way (AW005). What a listing leaves out stays the node's choice.
 
 A node refuses `ACCOUNT_PROOF` while its account state is ahead of its tip (a block being sealed); a
 proof above the latest signed tip waits for the next one. `pp-client verified-account ID

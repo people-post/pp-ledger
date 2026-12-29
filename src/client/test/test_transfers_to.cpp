@@ -1,5 +1,6 @@
-// TX_TO_ACCOUNT on the wire (projects/account-watch AW001, AW004): version 1 is as it was; version 2
-// adds the request's throughTip and, after the rows, each transfer's finalAt.
+// TX_TO_ACCOUNT on the wire (projects/account-watch AW001, AW004, AW005): version 1 is as it was; version 2
+// adds the request's throughTip and, after the rows, each transfer's finalAt; version 3 the request's alsoFrom
+// and, after those, the transfers from the account.
 #include "ledger/client/Client.h"
 #include "ledger/client/InProcessLedgerTransport.h"
 #include "ledger/common/BinaryPack.hpp"
@@ -31,6 +32,17 @@ Client::TransfersToResponse page(uint32_t version) {
     t.meta = "pp-pay/1:AAECAwQFBgcICQoLDA0ODw";
     t.finalAt = version >= 2 ? static_cast<int64_t>(1'800'000'000 + height) : 0;
     p.transfers.push_back(t);
+  }
+  if (version >= 3) {
+    Client::TransferFrom f;
+    f.height = 5;
+    f.index = 0;
+    f.type = Ledger::T_NEW_USER;
+    f.toAccountId = 77;
+    f.amount = 90;
+    f.fee = 1;
+    f.finalAt = 1'800'000'005;
+    p.transfersFrom.push_back(f);
   }
   p.nextHeight = 7;
   p.lastHash = std::string(32, 'h');
@@ -69,6 +81,34 @@ TEST(TransfersToWireTest, VersionOneIsAsItWasAndVersionTwoAddsTheFinalTimes) {
   auto tip = utl::binaryUnpack<Client::TransfersToRequest>(utl::binaryPack(request));
   ASSERT_TRUE(tip);
   EXPECT_TRUE(tip.value().throughTip);
+}
+
+TEST(TransfersToWireTest, VersionThreeAddsTheTransfersFromTheAccountAfterTheFinalTimes) {
+  const std::string v2 = utl::binaryPack(page(2));
+  auto three = page(3);
+  three.transfersFrom.clear();
+  const std::string v3empty = utl::binaryPack(three);
+  EXPECT_EQ(v3empty.size(), v2.size() + 8) << "an empty list after the final times";
+  EXPECT_EQ(v3empty.substr(4, v2.size() - 4), v2.substr(4)) << "version 2's bytes before it";
+
+  auto back = utl::binaryUnpack<Client::TransfersToResponse>(utl::binaryPack(page(3)));
+  ASSERT_TRUE(back) << back.error().message;
+  ASSERT_EQ(back.value().transfersFrom.size(), 1u);
+  EXPECT_EQ(back.value().transfersFrom[0].toAccountId, 77u);
+  EXPECT_EQ(back.value().transfersFrom[0].finalAt, 1'800'000'005);
+  EXPECT_EQ(back.value().transfers.at(1).finalAt, 1'800'000'006) << "the final times as in version 2";
+
+  Client::TransfersToRequest request;
+  request.accountId = 9;
+  request.alsoFrom = true;
+  request.version = 2;
+  auto old = utl::binaryUnpack<Client::TransfersToRequest>(utl::binaryPack(request));
+  ASSERT_TRUE(old);
+  EXPECT_FALSE(old.value().alsoFrom) << "not on the wire in version 2";
+  request.version = 3;
+  auto from = utl::binaryUnpack<Client::TransfersToRequest>(utl::binaryPack(request));
+  ASSERT_TRUE(from);
+  EXPECT_TRUE(from.value().alsoFrom);
 }
 
 /** A node that answers every request with `reply`, keeping the requests' payloads. */
@@ -116,6 +156,36 @@ TEST(TransfersToWireTest, AFinalOnlyReaderSendsVersionOneAndTheTailVersionTwo) {
   unknown.transfers.at(0).finalAt = 0;
   node.reply = answer(unknown);
   EXPECT_FALSE(client.fetchTransfersTo(request)) << "a transfer without its block's final time";
+}
+
+TEST(TransfersToWireTest, OnlyAReaderOfTheTransfersFromTheAccountSendsVersionThree) {
+  OneReplyNode node;
+  node.reply = answer(page(2));
+  Client client;
+  client.setTransport(node.transport());
+  Client::TransfersToRequest request;
+  request.accountId = 9;
+  request.throughTip = true;
+  ASSERT_TRUE(client.fetchTransfersTo(request));
+  EXPECT_EQ(utl::binaryUnpack<Client::TransfersToRequest>(node.payloads.at(0)).value().version, 2u)
+      << "the tail alone is still version 2";
+
+  request.alsoFrom = true;
+  EXPECT_FALSE(client.fetchTransfersTo(request)) << "a version 2 answer to a version 3 request";
+  EXPECT_EQ(utl::binaryUnpack<Client::TransfersToRequest>(node.payloads.at(1)).value().version, 3u);
+
+  request.throughTip = false;
+  node.reply = answer(page(3));
+  auto both = client.fetchTransfersTo(request);
+  ASSERT_TRUE(both) << both.error().message;
+  EXPECT_EQ(utl::binaryUnpack<Client::TransfersToRequest>(node.payloads.at(2)).value().version, 3u)
+      << "version 3 for the transfers from it, final blocks only";
+  EXPECT_EQ(both.value().transfersFrom.size(), 1u);
+
+  auto unknown = page(3);
+  unknown.transfersFrom.at(0).finalAt = 0;
+  node.reply = answer(unknown);
+  EXPECT_FALSE(client.fetchTransfersTo(request)) << "a transfer from it without its block's final time";
 }
 
 } // namespace

@@ -393,7 +393,8 @@ public:
   /**
    * Transfers to `request.accountId` in final blocks from `request.fromHeight` on, at most
    * Client::kMaxTransfersToBlocks blocks and a block's worth of bytes (projects/account-watch AW001);
-   * with `request.throughTip` (version 2, AW004) up to the tip, each with its block's finalAt. The
+   * with `request.throughTip` (version 2, AW004) up to the tip, each with its block's finalAt; with
+   * `request.alsoFrom` (version 3, AW005) the transfers from the account in the same blocks too. The
    * reply is in the request's version.
    */
   Roe<Client::TransfersToResponse> transfersTo(const Client::TransfersToRequest& request) const;

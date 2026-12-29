@@ -2851,6 +2851,55 @@ TEST_F(ChainComposeTest, TransfersToAnAccountComeFromFinalBlocks) {
   producer.setClockOverride(std::nullopt);
 }
 
+// AW005: with alsoFrom (version 3), the transfers from the account in the same blocks too; a version 2 read lists
+// none, and a read for the account paid lists the same transfer among those to it.
+TEST_F(ChainComposeTest, TransfersFromAnAccountComeBesideThoseToIt) {
+  auto& producer = harness_.producer;
+  const Ledger::ChainNode block1 =
+      makeNextBlockAtSlot(producer, harness_.genesis, 1, {makeReserveTransfer(harness_, 100, 1)});
+  ASSERT_TRUE(producer.addBlock(block1).isOk());
+  const Ledger::ChainNode block2 = makeNextBlockAtSlot(producer, block1, 5, {makeReserveTransfer(harness_, 7, 2)});
+  ASSERT_TRUE(producer.addBlock(block2).isOk());
+  producer.setClockOverride(block2.block.finalAt);
+
+  auto read = [&](uint64_t account, uint32_t version) {
+    Client::TransfersToRequest request;
+    request.version = version;
+    request.accountId = account;
+    request.alsoFrom = true;
+    auto page = producer.transfersTo(request);
+    EXPECT_TRUE(page.isOk()) << (page.isOk() ? "" : page.error().message);
+    return page.isOk() ? page.value() : Client::TransfersToResponse{};
+  };
+  auto paid = read(AccountBuffer::ID_RESERVE, 3);
+  EXPECT_EQ(paid.version, 3u);
+  std::vector<Client::TransferFrom> out;
+  for (const auto& t : paid.transfersFrom) {
+    if (t.type == Ledger::T_DEFAULT && t.toAccountId == AccountBuffer::ID_FEE) {
+      out.push_back(t);
+    }
+  }
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_EQ(out[0].height, 1u);
+  EXPECT_EQ(out[0].amount, 100u);
+  EXPECT_EQ(out[0].fee, 1u);
+  EXPECT_EQ(out[0].finalAt, block1.block.finalAt);
+  auto named = utl::binaryUnpack<Ledger::TxDefault>(block1.block.records.at(out[0].index).data);
+  ASSERT_TRUE(named.isOk());
+  EXPECT_EQ(named.value().fromWalletId, AccountBuffer::ID_RESERVE) << "the record it names";
+  EXPECT_EQ(out[1].height, 2u);
+  EXPECT_EQ(out[1].amount, 7u);
+  EXPECT_EQ(paid.nextHeight, 3u);
+
+  EXPECT_TRUE(read(AccountBuffer::ID_RESERVE, 2).transfersFrom.empty()) << "version 2 lists none";
+  auto toFee = read(AccountBuffer::ID_FEE, 3);
+  EXPECT_TRUE(std::none_of(toFee.transfersFrom.begin(), toFee.transfersFrom.end(), [](const Client::TransferFrom& t) {
+    return t.toAccountId == AccountBuffer::ID_FEE;
+  })) << "the fee account paid none of them";
+  EXPECT_GE(toFee.transfers.size(), 2u) << "listed among the transfers to it";
+  producer.setClockOverride(std::nullopt);
+}
+
 // AW004: through the tip, each transfer carries when its block is final; a block 2 the node no longer
 // holds (dropped by a rewind before it was final; here, the peer's other block 2) shows as `rewound` to
 // the tail's cursor, and the tail read again from the final cursor no longer lists it. A version 1 read

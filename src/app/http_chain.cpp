@@ -203,7 +203,7 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
   });
 
   // Transfers to an account in final blocks from a height on (projects/account-watch AW002), or up to the tip with
-  // throughTip=1 (AW004): one page.
+  // throughTip=1 (AW004), with the transfers from it too with alsoFrom=1 (AW005): one page.
   svr.Get(R"(/api/chain/accounts/(\d+)/transfers)", [&node](const httplib::Request& req, httplib::Response& res) {
     auto id = parseU64(req.matches[1]);
     auto from = parseU64(req.get_param_value("from"));
@@ -211,6 +211,10 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     const std::string tip = req.get_param_value("throughTip");
     if (!tip.empty() && tip != "0" && tip != "1") {
       return sendError(res, 400, "throughTip: 0 or 1");
+    }
+    const std::string alsoFrom = req.get_param_value("alsoFrom");
+    if (!alsoFrom.empty() && alsoFrom != "0" && alsoFrom != "1") {
+      return sendError(res, 400, "alsoFrom: 0 or 1");
     }
     std::string afterRaw;
     if (!after.empty()) {
@@ -228,6 +232,7 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     request.fromHeight = *from;
     request.afterHash = afterRaw;
     request.throughTip = tip == "1";
+    request.alsoFrom = alsoFrom == "1";
     std::lock_guard lock(calls);
     auto page = node.fetchTransfersTo(request);
     if (!page) {
@@ -257,6 +262,24 @@ void registerChainRoutes(httplib::Server& svr, pp::ledger::Client& node) {
     o.set("finalizedHeight", p.hasFinalized ? Value(dec(p.finalizedHeight)) : Value(pp::common::Null{}));
     o.set("rewound", p.rewound);
     o.set("transfers", pp::common::makeArray(std::move(transfers)));
+    if (request.alsoFrom) {
+      std::vector<Value> paid;
+      for (const auto& t : p.transfersFrom) {
+        Object f;
+        f.set("height", dec(t.height));
+        f.set("index", dec(t.index));
+        f.set("type", std::string(t.type == pp::ledger::Ledger::T_NEW_USER ? "new-account" : "transfer"));
+        f.set("tokenId", dec(t.tokenId));
+        f.set("to", dec(t.toAccountId));
+        f.set("amount", dec(t.amount));
+        f.set("fee", dec(t.fee));
+        f.set("meta", hex(t.meta));
+        f.set("finalAt", dec(t.finalAt));
+        f.set("final", p.hasFinalized && t.height <= p.finalizedHeight);
+        paid.emplace_back(std::make_shared<Object>(f));
+      }
+      o.set("transfersFrom", pp::common::makeArray(std::move(paid)));
+    }
     o.set("nextHeight", dec(p.nextHeight));
     o.set("lastHash", p.lastHash.empty() ? Value(pp::common::Null{}) : Value(hex(p.lastHash)));
     sendJson(res, o);

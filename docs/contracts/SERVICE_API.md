@@ -98,7 +98,7 @@ above, read first.
 
 `{id, balances: {tokenId: amount}}` in the relay's tip state.
 
-### `GET /api/chain/accounts/{id}/transfers?from={height}&after={hash}&throughTip={0|1}`
+### `GET /api/chain/accounts/{id}/transfers?from={height}&after={hash}&throughTip={0|1}&alsoFrom={0|1}`
 
 The transfers to account `id` in **final** blocks from `from` on: what a service reads to count what it was paid
 ([WIRE_SCHEMA.md § Transfers to an account](WIRE_SCHEMA.md#transfers-to-an-account)). One page of at most 1,000
@@ -128,6 +128,12 @@ block above `finalizedHeight` can still be dropped: keep this cursor apart from 
 from the final one, and on `rewound` read the tail again from the final cursor — a transfer it no longer lists is
 gone. The same transfer sent again can come back in another block with a later `finalAt`: key on its `meta`, not on
 `(height, index)`. A relay built before this answers `502` to it.
+
+**`alsoFrom=1`** (projects/account-watch AW005) adds `transfersFrom`: the transfers from account `id` in the same
+blocks, `{height, index, type, tokenId, to, amount, fee, meta, finalAt, final}`, each `T_DEFAULT` it pays (any token)
+and each `T_NEW_USER` it opens and funds. It is for showing an account's own history; a service counting what it was
+paid reads `transfers` only. A relay node built before this refuses it (`502`); a pp-http built before this ignores
+`alsoFrom`, and its reply has no `transfersFrom`: read a missing list as not asked, never as none.
 
 ## Compatibility
 

@@ -1,5 +1,6 @@
 // Reads a client checks itself, on the test chain: an account's attachment held to its proof (verify::checkAttachment),
-// when a checked tip is (verify::tipTime), a listed transfer checked against the chain (verify::checkTransfer), and
+// when a checked tip is (verify::tipTime), a listed transfer checked against the chain (verify::checkTransfer, and
+// verify::checkTransferFrom for one from an account), and
 // the whole account read from a pinned genesis hash (verify::readAccount).
 
 #include "ledger/chain/CheckedRead.h"
@@ -324,6 +325,75 @@ TEST_F(ClientCheckedReadsTest, WithTheBeaconsStatementATransferAtOrBelowTheNamed
   auto notYet = verify::checkTransfer(r2->trail, r2->tip, *r2->signedFinal, r2->downTo(aboveRow.height), aboveRow, to);
   ASSERT_FALSE(notYet);
   EXPECT_NE(notYet.error().message.find("above the final block"), std::string::npos) << notYet.error().message;
+}
+
+// AW005: the transfers from an account, listed beside those to it (version 3), checked as those to it are.
+TEST_F(ClientCheckedReadsTest, ATransferFromAnAccountIsCheckedAsOneToItIs) {
+  const Ledger::ChainNode block = transferSealed(500);
+  const uint64_t payer = chain->accounts().at(0).id;
+  const uint64_t payee = chain->accounts().at(1).id;
+  Client::TransfersToRequest request;
+  request.accountId = payer;
+  request.fromHeight = block.block.index;
+  request.throughTip = true;
+  request.alsoFrom = true;
+  auto reply = client.fetchTransfersTo(request);
+  ASSERT_TRUE(reply) << reply.error().message;
+  EXPECT_EQ(reply.value().version, 3u);
+  EXPECT_TRUE(reply.value().transfers.empty()) << "nothing paid to the payer";
+  ASSERT_EQ(reply.value().transfersFrom.size(), 1u);
+  const Client::TransferFrom row = reply.value().transfersFrom.front();
+  EXPECT_EQ(row.height, block.block.index);
+  EXPECT_EQ(row.toAccountId, payee);
+  EXPECT_EQ(row.amount, 500u);
+  EXPECT_EQ(row.finalAt, block.block.finalAt);
+  request.accountId = payee;
+  auto other = client.fetchTransfersTo(request);
+  ASSERT_TRUE(other) << other.error().message;
+  EXPECT_EQ(other.value().transfers.size(), 1u) << "to the payee";
+  EXPECT_TRUE(other.value().transfersFrom.empty()) << "the payee paid nothing";
+
+  auto r = read();
+  ASSERT_TRUE(r);
+  auto checked = verify::checkTransferFrom(r->trail, r->tip, r->downTo(row.height), row, payer);
+  ASSERT_TRUE(checked) << checked.error().message;
+  EXPECT_EQ(checked.value().transfer.toAccountId, payee);
+  EXPECT_FALSE(checked.value().final) << "in a block, not final under this tip";
+
+  Client::TransferFrom more = row;
+  more.amount = 5'000;
+  EXPECT_FALSE(verify::checkTransferFrom(r->trail, r->tip, r->downTo(row.height), more, payer)) << "another amount";
+  Client::TransferFrom elsewhere = row;
+  elsewhere.toAccountId = payer;
+  EXPECT_FALSE(verify::checkTransferFrom(r->trail, r->tip, r->downTo(row.height), elsewhere, payer))
+      << "to another account";
+  Client::TransferFrom later = row;
+  later.finalAt += 1;
+  EXPECT_FALSE(verify::checkTransferFrom(r->trail, r->tip, r->downTo(row.height), later, payer)) << "another finalAt";
+  EXPECT_FALSE(verify::checkTransferFrom(r->trail, r->tip, r->downTo(row.height), row, payee))
+      << "from another account";
+  auto emptied = r->downTo(row.height);
+  emptied.back().block.records.clear();
+  EXPECT_FALSE(verify::checkTransferFrom(r->trail, r->tip, emptied, row, payer))
+      << "its block's records not the committed";
+
+  ASSERT_TRUE(chain->finalize());
+  ASSERT_TRUE(chain->advance(7));
+  transferSealed(600);
+  auto r2 = read();
+  ASSERT_TRUE(r2 && r2->signedFinal);
+  auto now = verify::checkTransferFrom(r2->trail, r2->tip, r2->downTo(row.height), row, payer);
+  ASSERT_TRUE(now) << now.error().message;
+  EXPECT_TRUE(now.value().final);
+  auto named = verify::finalOfTip(r2->trail, r2->tip, *r2->signedFinal);
+  ASSERT_TRUE(named && named.value());
+  ASSERT_GE(named.value()->height, row.height);
+  auto stated = verify::checkTransferFrom(r2->trail, r2->tip, *r2->signedFinal,
+                                          r2->from(named.value()->height, row.height), row, payer);
+  ASSERT_TRUE(stated) << stated.error().message;
+  EXPECT_TRUE(stated.value().final);
+  EXPECT_FALSE(verify::checkTransferFrom(r2->trail, r2->tip, *r2->signedFinal, r2->downTo(row.height), row, payer))
+      << "the run must start at the named block, not the tip";
 }
 
 TEST_F(ClientCheckedReadsTest, AnAccountIsReadFromThePinnedGenesisHashAndNothingElse) {

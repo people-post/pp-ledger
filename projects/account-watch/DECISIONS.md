@@ -4,7 +4,9 @@
 
 **Date:** 2026-12-16
 **Status:** Accepted (Hongwei, 2026-12-16); amended by [AW004](#aw004--the-tail-past-the-final-height-opt-in-with-each-blocks-final-time)
-(final blocks stay the default; a reader may ask for the blocks above too)
+(final blocks stay the default; a reader may ask for the blocks above too) and
+[AW005](#aw005--the-transfers-from-the-account-too-opt-in-for-an-accounts-own-history) (the transfers from the account
+too, when asked)
 **Decision:** A ledger request, `TX_TO_ACCOUNT` (3006), served by every node on the low-priority lane: transfers to
 one account in final blocks from a height on, at most 1,000 blocks and a block's worth of bytes a reply, whole blocks
 ([WIRE_SCHEMA.md § Transfers to an account](../../docs/contracts/WIRE_SCHEMA.md#transfers-to-an-account)).
@@ -83,3 +85,34 @@ reader: nothing they read is ever taken back.
 - Every reply with the tail: every reader would then carry the rewind logic (AW001's reason).
 - Only the final height and the tip's final time, no time a transfer: the reader would read each block's header to
   learn when its transfer is final.
+
+## AW005 — The transfers from the account too: opt-in, for an account's own history
+
+**Date:** 2026-12-29
+**Status:** Accepted (Hongwei, 2026-12-29)
+**Decision:** `TX_TO_ACCOUNT` version 3 adds `alsoFrom` to the request. With it, the reply lists the transfers from
+the account in the same blocks too (`transfersFrom`): each `T_DEFAULT` the account pays (any token) and each
+`T_NEW_USER` it opens and funds, named by `(height, index)`, with its token, the account paid, amount, fee, `meta` and
+its block's `finalAt`. The bounds, the paging and the `rewound` check are AW001's and AW004's.
+- Versions 1 and 2 are unchanged, and a node answers in the request's version. `Client::fetchTransfersTo` sends the
+  lowest version that carries what is asked, so a reader that does not ask for the transfers from the account still
+  reads from a node built before version 3, and one that does is refused there (and can fall back to the transfers
+  to it).
+- On the wire the version 2 reply is unchanged; version 3 appends the list of transfers from the account after the
+  final times ([WIRE_SCHEMA.md § Transfers to an account](../../docs/contracts/WIRE_SCHEMA.md#transfers-to-an-account)).
+- A client checks a listed transfer from the account as one to it: `verify::checkTransferFrom`, with the filter the
+  node uses (`verify::transfersFrom`).
+- pp-http takes `alsoFrom=1` and adds `transfersFrom`; `pp-client transfers-to --also-from`.
+
+**Rationale:** A wallet shows an account's history: what came in and what went out, each line proven in its block
+under a tip it checked. The transfers to the account are listed already; the transfers from it come from the same
+blocks, read by the same scan, so the read adds no state, no format on the chain and no second request. An opt-in
+keeps every other reader's reply as it was.
+**Alternatives:**
+- A second request for the transfers from an account: the same scan twice, with its own paging and `rewound` check.
+- `TX_GET_BY_WALLET`: it names no block or index for a record, so nothing it lists can be checked, and it pages 32
+  blocks a request.
+- The wallet's own record of what it sent: it misses what another wallet sent from the same account.
+- Every record that changes the account (a key update, a renewal): those are not transfers, and a renewal is no record
+  at all. Left out; the history says it lists transfers.
+

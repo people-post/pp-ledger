@@ -826,12 +826,13 @@ public:
   };
 
   /**
-   * T_REQ_TX_TO_ACCOUNT (account-watch AW001). Version 2 (AW004) adds `throughTip`; a node answers in
-   * the request's version, and fetchTransfersTo sends version 1 unless `throughTip` is set, so a
-   * final-only reader still reads from a node before version 2.
+   * T_REQ_TX_TO_ACCOUNT (account-watch AW001). Version 2 (AW004) adds `throughTip`, version 3 (AW005)
+   * `alsoFrom`; a node answers in the request's version, and fetchTransfersTo sends the lowest version
+   * that carries what is asked, so a reader still reads from a node built before the version it does
+   * not need.
    */
   struct TransfersToRequest {
-    static constexpr const uint32_t VERSION = 2;
+    static constexpr const uint32_t VERSION = 3;
 
     uint32_t version{VERSION};
     uint64_t accountId{0};
@@ -847,12 +848,20 @@ public:
      * Blocks above the final height may still be dropped by a rewind (AW004).
      */
     bool throughTip{false};
+    /**
+     * Version 3: list the transfers from the account too (`TransfersToResponse::transfersFrom`), for a
+     * reader that shows an account's own history (AW005).
+     */
+    bool alsoFrom{false};
 
     template <typename Archive>
     void serialize(Archive& ar) {
       ar & version & accountId & fromHeight & afterHash;
       if (version >= 2) {
         ar & throughTip;
+      }
+      if (version >= 3) {
+        ar & alsoFrom;
       }
     }
   };
@@ -883,8 +892,35 @@ public:
     }
   };
 
+  /**
+   * One transfer from the account (version 3, AW005): a T_DEFAULT it paid, or a T_NEW_USER it opened
+   * and funded. A transfer from the account to itself is listed among both.
+   */
+  struct TransferFrom {
+    /** Its block, and its record's position in the block: together they name it. */
+    uint64_t height{0};
+    uint64_t index{0};
+    /** Ledger::T_DEFAULT or Ledger::T_NEW_USER. */
+    uint16_t type{0};
+    uint64_t tokenId{0};
+    /** The account paid, or the one opened. */
+    uint64_t toAccountId{0};
+    uint64_t amount{0};
+    /** Paid by the account, in the native token. */
+    uint64_t fee{0};
+    /** The transfer's `meta`, as signed. */
+    std::string meta;
+    /** Unix seconds from which its block is final (the header's `finalAt`). */
+    int64_t finalAt{0};
+
+    template <typename Archive>
+    void serialize(Archive& ar) {
+      ar & height & index & type & tokenId & toAccountId & amount & fee & meta & finalAt;
+    }
+  };
+
   struct TransfersToResponse {
-    static constexpr const uint32_t VERSION = 2;
+    static constexpr const uint32_t VERSION = 3;
 
     uint32_t version{VERSION};
     /** The chain the node follows: its network id and block 0's hash (32 raw bytes; empty when not held). */
@@ -897,6 +933,11 @@ public:
     bool rewound{false};
     /** In block order, then record order. */
     std::vector<TransferTo> transfers;
+    /**
+     * Version 3, asked with `alsoFrom`: the transfers from the account in the same blocks, in block
+     * order, then record order (empty when not asked). On the wire after the final times.
+     */
+    std::vector<TransferFrom> transfersFrom;
     /** The next block to read: past the last one read (fromHeight when none was). */
     uint64_t nextHeight{0};
     /** The hash of block nextHeight - 1 (empty when nextHeight is 0): the next request's afterHash. */
@@ -921,6 +962,9 @@ public:
         } else {
           finalAtsMismatch = true;
         }
+      }
+      if (version >= 3) {
+        ar & transfersFrom;
       }
     }
     /** Not on the wire: a version 2 reply whose finalAt list is not one per transfer (malformed). */
@@ -1001,8 +1045,9 @@ public:
   Roe<ProducerStatsResponse> fetchProducerStats(const ProducerStatsRequest& request);
   /**
    * T_REQ_TX_TO_ACCOUNT: one page of transfers to an account in final blocks (account-watch AW001), or
-   * up to the tip with `request.throughTip` (AW004; a node before version 2 refuses that). Sent as
-   * version 1 unless `throughTip` is set.
+   * up to the tip with `request.throughTip` (AW004; a node before version 2 refuses that), with the
+   * transfers from it too with `request.alsoFrom` (AW005; a node before version 3 refuses that). Sent
+   * as version 3 with `alsoFrom`, else 2 with `throughTip`, else 1.
    */
   Roe<TransfersToResponse> fetchTransfersTo(const TransfersToRequest& request);
   Roe<Ledger::Record> fetchTransactionByIndex(const TxGetByIndexRequest& request);

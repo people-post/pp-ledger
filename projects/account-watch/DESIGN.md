@@ -24,6 +24,9 @@ A reader may ask for the blocks above the final height too, each transfer with t
 lets a payer in once the payment is in a block. Those blocks can still be dropped, so that reader keeps a second
 cursor, for the tail, that goes back to the final one on `rewound`.
 
+A reader that shows an account's own history may ask for the transfers from the account too, listed apart in the
+same reply ([AW005](DECISIONS.md#aw005--the-transfers-from-the-account-too-opt-in-for-an-accounts-own-history)).
+
 Every transfer listed moved its amount: a block applies whole or is refused, so no record in a block failed.
 
 ## Around it
