@@ -278,9 +278,6 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
 
-  # The one check branch protection requires: every job passed or was skipped as planned. A build the changes job skips
-  # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
-  # asks for this one instead of each build.
   # GCC 12, as Debian 12 has it, with warnings as errors: the oldest compiler the library is built with. Its standard
   # library is older than the other jobs' and its warnings at -O2 and up differ, so a fault only it sees shows here, not
   # first where the library is built with it. Informational for now: not among the jobs `required` waits for, so a red
@@ -290,6 +287,7 @@ jobs:
     if: needs.changes.outputs.build_os != '[]'
     runs-on: ubuntu-24.04
     container: debian:12
+    timeout-minutes: 60
     steps:
       - name: Install the toolchain
         run: |
@@ -306,6 +304,9 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error --parallel 2
 
+  # The one check branch protection requires: every job passed or was skipped as planned. A build the changes job skips
+  # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
+  # asks for this one instead of each build.
   required:
     needs: [format, changes, build, consumer, sanitizers]
     if: always()

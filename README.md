@@ -86,9 +86,9 @@ cmake -DCMAKE_BUILD_TYPE=Release ..
 make -j$(nproc)
 ```
 
-Warnings fail the build (`PP_LEDGER_WARNINGS_AS_ERRORS`, on by default). GCC 12, as on Debian 12 and Raspberry Pi
-OS, builds with them on from lib-v7.14.1: CI builds and tests with it, and `-Wrestrict`, which it warns falsely
-(GCC bug 105651), is off for GCC before 13.
+Warnings fail the build (`PP_LEDGER_WARNINGS_AS_ERRORS`, on by default). GCC 12, as on Debian 12 and Raspberry Pi OS,
+builds with them on: CI builds and tests with it, and `-Wrestrict`, which it warns falsely (GCC bug 105651), is off for
+GCC before 13.
 
 ### Run Tests
 
