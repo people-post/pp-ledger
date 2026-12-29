@@ -12,7 +12,7 @@ else()
   endif()
   # GCC 12 (Debian 12's 12.2) warns -Wrestrict falsely from inside its own std::string, wherever a concatenation is
   # inlined at -O2 and up (GCC bug 105651, fixed in GCC 13): the warning names char_traits.h, not a line of ours, and
-  # comes and goes with inlining. Off for GCC 12 alone; every newer compiler keeps it.
+  # comes and goes with inlining. Off for GCC before 13; GCC 13 and newer, and every other compiler, keep it.
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 13)
     add_compile_options(-Wno-restrict)
   endif()
