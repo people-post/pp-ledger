@@ -14,6 +14,7 @@ This directory contains automated workflows for building, testing, and releasing
   - `macos-15` — full build + test (required): on our Mac (the org's LocalMac runners, org variable `CI_MAC_BUILD_LABELS`; hosted `macos-15` when unset or for a fork PR), with a compiler cache on its disk
   - `windows-2022` — full build + test (required; MSVC + Ninja + Winsock)
   - `sanitizers` — Ubuntu, clang, `RelWithDebInfo` with AddressSanitizer (leaks included) and UndefinedBehaviorSanitizer, pp-ledger's own tests (required). Every library is built instrumented, the pinned dependencies too; their own tests run in their own repositories. Its compiler cache is restored on every run and saved from `main` alone. It runs whenever a build does.
+  - `gcc12` — a `debian:12` container with Debian's GCC 12, Release, warnings as errors, the library and its whole suite (not required: the `required` check does not wait for it). It runs whenever a build does.
 - **Purpose:** Build and test pp-ledger via `scripts/ci-build.sh`
 - **What builds** (the `changes` job): docs alone build nothing (format still runs); a draft PR to `main`, or a PR to `main` that changes nothing under `src/`, `include/`, `cmake/`, `third_party/`, `CMakeLists.txt`, `scripts/ci-build.sh` or this workflow, builds on Ubuntu alone; pushes, PRs to a release branch and manual runs build all three. A newer push to a PR cancels its running build.
 

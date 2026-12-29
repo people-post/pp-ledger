@@ -18,8 +18,8 @@ option(PP_LEDGER_BUILD_TESTS "Build the testing tree" ${PROJECT_IS_TOP_LEVEL})
 # and a consumer's, never for a product. On with this repository's own tests.
 option(PP_LEDGER_BUILD_TEST_CHAIN "Build the in-process test chain (pp::ledger_test_chain)" ${PP_LEDGER_BUILD_TESTS})
 # Compiler warnings fail the build at the top level (CI), and inside another project only when its root asks for it
-# with the shared PP_WARNINGS_AS_ERRORS. An older compiler with false positives (GCC 12 on Debian 12, for one) turns it
-# off.
+# with the shared PP_WARNINGS_AS_ERRORS. GCC 12 (Debian 12) builds with it on: its one false warning (GCC bug 105651)
+# is off for GCC before 13 (src/CMakeLists.txt), and CI builds and tests with it (the gcc12 job).
 if(DEFINED PP_WARNINGS_AS_ERRORS)
   set(_pp_ledger_werror_default ${PP_WARNINGS_AS_ERRORS})
 else()
