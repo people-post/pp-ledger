@@ -562,6 +562,159 @@ TEST(OperationTest, AmountsAreGroupedByThousands) {
   EXPECT_EQ(groupDigits(1073741824), "1,073,741,824");
 }
 
+// Every amount a summary writes is the caller's text, with the token it is in; none is left in base units.
+struct Amount {
+  uint64_t value;
+  uint64_t token;
+};
+
+std::string marker(uint64_t value, uint64_t token) {
+  return "<" + std::to_string(value) + "/" + std::to_string(token) + ">";
+}
+
+std::string allText(const Summary& s) {
+  std::string text = s.title + "\n" + s.headline + "\n";
+  for (const auto& [label, value] : s.lines) {
+    text += label + ": " + value + "\n";
+  }
+  return text;
+}
+
+/** Each of `amounts` (distinct values, each at least 1,000) went through the marker with its token, and only there. */
+void expectAmountsThroughTheCaller(const pp::Roe<Operation>& made, const std::vector<Amount>& amounts,
+                                   const std::string& what) {
+  ASSERT_TRUE(made) << what << " is not made: " << made.error().message;
+  auto shown = summarize(made.value(), std::nullopt, marker);
+  ASSERT_TRUE(shown) << what << ": " << shown.error().message;
+  const std::string text = allText(shown.value());
+  std::string outside = text; // the text with every marker taken out
+  for (size_t at = outside.find('<'); at != std::string::npos; at = outside.find('<', at)) {
+    const size_t end = outside.find('>', at);
+    if (end == std::string::npos) {
+      break;
+    }
+    outside.erase(at, end - at + 1);
+  }
+  for (const auto& [value, token] : amounts) {
+    EXPECT_NE(text.find(marker(value, token)), std::string::npos)
+        << what << ": " << value << " of token " << token << " is not the caller's text\n"
+        << text;
+    EXPECT_EQ(outside.find(groupDigits(value)), std::string::npos) << what << ": " << value << " in base units\n"
+                                                                   << text;
+    EXPECT_EQ(outside.find(std::to_string(value)), std::string::npos) << what << ": " << value << " as digits\n"
+                                                                      << text;
+  }
+}
+
+TEST(OperationTest, EveryAmountASummaryWritesIsTheCallersText) {
+  Keys keys(3);
+  const uint64_t alice = AccountIds::ID_FIRST_USER + 5;
+  const auto from = [&keys](std::optional<uint64_t> account) { return common(keys, 2, account); };
+
+  expectAmountsThroughTheCaller(transfer(from(alice), alice + 1, 7'000'101, 7'000'102, 5),
+                                {{7'000'101, 5}, {7'000'102, 0}}, "a transfer of a token");
+  expectAmountsThroughTheCaller(transfer(from(alice), alice + 1, 7'000'111, 7'000'112),
+                                {{7'000'111, 0}, {7'000'112, 0}}, "a transfer");
+  // A batch: each payment, the total per token, the fees together.
+  expectAmountsThroughTheCaller(
+      transfers(from(alice), {{alice + 1, 7'000'201, 0}, {alice + 2, 7'000'202, 5}, {alice + 3, 7'000'203, 5}}, 1'000),
+      {{7'000'201, 0}, {7'000'202, 5}, {7'000'203, 5}, {7'000'202 + 7'000'203, 5}, {3'000, 0}}, "a batch");
+  expectAmountsThroughTheCaller(mint(from(std::nullopt), 7'000'301, 7'000'302), {{7'000'301, 0}, {7'000'302, 0}},
+                                "a mint");
+  // A mint-shaped record naming a token is shown with that token, as the record says.
+  auto minted = mint(from(std::nullopt), 7'000'311, 7'000'312);
+  ASSERT_TRUE(minted);
+  auto mintTx = utl::binaryUnpack<Ledger::TxDefault>(minted.value().record.data).value();
+  mintTx.tokenId = 5;
+  minted.value().record.data = utl::binaryPack(mintTx);
+  expectAmountsThroughTheCaller(minted, {{7'000'311, 5}, {7'000'312, 0}}, "a mint naming a token");
+
+  UserAccount account;
+  account.wallet.publicKeys = {keys.pairs[0].publicKey, keys.pairs[1].publicKey};
+  account.wallet.minSignatures = 2;
+  account.wallet.keyType = 1;
+  account.wallet.mBalances[AccountIds::ID_GENESIS] = 8'000'000; // it pays the update's fee
+  expectAmountsThroughTheCaller(
+      newAccount(from(AccountIds::ID_REGISTRAR), (1ULL << 20) + 5, account, 7'000'401, 7'000'402),
+      {{7'000'401, 0}, {7'000'402, 0}}, "a new account");
+  expectAmountsThroughTheCaller(replaceKeys(from(alice), account, {keys.pairs[2].publicKey}, 1, 7'000'501),
+                                {{7'000'501, 0}}, "an account update");
+  expectAmountsThroughTheCaller(
+      assignDomain(from(AccountIds::ID_REGISTRAR), AccountIds::ID_FIRST_ISSUED + 12, "ACME", 7'000'601),
+      {{7'000'601, 0}}, "a domain");
+  expectAmountsThroughTheCaller(minerProducerKey(from(alice), keys.pairs[2].publicKey, 7'000'701), {{7'000'701, 0}},
+                                "a producer key");
+  expectAmountsThroughTheCaller(announceRecovery(from(alice), alice, {keys.pairs[2].publicKey}, 1, 7'000'801),
+                                {{7'000'801, 0}}, "an account recovery");
+
+  program::series::Terms terms;
+  terms.owner = alice;
+  terms.periodSlots = 10;
+  terms.kept = 3;
+  terms.domain = "example:balance";
+  ProgramAccountSpec spec;
+  spec.id = alice + 1;
+  spec.program = program::BuiltIn::SERIES;
+  spec.terms = terms.encode();
+  spec.capacity = terms.capacityNeeded();
+  spec.amount = 7'000'902;
+  spec.held = 7'000'901; // of what it is funded with
+  expectAmountsThroughTheCaller(programCreate(from(alice), spec, 7'000'903),
+                                {{7'000'902, 0}, {7'000'901, 0}, {7'000'903, 0}}, "a program account made");
+  expectAmountsThroughTheCaller(
+      programCall(from(alice), alice + 1, program::BuiltIn::SERIES, 1, "", 7'001'001, {}, 7'001'002),
+      {{7'001'001, 0}, {7'001'002, 0}}, "a program call");
+
+  // A config: its amount settings, each fee coefficient, each method's cost; against a config before it too.
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.maxIssuancePerEpoch = 7'001'101;
+  next.config.newAccountFee = 7'001'102;
+  next.config.minerMinStake = 7'001'103;
+  next.config.minerRegistrationFee = 7'001'104;
+  next.config.minFeeCoefficients = {4'321, 5'432};
+  next.config.programs.enabled = {program::BuiltIn::SERIES};
+  next.config.programs.costs = {{program::BuiltIn::SERIES, 1, 7'001'105}};
+  const std::vector<Amount> willAmounts = {{7'001'101, 0}, {7'001'102, 0}, {7'001'103, 0}, {7'001'104, 0},
+                                           {4'321, 0},     {5'432, 0},     {7'001'105, 0}};
+  expectAmountsThroughTheCaller(configUpdate(from(AccountIds::ID_GENESIS), next), willAmounts, "a config update");
+  BlockChainConfig before = next.config;
+  before.newAccountFee = 7'001'201;
+  before.minerMinStake = 7'001'202;
+  before.minFeeCoefficients = {6'543, 5'432};
+  auto against = willAmounts;
+  against.insert(against.end(), {{7'001'201, 0}, {7'001'202, 0}, {6'543, 0}});
+  expectAmountsThroughTheCaller(configUpdate(from(AccountIds::ID_GENESIS), next, before), against,
+                                "a config update against the config before it");
+
+  // A genesis: its config's amounts and each account's funding.
+  auto records = genesisRecords(keys);
+  auto meta = GenesisAccountMeta{};
+  ASSERT_TRUE(meta.ltsFromString(utl::binaryUnpack<Ledger::TxGenesis>(records[0].data).value().meta));
+  meta.config.newAccountFee = 7'001'301;
+  meta.config.minerRegistrationFee = 7'001'302;
+  Ledger::TxGenesis genesisTx;
+  genesisTx.meta = meta.ltsToString();
+  records[0].data = utl::binaryPack(genesisTx);
+  auto reserve = utl::binaryUnpack<Ledger::TxNewUser>(records[2].data).value();
+  reserve.amount = 7'001'303;
+  records[2].data = utl::binaryPack(reserve);
+  expectAmountsThroughTheCaller(genesis(records, "launch", 1'800'000'000),
+                                {{7'001'301, 0}, {7'001'302, 0}, {7'001'303, 0}}, "a genesis");
+}
+
+// Without the caller's text, an amount reads in base units, with its token when it is not the native one.
+TEST(OperationTest, WithoutTheCallersTextAnAmountIsInBaseUnits) {
+  EXPECT_EQ(baseUnitsText(1'234'567, 0), "1,234,567");
+  EXPECT_EQ(baseUnitsText(1'000, 5), "1,000 of token 5");
+  Keys keys(2);
+  auto sent = transfer(common(keys, 2, AccountIds::ID_FIRST_USER), AccountIds::ID_FIRST_USER + 1, 2'500, 1, 5);
+  ASSERT_TRUE(sent);
+  auto shown = summarize(sent.value());
+  ASSERT_TRUE(shown);
+  EXPECT_EQ(shown.value().headline.rfind("Send 2,500 of token 5 from ", 0), 0u) << shown.value().headline;
+}
+
 // pp-specs vectors/card_vectors.json, fingerprints.keys: operator-1 and operator-2.
 TEST(OperationTest, AFingerprintIsTheCardFingerprint) {
   const auto key = [](uint8_t seedByte) {
@@ -701,6 +854,38 @@ std::string lineOf(const Summary& summary, const std::string& label) {
     }
   }
   return {};
+}
+
+// What changed in a config is decided in base units: a caller's text that reads the same for two values hides no
+// change, and a changed setting is never folded as detail.
+TEST(OperationTest, AChangedSettingShowsWhateverTheCallersTextIs) {
+  Keys keys(3);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.newAccountFee = 2'000;
+  next.config.minFeeCoefficients = {65'535, 1'000};
+  ConfigBaseline inForce;
+  inForce.meta = next;
+  inForce.meta.config.newAccountFee = 1'000;
+  inForce.full = true;
+  inForce.whose = "a node of yours";
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update);
+  auto shown = summarize(update.value(), inForce, [](uint64_t, uint64_t) { return std::string("some"); });
+  ASSERT_TRUE(shown) << shown.error().message;
+  EXPECT_EQ(lineOf(shown.value(), "New account fee"), "some → some  [changed]");
+  EXPECT_EQ(lineOf(shown.value(), "Settings changed"), "1");
+  const auto& lines = shown.value().lines;
+  bool coefficientsDetail = false;
+  for (size_t i : shown.value().detail) {
+    EXPECT_NE(lines[i].first, "New account fee") << "a changed setting is never detail";
+    coefficientsDetail = coefficientsDetail || lines[i].first == "Fee coefficients";
+  }
+  EXPECT_TRUE(coefficientsDetail) << "unchanged against the chain: detail";
+  // The coefficients are told apart by a separator no amount's text holds.
+  auto plain = summarize(update.value());
+  ASSERT_TRUE(plain);
+  EXPECT_EQ(lineOf(plain.value(), "Fee coefficients"), "65,535; 1,000");
 }
 
 // The config an update replaces rides unsigned beside it: every signed setting is listed, each changed one old → new,

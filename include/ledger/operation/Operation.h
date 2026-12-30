@@ -11,6 +11,7 @@
 #include "common/ResultOrError.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -193,12 +194,24 @@ struct ConfigBaseline {
 };
 
 /**
- * A config update lists every setting it signs, always; against a baseline (`against`, else the file's configBefore)
- * each line that differs shows old → new, and the summary says whose baseline it is.
+ * How an amount reads: `value` in base units of token `tokenId` (0: the native token, which every fee is in), the
+ * whole phrase (with the token when it is not the native one). The caller decides the units; this library holds none.
  */
-pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseline>& against = std::nullopt);
+using AmountText = std::function<std::string(uint64_t value, uint64_t tokenId)>;
 
-/** An amount as people read it: digits grouped by thousands ("1,000,000"). */
+/** The amount in base units, digits grouped, with its token when it is not the native one ("1,000 of token 5"). */
+std::string baseUnitsText(uint64_t value, uint64_t tokenId);
+
+/**
+ * A config update lists every setting it signs, always; against a baseline (`against`, else the file's configBefore)
+ * each line that differs shows old → new, and the summary says whose baseline it is. Every amount it writes into the
+ * title, headline or lines is `amount`'s text (`baseUnitsText` when empty); counts, heights, sizes and times are not
+ * amounts. The built-in programs' own lines (terms, call arguments, params) are in base units.
+ */
+pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseline>& against = std::nullopt,
+                           const AmountText& amount = {});
+
+/** A number as people read it: digits grouped by thousands ("1,000,000"). */
 std::string groupDigits(uint64_t value);
 
 // ---- Builders ----
