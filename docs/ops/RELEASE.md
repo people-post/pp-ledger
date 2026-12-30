@@ -198,6 +198,7 @@ Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014-
   | `lib-v4.5.0` | `lib-v7.13.0` (`4919e3f`) | [51864667822](https://github.com/people-post/pp-ledger/actions/runs/51864667822) | 2026-12-25 |
   | `lib-v4.5.0` | `lib-v7.14.0` (`175dc0f`) | [51876673434](https://github.com/people-post/pp-ledger/actions/runs/51876673434) | 2026-12-26 |
   | `lib-v4.5.0` | `lib-v7.14.1` (`2c4cd3e`) | [52553190734](https://github.com/people-post/pp-ledger/actions/runs/52553190734) | 2026-12-29 |
+  | `lib-v4.5.0` | `lib-v7.15.0` (`a7b0697`) | [52643873660](https://github.com/people-post/pp-ledger/actions/runs/52643873660) | 2026-12-30 |
 
   What a passed run covers for config updates: one made by `op config-set` that changes the heartbeat slots (its one
   setting at each row's newer library), pending across a genesis renewal and in force from its epoch at a checkpoint,
