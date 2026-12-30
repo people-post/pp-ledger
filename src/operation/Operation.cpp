@@ -205,7 +205,7 @@ void describeConfig(const BlockChainConfig& c, Summary& s, const AmountText& amo
   // Each coefficient is an amount of the native token (per its unit of size).
   std::string fees;
   for (size_t i = 0; i < c.minFeeCoefficients.size(); ++i) {
-    fees += (i ? ", " : "") + amount(c.minFeeCoefficients[i], 0);
+    fees += (i ? "; " : "") + amount(c.minFeeCoefficients[i], 0); // a separator no amount's text holds
   }
   s.lines.emplace_back("Fee coefficients", fees);
   line("Free meta bytes", c.freeCustomMetaSize);
@@ -854,8 +854,9 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
     case Kind::Mint: {
       const auto& tx = std::get<Ledger::TxDefault>(typed.value());
       s.title = "Mint new tokens to the reserve";
-      s.headline = "Mint " + amount(tx.amount, 0) + " new tokens to the Reserve";
-      s.lines = {{"Amount", amount(tx.amount, 0)}, {"Fee", amount(tx.fee, 0)}};
+      // The record's own token: a file naming another is shown with it, never as the native one.
+      s.headline = "Mint " + amount(tx.amount, tx.tokenId) + " new tokens to the Reserve";
+      s.lines = {{"Amount", amount(tx.amount, tx.tokenId)}, {"Fee", amount(tx.fee, 0)}};
       break;
     }
     case Kind::NewAccount: {
@@ -1056,8 +1057,12 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         base->meta.config = before.value();
         base->whose = "the config its creator gives in the file (configBefore): not signed, not checked here";
       }
+      // Each config twice, line for line: as shown (the caller's text) and exact (base units). What changed is
+      // decided on the exact lines, so a caller whose text is the same for two values hides no change.
       Summary will;
       describeConfig(meta.config, will, amount);
+      Summary willExact;
+      describeConfig(meta.config, willExact, baseUnitsText);
       // Only a baseline from the chain (full) may fold a setting as detail: the file's own configBefore is its
       // author's word, and a changed value copied into it must not hide the change.
       const bool fromChain = base && base->full;
@@ -1073,24 +1078,33 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       } else {
         Summary was;
         describeConfig(base->meta.config, was, amount);
+        Summary wasExact;
+        describeConfig(base->meta.config, wasExact, baseUnitsText);
         auto mark = [&changed](const std::string& old, const std::string& now) {
           ++changed;
           return old + " → " + now + "  [changed]";
         };
-        for (const auto& [label, value] : will.lines) {
-          auto old = std::find_if(was.lines.begin(), was.lines.end(), [&](const auto& l) { return l.first == label; });
-          if (old == was.lines.end()) {
+        auto at = [](const Summary& exact, const std::string& label) {
+          const auto found =
+              std::find_if(exact.lines.begin(), exact.lines.end(), [&](const auto& l) { return l.first == label; });
+          return static_cast<size_t>(found - exact.lines.begin());
+        };
+        for (size_t i = 0; i < will.lines.size(); ++i) {
+          const auto& [label, value] = will.lines[i];
+          const size_t old = at(wasExact, label);
+          if (old == wasExact.lines.size()) {
             s.lines.emplace_back(label, mark("(none)", value));
           } else {
-            s.lines.emplace_back(label, old->second == value ? value : mark(old->second, value));
-            if (fromChain && old->second == value) {
+            const bool same = wasExact.lines[old].second == willExact.lines[i].second;
+            s.lines.emplace_back(label, same ? value : mark(was.lines[old].second, value));
+            if (fromChain && same) {
               markDetail(s); // as in force: nothing to decide on
             }
           }
         }
-        for (const auto& [label, value] : was.lines) {
-          if (std::none_of(will.lines.begin(), will.lines.end(), [&](const auto& l) { return l.first == label; })) {
-            s.lines.emplace_back(label, mark(value, "(none)"));
+        for (size_t i = 0; i < was.lines.size(); ++i) {
+          if (at(willExact, wasExact.lines[i].first) == willExact.lines.size()) {
+            s.lines.emplace_back(was.lines[i].first, mark(was.lines[i].second, "(none)"));
           }
         }
         s.lines.emplace_back("Compared against", base->whose);

@@ -621,6 +621,13 @@ TEST(OperationTest, EveryAmountASummaryWritesIsTheCallersText) {
       {{7'000'201, 0}, {7'000'202, 5}, {7'000'203, 5}, {7'000'202 + 7'000'203, 5}, {3'000, 0}}, "a batch");
   expectAmountsThroughTheCaller(mint(from(std::nullopt), 7'000'301, 7'000'302), {{7'000'301, 0}, {7'000'302, 0}},
                                 "a mint");
+  // A mint-shaped record naming a token is shown with that token, as the record says.
+  auto minted = mint(from(std::nullopt), 7'000'311, 7'000'312);
+  ASSERT_TRUE(minted);
+  auto mintTx = utl::binaryUnpack<Ledger::TxDefault>(minted.value().record.data).value();
+  mintTx.tokenId = 5;
+  minted.value().record.data = utl::binaryPack(mintTx);
+  expectAmountsThroughTheCaller(minted, {{7'000'311, 5}, {7'000'312, 0}}, "a mint naming a token");
 
   UserAccount account;
   account.wallet.publicKeys = {keys.pairs[0].publicKey, keys.pairs[1].publicKey};
@@ -847,6 +854,38 @@ std::string lineOf(const Summary& summary, const std::string& label) {
     }
   }
   return {};
+}
+
+// What changed in a config is decided in base units: a caller's text that reads the same for two values hides no
+// change, and a changed setting is never folded as detail.
+TEST(OperationTest, AChangedSettingShowsWhateverTheCallersTextIs) {
+  Keys keys(3);
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.newAccountFee = 2'000;
+  next.config.minFeeCoefficients = {65'535, 1'000};
+  ConfigBaseline inForce;
+  inForce.meta = next;
+  inForce.meta.config.newAccountFee = 1'000;
+  inForce.full = true;
+  inForce.whose = "a node of yours";
+  auto update = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  ASSERT_TRUE(update);
+  auto shown = summarize(update.value(), inForce, [](uint64_t, uint64_t) { return std::string("some"); });
+  ASSERT_TRUE(shown) << shown.error().message;
+  EXPECT_EQ(lineOf(shown.value(), "New account fee"), "some → some  [changed]");
+  EXPECT_EQ(lineOf(shown.value(), "Settings changed"), "1");
+  const auto& lines = shown.value().lines;
+  bool coefficientsDetail = false;
+  for (size_t i : shown.value().detail) {
+    EXPECT_NE(lines[i].first, "New account fee") << "a changed setting is never detail";
+    coefficientsDetail = coefficientsDetail || lines[i].first == "Fee coefficients";
+  }
+  EXPECT_TRUE(coefficientsDetail) << "unchanged against the chain: detail";
+  // The coefficients are told apart by a separator no amount's text holds.
+  auto plain = summarize(update.value());
+  ASSERT_TRUE(plain);
+  EXPECT_EQ(lineOf(plain.value(), "Fee coefficients"), "65,535; 1,000");
 }
 
 // The config an update replaces rides unsigned beside it: every signed setting is listed, each changed one old → new,
