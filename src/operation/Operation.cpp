@@ -711,9 +711,18 @@ pp::Roe<Operation> merge(const std::vector<Operation>& copies) {
   Operation merged = copies.front();
   for (size_t i = 1; i < copies.size(); ++i) {
     const Operation& other = copies[i];
+    const std::string copy = "Copy " + std::to_string(i + 1);
     if (other.networkId != merged.networkId || other.genesisHash != merged.genesisHash || !sameRecords(other, merged) ||
         !(other.signers == merged.signers) || other.notes != merged.notes || other.createdAt != merged.createdAt) {
-      return pp::Error("Copy " + std::to_string(i + 1) + " is a different operation: only signatures may differ");
+      return pp::Error(copy + " is a different operation: only signatures may differ");
+    }
+    // Unsigned, but what a signer is shown. A copy saved by a tool that does not read the field carries none.
+    for (const auto& [field, differs] : {std::pair{"program", other.program != merged.program},
+                                         std::pair{"configBefore", other.configBefore != merged.configBefore}}) {
+      if (differs) {
+        return pp::Error(copy + "'s " + field + " differs from copy 1's: only signatures may differ. A copy saved by " +
+                         "a tool that does not read " + field + " carries none: sign the original with a current tool");
+      }
     }
     merged.signatures.insert(merged.signatures.end(), other.signatures.begin(), other.signatures.end());
     for (size_t r = 0; r < merged.moreRecords.size(); ++r) {

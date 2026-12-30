@@ -143,7 +143,8 @@ SignatureCheck check(const Operation& op);
 pp::Roe<std::string> sign(Operation& op, const std::string& privateKey);
 
 /**
- * Copies of one operation signed apart, as one: everything but the signatures must be the same;
+ * Copies of one operation signed apart, as one: everything but the signatures must be the same,
+ * the unsigned `program` and `configBefore` included (a copy that would show otherwise is refused);
  * the valid signatures of all, each key once.
  */
 pp::Roe<Operation> merge(const std::vector<Operation>& copies);
