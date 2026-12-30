@@ -135,6 +135,20 @@ TEST(OperationTest, OnlyCopiesOfOneOperationMerge) {
   auto b = transfer(common(keys, 2, AccountIds::ID_RESERVE), AccountIds::ID_REGISTRAR, 100, 1);
   ASSERT_TRUE(a && b);
   EXPECT_FALSE(merge({a.value(), b.value()})) << "same terms, another idempotent id: another transaction";
+
+  // Unsigned, but what a signer is shown: a copy that would show something else is refused.
+  Operation otherProgram = a.value();
+  otherProgram.program = 9;
+  auto refused = merge({a.value(), otherProgram});
+  ASSERT_FALSE(refused) << "another program";
+  EXPECT_NE(refused.error().message.find("Copy 2's program differs"), std::string::npos) << refused.error().message;
+  Operation otherConfig = a.value();
+  otherConfig.configBefore = "another config";
+  refused = merge({a.value(), otherConfig});
+  ASSERT_FALSE(refused) << "another configBefore";
+  EXPECT_NE(refused.error().message.find("Copy 2's configBefore differs"), std::string::npos)
+      << refused.error().message;
+  EXPECT_TRUE(merge({otherProgram, otherProgram})) << "the same twice still merges";
 }
 
 TEST(OperationTest, SummariesComeFromTheRecord) {

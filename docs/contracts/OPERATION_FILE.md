@@ -57,8 +57,12 @@ a signature in the file is exactly a signature the node checks.
 - **Signatures.** A signature counts when it verifies under one of `signers.publicKeys` and that
   key has not been counted already; others are invalid (shown, never submitted). Only a signer
   signs, and each key once. With `moreRecords`, a key has signed once it has signed every record.
-- **Merge.** Copies merge when everything but the signatures is identical; the result keeps the
-  valid signatures of each record, one per key, in `publicKeys` order.
+- **Merge.** Copies merge when everything but the signatures is identical, the unsigned `program` and
+  `configBefore` included: a copy that would show otherwise is refused. The result keeps the valid
+  signatures of each record, one per key, in `publicKeys` order. A copy saved by a tool that does not
+  know one of those two fields carries none, and does not merge with a copy that has it: the signer
+  signs with a tool that knows the field (lib-v4.1.0 or later for `program`, lib-v7.7.0 or later for
+  `configBefore`).
 - **Submit.** Only with `minSignatures` valid signatures; the node's network id must be
   `networkId`, and its block 0 hash `genesisHash` when one is named. The submitted record carries
   the valid signatures only; a batch's records are submitted one by one. Submitting again is harmless (the pool keeps one copy; the chain one
