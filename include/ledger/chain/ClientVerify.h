@@ -48,9 +48,21 @@ chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std:
  * funding it, in record order, each with the block's height and `finalAt` and its record's index. The same filter
  * the node's TRANSFERS_TO request uses (WIRE_SCHEMA § Transfers to an account), so a client counts what the chain
  * means. Read it only from a block checkBlocksUnderTip passed, or a node's own: a relay's block whose body is
- * unchecked may have a record left out.
+ * unchecked may have a record left out. Not listed, here or in transfersFrom: what a program's records move (the
+ * funding of a T_PROGRAM_CREATE, the amount of a T_PROGRAM_CALL, what a call's effects pay an account) and the fees of
+ * other records.
  */
 std::vector<Client::TransferTo> transfersTo(const Ledger::ChainNode& block, uint64_t accountId);
+
+/**
+ * The transfers from `accountId` in `block`: its `T_DEFAULT` records the account pays another account and its
+ * `T_NEW_USER` records the account opens and funds, in record order, each with the block's height and `finalAt` and its
+ * record's index. A transfer to the account itself is among transfersTo's only: a record is in one list at most. The
+ * filter the node's TRANSFERS_TO request uses for `alsoFrom` (version 3, projects/account-watch AW005). As with
+ * transfersTo, read it only from a block checkBlocksUnderTip passed, or a node's own, and what a program's records
+ * move is not listed: the funding of a T_PROGRAM_CREATE, the amount of a T_PROGRAM_CALL.
+ */
+std::vector<Client::TransferFrom> transfersFrom(const Ledger::ChainNode& block, uint64_t accountId);
 
 /** A block a signed tip shows final. */
 struct FinalBlock {
@@ -142,6 +154,25 @@ chain_tx::Roe<CheckedTransfer> checkTransfer(const AuthorityTrail& trail, const 
                                              const Client::SignedFinal& statement,
                                              const std::vector<Ledger::ChainNode>& blocks,
                                              const Client::TransferTo& listed, uint64_t accountId);
+/** A transfer from an account as the chain shows it, once checked, and whether the checked tip shows it final. */
+struct CheckedTransferFrom {
+  Client::TransferFrom transfer;
+  bool final{false};
+};
+/**
+ * A transfer from `accountId` a node listed (TX_TO_ACCOUNT version 3, `transfersFrom`) checked as checkTransfer checks
+ * one to it: `blocks` from the tip's block down to the transfer's, the headers linked under the checked tip, the
+ * transfer's block's records the ones its header commits, and at `listed.index` a transfer from `accountId` with every
+ * listed field and `finalAt`. Final by the same rule. What a listing leaves out stays the node's choice.
+ */
+chain_tx::Roe<CheckedTransferFrom> checkTransferFrom(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                     const std::vector<Ledger::ChainNode>& blocks,
+                                                     const Client::TransferFrom& listed, uint64_t accountId);
+/** As above, with the beacon's statement of the final block (FN010): as checkTransfer's second form. */
+chain_tx::Roe<CheckedTransferFrom> checkTransferFrom(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                     const Client::SignedFinal& statement,
+                                                     const std::vector<Ledger::ChainNode>& blocks,
+                                                     const Client::TransferFrom& listed, uint64_t accountId);
 /** An account as a proof shows it, once checked: none when the account does not exist. */
 struct ProvenAccount {
   uint64_t accountId{0};

@@ -526,6 +526,7 @@ Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::Transfe
   Client::TransfersToResponse out;
   out.version = request.version;
   const bool throughTip = request.version >= 2 && request.throughTip;
+  const bool alsoFrom = request.version >= 3 && request.alsoFrom;
   out.networkId = getNetworkId();
   out.nextHeight = request.fromHeight;
   const auto& ledger = txContext_.ledger;
@@ -585,6 +586,11 @@ Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::Transfe
     }
     // The filter a client uses too (verify::transfersTo), so both count the same transfers.
     std::vector<Client::TransferTo> found = verify::transfersTo(read.value(), request.accountId);
+    // AW005: the account's own transfers out, by the filter a client uses (verify::transfersFrom).
+    std::vector<Client::TransferFrom> paid;
+    if (alsoFrom) {
+      paid = verify::transfersFrom(read.value(), request.accountId);
+    }
     size_t foundBytes = 0;
     for (auto& t : found) {
       if (out.version < 2) {
@@ -592,12 +598,18 @@ Chain::Roe<Client::TransfersToResponse> Chain::transfersTo(const Client::Transfe
       }
       foundBytes += t.meta.size() + 64;
     }
-    if (!out.transfers.empty() && bytes + foundBytes > chain_tx::kMaxBlockBytesCeiling) {
+    for (const auto& t : paid) {
+      foundBytes += t.meta.size() + 72;
+    }
+    if ((!out.transfers.empty() || !out.transfersFrom.empty()) &&
+        bytes + foundBytes > chain_tx::kMaxBlockBytesCeiling) {
       break;
     }
     bytes += foundBytes;
     out.transfers.insert(out.transfers.end(), std::make_move_iterator(found.begin()),
                          std::make_move_iterator(found.end()));
+    out.transfersFrom.insert(out.transfersFrom.end(), std::make_move_iterator(paid.begin()),
+                             std::make_move_iterator(paid.end()));
     out.nextHeight = height + 1;
     out.lastHash = read.value().hash;
   }

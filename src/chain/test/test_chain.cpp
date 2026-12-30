@@ -2851,6 +2851,92 @@ TEST_F(ChainComposeTest, TransfersToAnAccountComeFromFinalBlocks) {
   producer.setClockOverride(std::nullopt);
 }
 
+// AW005: with alsoFrom (version 3), the transfers from the account in the same blocks too; a version 2 read lists
+// none, and a read for the account paid lists the same transfer among those to it.
+TEST_F(ChainComposeTest, TransfersFromAnAccountComeBesideThoseToIt) {
+  auto& producer = harness_.producer;
+  const Ledger::ChainNode block1 =
+      makeNextBlockAtSlot(producer, harness_.genesis, 1, {makeReserveTransfer(harness_, 100, 1)});
+  ASSERT_TRUE(producer.addBlock(block1).isOk());
+  const Ledger::ChainNode block2 = makeNextBlockAtSlot(producer, block1, 5, {makeReserveTransfer(harness_, 7, 2)});
+  ASSERT_TRUE(producer.addBlock(block2).isOk());
+  producer.setClockOverride(block2.block.finalAt);
+
+  auto read = [&](uint64_t account, uint32_t version) {
+    Client::TransfersToRequest request;
+    request.version = version;
+    request.accountId = account;
+    request.alsoFrom = true;
+    auto page = producer.transfersTo(request);
+    EXPECT_TRUE(page.isOk()) << (page.isOk() ? "" : page.error().message);
+    return page.isOk() ? page.value() : Client::TransfersToResponse{};
+  };
+  auto paid = read(AccountBuffer::ID_RESERVE, 3);
+  EXPECT_EQ(paid.version, 3u);
+  std::vector<Client::TransferFrom> out;
+  for (const auto& t : paid.transfersFrom) {
+    if (t.type == Ledger::T_DEFAULT && t.toAccountId == AccountBuffer::ID_FEE) {
+      out.push_back(t);
+    }
+  }
+  ASSERT_EQ(out.size(), 2u);
+  EXPECT_EQ(out[0].height, 1u);
+  EXPECT_EQ(out[0].amount, 100u);
+  EXPECT_EQ(out[0].fee, 1u);
+  EXPECT_EQ(out[0].finalAt, block1.block.finalAt);
+  auto named = utl::binaryUnpack<Ledger::TxDefault>(block1.block.records.at(out[0].index).data);
+  ASSERT_TRUE(named.isOk());
+  EXPECT_EQ(named.value().fromWalletId, AccountBuffer::ID_RESERVE) << "the record it names";
+  EXPECT_EQ(out[1].height, 2u);
+  EXPECT_EQ(out[1].amount, 7u);
+  EXPECT_EQ(paid.nextHeight, 3u);
+
+  EXPECT_TRUE(read(AccountBuffer::ID_RESERVE, 2).transfersFrom.empty()) << "version 2 lists none";
+  auto toFee = read(AccountBuffer::ID_FEE, 3);
+  EXPECT_TRUE(std::none_of(toFee.transfersFrom.begin(), toFee.transfersFrom.end(), [](const Client::TransferFrom& t) {
+    return t.toAccountId == AccountBuffer::ID_FEE;
+  })) << "the fee account paid none of them";
+  EXPECT_GE(toFee.transfers.size(), 2u) << "listed among the transfers to it";
+  producer.setClockOverride(std::nullopt);
+}
+
+// AW005: a record is in one list at most — a transfer from the account to itself (the chain refuses one; the filter
+// does not count on that) among the transfers to it only — so the rows of a block, both lists and their final times,
+// take fewer bytes than the block: a page whose first block is taken whole fits one message.
+TEST_F(ChainComposeTest, ABlocksTransfersToAndFromAnAccountTakeFewerBytesThanTheBlock) {
+  const std::string meta(4000, 'm');
+  auto transfer = [&](uint64_t from, uint64_t to, uint64_t idempotentId) {
+    Ledger::TxDefault tx;
+    tx.tokenId = AccountBuffer::ID_GENESIS;
+    tx.fromWalletId = from;
+    tx.toWalletId = to;
+    tx.amount = 5;
+    tx.fee = 1;
+    tx.idempotentId = idempotentId;
+    tx.meta = meta;
+    return makeRecord(Ledger::T_DEFAULT, tx, harness_.reserveKey, harness_.chainConfig.networkId);
+  };
+  Ledger::ChainNode block;
+  block.block.index = 9;
+  block.block.finalAt = 1234;
+  for (uint64_t i = 0; i < 30; ++i) {
+    block.block.records.push_back(transfer(AccountBuffer::ID_RESERVE, AccountBuffer::ID_RESERVE, 3 * i + 1));
+    block.block.records.push_back(transfer(AccountBuffer::ID_RESERVE, AccountBuffer::ID_FEE, 3 * i + 2));
+    block.block.records.push_back(transfer(AccountBuffer::ID_FEE, AccountBuffer::ID_RESERVE, 3 * i + 3));
+  }
+  Client::TransfersToResponse reply;
+  reply.version = Client::TransfersToResponse::VERSION;
+  reply.transfers = verify::transfersTo(block, AccountBuffer::ID_RESERVE);
+  reply.transfersFrom = verify::transfersFrom(block, AccountBuffer::ID_RESERVE);
+  ASSERT_EQ(reply.transfers.size(), 60u) << "from the fee account, and to itself";
+  ASSERT_EQ(reply.transfersFrom.size(), 30u) << "to the fee account only";
+  EXPECT_TRUE(std::none_of(reply.transfersFrom.begin(), reply.transfersFrom.end(), [](const Client::TransferFrom& t) {
+    return t.toAccountId == AccountBuffer::ID_RESERVE;
+  })) << "a transfer to itself is among the transfers to it only";
+  const size_t rows = utl::binaryPack(reply).size() - utl::binaryPack(Client::TransfersToResponse{}).size();
+  EXPECT_LT(rows, utl::binaryPack(block.block).size());
+}
+
 // AW004: through the tip, each transfer carries when its block is final; a block 2 the node no longer
 // holds (dropped by a rewind before it was final; here, the peer's other block 2) shows as `rewound` to
 // the tail's cursor, and the tail read again from the final cursor no longer lists it. A version 1 read

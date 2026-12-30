@@ -631,6 +631,25 @@ Meta Client::TransfersToResponse::ltsToMeta() const {
   }
   j.set("rewound", rewound);
   j.set("transfers", Meta::array(std::move(list)));
+  if (version >= 3) {
+    std::vector<Meta::Value> from;
+    from.reserve(transfersFrom.size());
+    for (const auto& t : transfersFrom) {
+      Meta m;
+      m.setUIntForJson("height", t.height);
+      m.setUIntForJson("index", t.index);
+      m.set("type", std::string(t.type == Ledger::T_NEW_USER ? "new-account" : "transfer"));
+      m.setUIntForJson("tokenId", t.tokenId);
+      m.setUIntForJson("to", t.toAccountId);
+      m.setUIntForJson("amount", t.amount);
+      m.setUIntForJson("fee", t.fee);
+      m.set("meta", utl::hexEncode(t.meta));
+      m.set("finalAt", t.finalAt);
+      m.set("final", hasFinalized && t.height <= finalizedHeight);
+      from.push_back(std::make_shared<Meta>(std::move(m)));
+    }
+    j.set("transfersFrom", Meta::array(std::move(from)));
+  }
   j.setUIntForJson("nextHeight", nextHeight);
   j.set("lastHash", utl::hexEncode(lastHash));
   return j;
@@ -940,9 +959,9 @@ Client::Roe<Client::ProducerStatsResponse> Client::fetchProducerStats(const Prod
 Client::Roe<Client::TransfersToResponse> Client::fetchTransfersTo(const TransfersToRequest& request) {
   log().debug << "Requesting transfers to " << request.accountId << " from block " << request.fromHeight
               << (request.throughTip ? " through the tip" : "");
-  // Version 1 unless the tail is asked for: a final-only reader still reads from a node before version 2.
+  // The lowest version that carries what is asked: a reader still reads from a node before the one it does not need.
   TransfersToRequest sent = request;
-  sent.version = request.throughTip ? 2 : 1;
+  sent.version = request.alsoFrom ? 3 : request.throughTip ? 2 : 1;
   auto result = sendRequest(T_REQ_TX_TO_ACCOUNT, utl::binaryPack(sent), dataTimeout());
   if (!result) {
     return result.error();
@@ -958,8 +977,13 @@ Client::Roe<Client::TransfersToResponse> Client::fetchTransfersTo(const Transfer
   }
   if (response.value().finalAtsMismatch ||
       std::any_of(response.value().transfers.begin(), response.value().transfers.end(),
-                  [&sent](const TransferTo& t) { return sent.version >= 2 && t.finalAt <= 0; })) {
+                  [&sent](const TransferTo& t) { return sent.version >= 2 && t.finalAt <= 0; }) ||
+      std::any_of(response.value().transfersFrom.begin(), response.value().transfersFrom.end(),
+                  [](const TransferFrom& t) { return t.finalAt <= 0; })) {
     return Error(E_INVALID_RESPONSE, "Transfers to an account: a transfer without its block's final time");
+  }
+  if (!sent.alsoFrom && !response.value().transfersFrom.empty()) {
+    return Error(E_INVALID_RESPONSE, "Transfers to an account: transfers from it, not asked for");
   }
   return response.value();
 }

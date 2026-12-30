@@ -110,6 +110,76 @@ chain_tx::Roe<Client::TransferTo> listedIn(const Ledger::ChainNode& block, const
                  " at record " + std::to_string(listed.index));
 }
 
+/** The transfer `listed` names in `block` (records checked already): a transfer from `accountId` at its index with
+ * every listed field and its `finalAt`. */
+chain_tx::Roe<Client::TransferFrom> listedFromIn(const Ledger::ChainNode& block, const Client::TransferFrom& listed,
+                                                 uint64_t accountId) {
+  if (block.block.index != listed.height) {
+    return refused("The last block is " + std::to_string(block.block.index) + ", not the transfer's block " +
+                   std::to_string(listed.height));
+  }
+  for (auto& t : transfersFrom(block, accountId)) {
+    if (t.index != listed.index) {
+      continue;
+    }
+    if (t.type != listed.type || t.tokenId != listed.tokenId || t.toAccountId != listed.toAccountId ||
+        t.amount != listed.amount || t.fee != listed.fee || t.meta != listed.meta || t.finalAt != listed.finalAt) {
+      return refused("Block " + std::to_string(listed.height) + "'s record " + std::to_string(listed.index) +
+                     " is not the transfer listed");
+    }
+    return std::move(t);
+  }
+  return refused("Block " + std::to_string(listed.height) + " has no transfer from account " +
+                 std::to_string(accountId) + " at record " + std::to_string(listed.index));
+}
+
+/**
+ * A listed transfer's run from the tip: the tip checked by `trail`, `blocks` linked under it, the last one's records
+ * the ones its header commits. Whether the last block is final under the tip.
+ */
+chain_tx::Roe<bool> runFromTip(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                               const std::vector<Ledger::ChainNode>& blocks) {
+  if (auto signedTip = trail.verifyTip(tip); !signedTip) {
+    return signedTip.error();
+  }
+  if (auto under = checkHeadersUnderTip(tip, blocks); !under) {
+    return under.error();
+  }
+  if (auto records = checkRecords(blocks.back()); !records) {
+    return records.error();
+  }
+  return blocks.back().block.finalAt <= slotStart(trail.config(), blocks.front().block.slot);
+}
+
+/**
+ * A listed transfer's run from the final block `statement` names (FN010) down to block `height`, the last one's
+ * records the ones its header commits: the transfer is final.
+ */
+chain_tx::Roe<void> runFromFinal(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                 const Client::SignedFinal& statement, const std::vector<Ledger::ChainNode>& blocks,
+                                 uint64_t height) {
+  auto named = finalOfTip(trail, tip, statement);
+  if (!named) {
+    return named.error();
+  }
+  if (!named.value()) {
+    return refused("The final block's statement names no final block yet: nothing is final under this tip");
+  }
+  if (named.value()->height < height) {
+    return refused("Block " + std::to_string(height) + " is above the final block the statement names (" +
+                   std::to_string(named.value()->height) + "): not final under this tip");
+  }
+  if (auto down = checkHeadersDownFrom(named.value()->height, named.value()->hash,
+                                       "the final block the statement names", blocks);
+      !down) {
+    return down.error();
+  }
+  if (blocks.front().block.slot != named.value()->slot) {
+    return refused("The final block's slot is not the one the statement names");
+  }
+  return checkRecords(blocks.back());
+}
+
 } // namespace
 
 chain_tx::Roe<void> checkBlocksUnderTip(const Client::SignedTip& tip, const std::vector<Ledger::ChainNode>& blocks) {
@@ -146,6 +216,45 @@ std::vector<Client::TransferTo> transfersTo(const Ledger::ChainNode& block, uint
         continue;
       }
       t.fromAccountId = tx.value().fromWalletId;
+      t.amount = tx.value().amount;
+      t.fee = tx.value().fee;
+      t.meta = tx.value().meta;
+    } else {
+      continue;
+    }
+    t.height = block.block.index;
+    t.index = i;
+    t.type = record.type;
+    t.finalAt = block.block.finalAt;
+    out.push_back(std::move(t));
+  }
+  return out;
+}
+
+std::vector<Client::TransferFrom> transfersFrom(const Ledger::ChainNode& block, uint64_t accountId) {
+  std::vector<Client::TransferFrom> out;
+  const auto& records = block.block.records;
+  for (size_t i = 0; i < records.size(); ++i) {
+    const auto& record = records[i];
+    Client::TransferFrom t;
+    if (record.type == Ledger::T_DEFAULT) {
+      auto tx = utl::binaryUnpack<Ledger::TxDefault>(record.data);
+      // A transfer to the account itself (the chain refuses one) is listed among the transfers to it only: a record
+      // is in one list at most, so a page's rows are never more bytes than its blocks.
+      if (!tx || tx.value().fromWalletId != accountId || tx.value().toWalletId == accountId) {
+        continue;
+      }
+      t.tokenId = tx.value().tokenId;
+      t.toAccountId = tx.value().toWalletId;
+      t.amount = tx.value().amount;
+      t.fee = tx.value().fee;
+      t.meta = tx.value().meta;
+    } else if (record.type == Ledger::T_NEW_USER) {
+      auto tx = utl::binaryUnpack<Ledger::TxNewUser>(record.data);
+      if (!tx || tx.value().fromWalletId != accountId) {
+        continue;
+      }
+      t.toAccountId = tx.value().toWalletId;
       t.amount = tx.value().amount;
       t.fee = tx.value().fee;
       t.meta = tx.value().meta;
@@ -222,54 +331,57 @@ chain_tx::Roe<TipTime> tipTime(const AuthorityTrail& trail, const Client::Signed
 chain_tx::Roe<CheckedTransfer> checkTransfer(const AuthorityTrail& trail, const Client::SignedTip& tip,
                                              const std::vector<Ledger::ChainNode>& blocks,
                                              const Client::TransferTo& listed, uint64_t accountId) {
-  if (auto signedTip = trail.verifyTip(tip); !signedTip) {
-    return signedTip.error();
-  }
-  if (auto under = checkHeadersUnderTip(tip, blocks); !under) {
-    return under.error();
-  }
-  if (auto records = checkRecords(blocks.back()); !records) {
-    return records.error();
+  auto final = runFromTip(trail, tip, blocks);
+  if (!final) {
+    return final.error();
   }
   auto transfer = listedIn(blocks.back(), listed, accountId);
   if (!transfer) {
     return transfer.error();
   }
-  const bool final = blocks.back().block.finalAt <= slotStart(trail.config(), blocks.front().block.slot);
-  return CheckedTransfer{std::move(transfer.value()), final};
+  return CheckedTransfer{std::move(transfer.value()), final.value()};
 }
 
 chain_tx::Roe<CheckedTransfer> checkTransfer(const AuthorityTrail& trail, const Client::SignedTip& tip,
                                              const Client::SignedFinal& statement,
                                              const std::vector<Ledger::ChainNode>& blocks,
                                              const Client::TransferTo& listed, uint64_t accountId) {
-  auto named = finalOfTip(trail, tip, statement);
-  if (!named) {
-    return named.error();
-  }
-  if (!named.value()) {
-    return refused("The final block's statement names no final block yet: nothing is final under this tip");
-  }
-  if (named.value()->height < listed.height) {
-    return refused("Block " + std::to_string(listed.height) + " is above the final block the statement names (" +
-                   std::to_string(named.value()->height) + "): not final under this tip");
-  }
-  if (auto down = checkHeadersDownFrom(named.value()->height, named.value()->hash,
-                                       "the final block the statement names", blocks);
-      !down) {
-    return down.error();
-  }
-  if (blocks.front().block.slot != named.value()->slot) {
-    return refused("The final block's slot is not the one the statement names");
-  }
-  if (auto records = checkRecords(blocks.back()); !records) {
-    return records.error();
+  if (auto run = runFromFinal(trail, tip, statement, blocks, listed.height); !run) {
+    return run.error();
   }
   auto transfer = listedIn(blocks.back(), listed, accountId);
   if (!transfer) {
     return transfer.error();
   }
   return CheckedTransfer{std::move(transfer.value()), true};
+}
+
+chain_tx::Roe<CheckedTransferFrom> checkTransferFrom(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                     const std::vector<Ledger::ChainNode>& blocks,
+                                                     const Client::TransferFrom& listed, uint64_t accountId) {
+  auto final = runFromTip(trail, tip, blocks);
+  if (!final) {
+    return final.error();
+  }
+  auto transfer = listedFromIn(blocks.back(), listed, accountId);
+  if (!transfer) {
+    return transfer.error();
+  }
+  return CheckedTransferFrom{std::move(transfer.value()), final.value()};
+}
+
+chain_tx::Roe<CheckedTransferFrom> checkTransferFrom(const AuthorityTrail& trail, const Client::SignedTip& tip,
+                                                     const Client::SignedFinal& statement,
+                                                     const std::vector<Ledger::ChainNode>& blocks,
+                                                     const Client::TransferFrom& listed, uint64_t accountId) {
+  if (auto run = runFromFinal(trail, tip, statement, blocks, listed.height); !run) {
+    return run.error();
+  }
+  auto transfer = listedFromIn(blocks.back(), listed, accountId);
+  if (!transfer) {
+    return transfer.error();
+  }
+  return CheckedTransferFrom{std::move(transfer.value()), true};
 }
 
 chain_tx::Roe<void> checkAttachment(const ProvenAccount& account, const std::string& attachment) {
