@@ -652,7 +652,7 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-Lines Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params, const AmountText&) const {
   auto read = readParams<Params>(params);
   return read ? read.value().describe() : Lines{};
 }
@@ -661,7 +661,7 @@ std::string Program::name() const {
   return "series";
 }
 
-Lines Program::describeTerms(std::string_view terms) const {
+Lines Program::describeTerms(std::string_view terms, const AmountText&) const {
   auto read = Terms::decode(terms);
   if (!read) {
     return {};
@@ -684,7 +684,7 @@ Lines Program::describeTerms(std::string_view terms) const {
   return lines;
 }
 
-Lines Program::describeCall(uint16_t method, std::string_view args) const {
+Lines Program::describeCall(uint16_t method, std::string_view args, const AmountText& amount) const {
   if (method != M_COMMIT) {
     return {};
   }
@@ -696,13 +696,13 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
   return {{"Method", c.final ? "commit (its last)" : "commit"},
           {"Period", std::to_string(c.period)},
           {"Root", hexOf(c.root)},
-          {"Total", std::to_string(c.total)},
+          {"Total", amount(c.total, AccountIds::ID_GENESIS)},
           {"Depth", std::to_string(c.depth)},
           {"Last statement", std::to_string(c.lastSequence)},
           {"Deposits credited", std::to_string(c.deposits)}};
 }
 
-Lines Program::describeState(const ProgramAccount& account) const {
+Lines Program::describeState(const ProgramAccount& account, const AmountText& amount) const {
   auto terms = Terms::decode(account.terms);
   if (!terms) {
     return {};
@@ -716,7 +716,7 @@ Lines Program::describeState(const ProgramAccount& account) const {
   if (!st.kept.empty()) {
     const Kept& k = st.kept.back();
     lines.emplace_back("Newest commitment", "period " + std::to_string(k.period) + ", total " +
-                                                std::to_string(k.total) + ", statements to " +
+                                                amount(k.total, AccountIds::ID_GENESIS) + ", statements to " +
                                                 std::to_string(k.lastSequence) + ", slot " + std::to_string(k.slot));
     lines.emplace_back("Its root", hexOf(k.root));
   }

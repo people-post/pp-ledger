@@ -17,6 +17,11 @@ namespace {
 
 constexpr uint16_t kCount = 1;
 
+/** Amounts as plain digits: what these tests read is whether a line is there. */
+std::string text(uint64_t value, uint64_t) {
+  return std::to_string(value);
+}
+
 /** Counts its calls in its own storage, and refuses any method but `kCount`. */
 class Counter final : public Program {
 public:
@@ -96,17 +101,17 @@ TEST(ProgramTest, EachBuiltInOwnsItsParameters) {
     const std::string defaults = program->defaultParams();
     ASSERT_FALSE(defaults.empty()) << id;
     EXPECT_TRUE(program->checkParams(defaults).isOk()) << id;
-    EXPECT_FALSE(program->describeParams(defaults).empty()) << id;
+    EXPECT_FALSE(program->describeParams(defaults, text).empty()) << id;
     EXPECT_FALSE(program->checkParams(defaults.substr(1)).isOk()) << id << ": bytes that don't read";
-    EXPECT_TRUE(program->describeParams(defaults + "x").empty()) << id;
+    EXPECT_TRUE(program->describeParams(defaults + "x", text).empty()) << id;
   }
   std::set<std::string> names;
   for (uint64_t id : registry.ids()) {
     const Program* program = registry.find(id);
     EXPECT_FALSE(program->name().empty()) << id;
     names.insert(program->name());
-    EXPECT_TRUE(program->describeTerms("x").empty()) << id << ": terms that don't read show nothing";
-    EXPECT_TRUE(program->describeCall(999, "").empty()) << id << ": an unknown method shows nothing";
+    EXPECT_TRUE(program->describeTerms("x", text).empty()) << id << ": terms that don't read show nothing";
+    EXPECT_TRUE(program->describeCall(999, "", text).empty()) << id << ": an unknown method shows nothing";
   }
   EXPECT_EQ(names.size(), registry.ids().size()) << "each its own name";
   const Counter none;

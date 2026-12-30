@@ -793,8 +793,8 @@ Roe<void> Params::check() const {
   return {};
 }
 
-Lines Params::describe() const {
-  return {{"A challenge's deposit, least", std::to_string(minDeposit)},
+Lines Params::describe(const AmountText& amount) const {
+  return {{"A challenge's deposit, least", amount(minDeposit, kNative)},
           {"A challenge's answer window (s)", std::to_string(answerWindowSeconds)}};
 }
 
@@ -810,23 +810,23 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-Lines Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params, const AmountText& amount) const {
   auto read = readParams<Params>(params);
-  return read ? read.value().describe() : Lines{};
+  return read ? read.value().describe(amount) : Lines{};
 }
 
 std::string Program::name() const {
   return "challenge";
 }
 
-Lines Program::describeTerms(std::string_view terms) const {
+Lines Program::describeTerms(std::string_view terms, const AmountText& amount) const {
   auto read = Terms::decode(terms);
   if (!read) {
     return {};
   }
   const Terms& t = read.value();
   Lines lines = {{"Bond", std::to_string(t.bond)}, {"Challenger", std::to_string(t.challenger)}};
-  for (auto& line : t.opening.describe()) {
+  for (auto& line : t.opening.describe(amount)) {
     lines.push_back(std::move(line));
   }
   lines.emplace_back("Commitment",
@@ -836,7 +836,7 @@ Lines Program::describeTerms(std::string_view terms) const {
   return lines;
 }
 
-Lines Opening::describe() const {
+Lines Opening::describe(const AmountText& amountText) const {
   Lines lines;
   if (kind == Kind::Included) {
     lines.emplace_back("Claim", "the statement is in its commitment");
@@ -852,24 +852,24 @@ Lines Opening::describe() const {
   }
   if (kind == Kind::Holds) {
     lines.emplace_back("Leaf", hexOf(key));
-    lines.emplace_back("At least", std::to_string(amount));
+    lines.emplace_back("At least", amountText(amount, kNative));
     if (target) {
       lines.emplace_back("Held to period", std::to_string(target->period));
     }
   } else if (kind == Kind::Credited) {
-    lines.emplace_back("Credited", std::to_string(credit->purpose.credited));
+    lines.emplace_back("Credited", amountText(credit->purpose.credited, kNative));
     lines.emplace_back("Payee's leaf", credit->purpose.payee.kind == Leaf::KIND_HOLD ? "a hold" : "claimable");
     lines.emplace_back("Applied by", credit->byLeaf ? "the payer's leaf in period " + std::to_string(credit->period)
                                                     : "the debit statement");
   } else if (kind == Kind::Deposit) {
     lines.emplace_back("Vault", std::to_string(deposit->vault));
     lines.emplace_back("Deposit", std::to_string(deposit->number));
-    lines.emplace_back("At least", std::to_string(amount));
+    lines.emplace_back("At least", amountText(amount, kNative));
   }
   return lines;
 }
 
-Lines Program::describeCall(uint16_t method, std::string_view args) const {
+Lines Program::describeCall(uint16_t method, std::string_view args, const AmountText&) const {
   if (method == M_SETTLE) {
     return {{"Method", "settle"}};
   }
@@ -887,12 +887,12 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
   return {{"Method", "answer"}, {"With", "a later statement, #" + std::to_string(a.later.sequence)}};
 }
 
-Lines Program::describeState(const ProgramAccount& account) const {
+Lines Program::describeState(const ProgramAccount& account, const AmountText& amount) const {
   const Status st = statusOf(account);
   return {{"Status", st == Status::Open       ? "open"
                      : st == Status::Answered ? "answered"
                                               : "settled"},
-          {"Deposit held", std::to_string(account.held)}};
+          {"Deposit held", amount(account.held, kNative)}};
 }
 
 } // namespace pp::ledger::program::challenge

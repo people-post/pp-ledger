@@ -27,3 +27,8 @@ gtest_discover_tests(test_owner)
 add_executable(test_vault test_vault.cpp)
 target_link_libraries(test_vault PRIVATE pp_program GTest::gtest_main)
 gtest_discover_tests(test_vault)
+
+# What each program shows a person: every amount through the caller's text, with its token.
+add_executable(test_program_describe test_describe.cpp)
+target_link_libraries(test_program_describe PRIVATE pp_program GTest::gtest_main)
+gtest_discover_tests(test_program_describe)

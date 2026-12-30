@@ -8,6 +8,7 @@
 #include "ledger/ledger/Account.h"
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/ledger/Ledger.h"
+#include "ledger/program/Program.h"
 #include "common/ResultOrError.hpp"
 
 #include <cstdint>
@@ -196,8 +197,9 @@ struct ConfigBaseline {
 /**
  * How an amount reads: `value` in base units of token `tokenId` (0: the native token, which every fee is in), the
  * whole phrase (with the token when it is not the native one). The caller decides the units; this library holds none.
+ * The programs' own type: their lines take the same text.
  */
-using AmountText = std::function<std::string(uint64_t value, uint64_t tokenId)>;
+using AmountText = program::AmountText;
 
 /** The amount in base units, digits grouped, with its token when it is not the native one ("1,000 of token 5"). */
 std::string baseUnitsText(uint64_t value, uint64_t tokenId);
@@ -205,8 +207,8 @@ std::string baseUnitsText(uint64_t value, uint64_t tokenId);
 /**
  * A config update lists every setting it signs, always; against a baseline (`against`, else the file's configBefore)
  * each line that differs shows old → new, and the summary says whose baseline it is. Every amount it writes into the
- * title, headline or lines is `amount`'s text (`baseUnitsText` when empty); counts, heights, sizes and times are not
- * amounts. The built-in programs' own lines (terms, call arguments, params) are in base units.
+ * title, headline or lines is `amount`'s text (`baseUnitsText` when empty), the built-in programs' own lines (terms,
+ * call arguments, params) included; counts, heights, sizes and times are not amounts.
  */
 pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseline>& against = std::nullopt,
                            const AmountText& amount = {});

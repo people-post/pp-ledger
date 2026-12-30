@@ -45,8 +45,8 @@ struct Params {
   static Roe<Params> decode(std::string_view bytes);
   /** Within the bounds above. */
   Roe<void> check() const;
-  /** A name and a value a line, as a person reads them. */
-  Lines describe() const;
+  /** A name and a value a line, as a person reads them, each amount `amount`'s text. */
+  Lines describe(const AmountText& amount) const;
 };
 
 enum class Kind : uint8_t {
@@ -153,8 +153,8 @@ struct Opening {
   static ResultOrError<Opening, RoeErrorBase> decode(std::string_view bytes);
   /** It carries a statement: every kind but a credit applied by a leaf and a deposit. */
   bool hasStatement() const { return !deposit && (!credit || !credit->byLeaf); }
-  /** What it claims, a line a part, as a person reads it. */
-  Lines describe() const;
+  /** What it claims, a line a part, as a person reads it, each amount `amount`'s text. */
+  Lines describe(const AmountText& amount) const;
 };
 
 /** Set by the bond at creation, never changed. */
@@ -240,11 +240,11 @@ public:
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
   std::string defaultParams() const override;
   Roe<void> checkParams(std::string_view params) const override;
-  Lines describeParams(std::string_view params) const override;
+  Lines describeParams(std::string_view params, const AmountText& amount) const override;
   std::string name() const override;
-  Lines describeTerms(std::string_view terms) const override;
-  Lines describeCall(uint16_t method, std::string_view args) const override;
-  Lines describeState(const ProgramAccount& account) const override;
+  Lines describeTerms(std::string_view terms, const AmountText& amount) const override;
+  Lines describeCall(uint16_t method, std::string_view args, const AmountText& amount) const override;
+  Lines describeState(const ProgramAccount& account, const AmountText& amount) const override;
 
 private:
   Roe<void> answer(Host& host, std::string_view args) const;

@@ -34,19 +34,19 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-Lines Program::describeParams(std::string_view) const {
+Lines Program::describeParams(std::string_view, const AmountText&) const {
   return {};
 }
 
-Lines Program::describeTerms(std::string_view) const {
+Lines Program::describeTerms(std::string_view, const AmountText&) const {
   return {};
 }
 
-Lines Program::describeCall(uint16_t, std::string_view) const {
+Lines Program::describeCall(uint16_t, std::string_view, const AmountText&) const {
   return {};
 }
 
-Lines Program::describeState(const ProgramAccount&) const {
+Lines Program::describeState(const ProgramAccount&, const AmountText&) const {
   return {};
 }
 

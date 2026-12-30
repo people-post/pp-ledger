@@ -111,7 +111,7 @@ and cpp-httplib keep their own (`<CLI/CLI.hpp>`, `<httplib.h>`). `scripts/check/
 |----------|----------------|---------|
 | `src/chain/test/` | `pp_chain`, gtest | `test_chain`, `test_account_buffer` |
 | `src/operation/test/` | `pp_operation`, gtest | `test_operation` (links no network code) |
-| `src/program/test/` | `pp_program`, gtest | `test_program`: a program run behind a host made in the test (no chain); `test_program_formats` and `test_owner` link `pp_program_formats` only |
+| `src/program/test/` | `pp_program`, gtest | `test_program`: a program run behind a host made in the test (no chain); `test_program_describe`: every amount a program shows through the caller's text; `test_program_formats` and `test_owner` link `pp_program_formats` only |
 
 Other component tests remain under their folders (e.g. `src/common/test`, `src/ledger/test`, `src/network/test`).
 

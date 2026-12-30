@@ -1186,7 +1186,7 @@ Roe<void> Program::close(Host& host, std::string_view args) const {
   return bond::distribute(host, bond.terms.rentPeriods, final, decoded.value().shards, free.value());
 }
 
-Lines Program::describeCall(uint16_t method, std::string_view args) const {
+Lines Program::describeCall(uint16_t method, std::string_view args, const AmountText& amount) const {
   if (method == M_DEPOSIT) {
     auto read = DepositArgs::decode(args);
     if (!read) {
@@ -1201,7 +1201,7 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
     }
     const WithdrawArgs& a = read.value();
     return {{"Method", "withdraw"},
-            {"Amount", std::to_string(a.amount)},
+            {"Amount", amount(a.amount, kNative)},
             {"Destination", std::to_string(a.destination)},
             {"Proof", a.proof == WithdrawArgs::Proof::Statement ? "statement " + std::to_string(a.statement.sequence)
                                                                 : "the leaf in period " + std::to_string(a.period)}};
@@ -1213,7 +1213,7 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
     }
     return {{"Method", "return"},
             {"Deposit", std::to_string(read.value().deposit)},
-            {"Keep", std::to_string(read.value().keep)}};
+            {"Keep", amount(read.value().keep, kNative)}};
   }
   if (method == M_PAY) {
     auto read = PayArgs::decode(args);
@@ -1280,8 +1280,8 @@ Roe<void> Params::check() const {
   return {};
 }
 
-Lines Params::describe() const {
-  return {{"A vault's least deposit, least", std::to_string(minDeposit)}};
+Lines Params::describe(const AmountText& amount) const {
+  return {{"A vault's least deposit, least", amount(minDeposit, kNative)}};
 }
 
 std::string Program::defaultParams() const {
@@ -1296,16 +1296,16 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-Lines Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params, const AmountText& amount) const {
   auto read = readParams<Params>(params);
-  return read ? read.value().describe() : Lines{};
+  return read ? read.value().describe(amount) : Lines{};
 }
 
 std::string Program::name() const {
   return "vault";
 }
 
-Lines Program::describeTerms(std::string_view terms) const {
+Lines Program::describeTerms(std::string_view terms, const AmountText& amount) const {
   auto read = Terms::decode(terms);
   if (!read) {
     return {};
@@ -1317,10 +1317,10 @@ Lines Program::describeTerms(std::string_view terms) const {
           {"Series' terms (hash)", hexOf(t.seriesTerms)},
           {"Deposit records kept", std::to_string(t.depositsKept)},
           {"Payouts kept", std::to_string(t.payoutsKept)},
-          {"Least deposit", std::to_string(t.minDeposit)}};
+          {"Least deposit", amount(t.minDeposit, kNative)}};
 }
 
-Lines Program::describeState(const ProgramAccount& account) const {
+Lines Program::describeState(const ProgramAccount& account, const AmountText& amount) const {
   auto read = State::read(account);
   if (!read) {
     return {};
@@ -1330,7 +1330,7 @@ Lines Program::describeState(const ProgramAccount& account) const {
   Lines lines{{"Phase", phase},
               {"Deposits recorded", std::to_string(s.deposits)},
               {"Payouts recorded", std::to_string(s.payouts)},
-              {"Held", std::to_string(account.held)}};
+              {"Held", amount(account.held, kNative)}};
   if (s.phase != Phase::Open) {
     lines.emplace_back("Refunded from deposit", std::to_string(s.refundFrom));
   }
