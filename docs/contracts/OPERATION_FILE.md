@@ -54,6 +54,11 @@ a signature in the file is exactly a signature the node checks.
 - **Meaning comes from the record.** What a tool shows of an operation is computed from `record`
   every time; `kind` is a check, and `notes` are shown as the creator's words, never as what the
   operation does.
+- **Amounts.** The chain holds amounts as integers in base units, and this library holds no units.
+  A summary writes each amount through the caller's text for it (value and token; every fee is in
+  the native token, 0), so a tool shows amounts in its own units; without one, in base units with
+  the token named when it is not the native one. Counts, heights, sizes and times are not amounts.
+  The built-in programs' own lines (terms, call arguments, params) are still in base units.
 - **Signatures.** A signature counts when it verifies under one of `signers.publicKeys` and that
   key has not been counted already; others are invalid (shown, never submitted). Only a signer
   signs, and each key once. With `moreRecords`, a key has signed once it has signed every record.

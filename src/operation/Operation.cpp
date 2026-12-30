@@ -186,28 +186,33 @@ std::string bytesLine(const std::string& bytes) {
 }
 
 /** Every field of the config, for people: "every signed setting" rests on this (OperationTest guards its count). */
-void describeConfig(const BlockChainConfig& c, Summary& s) {
+void describeConfig(const BlockChainConfig& c, Summary& s, const AmountText& amount) {
+  // A count, a size or a duration: digits grouped. An amount of the native token: the caller's text.
   auto line = [&s](const std::string& label, uint64_t value) { s.lines.emplace_back(label, groupDigits(value)); };
+  auto money = [&s, &amount](const std::string& label, uint64_t value) {
+    s.lines.emplace_back(label, amount(value, 0));
+  };
   s.lines.emplace_back("Network", c.networkId);
-  line("Genesis time (Unix seconds)", c.genesisTime);
+  s.lines.emplace_back("Genesis time (Unix seconds)", std::to_string(c.genesisTime)); // a time, not a number to read
   line("Slot (seconds)", c.slotDuration);
   line("Slots per epoch", c.slotsPerEpoch);
   line("Transactions per block", c.maxTransactionsPerBlock);
   line("Block bytes", c.maxBlockBytes);
   line("Finality (seconds)", c.finalitySeconds);
   line("Transaction validity, longest (seconds)", c.maxValidationTimespanSeconds);
-  line("Mint per epoch, most", c.maxIssuancePerEpoch);
-  line("New account fee", c.newAccountFee);
-  std::ostringstream fees;
+  money("Mint per epoch, most", c.maxIssuancePerEpoch);
+  money("New account fee", c.newAccountFee);
+  // Each coefficient is an amount of the native token (per its unit of size).
+  std::string fees;
   for (size_t i = 0; i < c.minFeeCoefficients.size(); ++i) {
-    fees << (i ? ", " : "") << c.minFeeCoefficients[i];
+    fees += (i ? ", " : "") + amount(c.minFeeCoefficients[i], 0);
   }
-  s.lines.emplace_back("Fee coefficients", fees.str());
+  s.lines.emplace_back("Fee coefficients", fees);
   line("Free meta bytes", c.freeCustomMetaSize);
   line("Meta bytes, most", c.maxCustomMetaSize);
   line("Heartbeat slots", c.heartbeatSlots);
-  line("Miner stake, least", c.minerMinStake);
-  line("Miner registration fee", c.minerRegistrationFee);
+  money("Miner stake, least", c.minerMinStake);
+  money("Miner registration fee", c.minerRegistrationFee);
   line("Miner due after (slots)", c.minerDueAfterSlots);
   line("Miner missed slots, most", c.minerMaxMissedSlots);
   line("Miner re-registration cooldown (epochs)", c.minerReregisterCooldownEpochs);
@@ -240,7 +245,7 @@ void describeConfig(const BlockChainConfig& c, Summary& s) {
   }
   for (const auto& entry : c.programs.costs) {
     s.lines.emplace_back("Cost, program " + std::to_string(entry.program) + " method " + std::to_string(entry.method),
-                         groupDigits(entry.cost));
+                         amount(entry.cost, 0));
   }
 }
 
@@ -789,7 +794,13 @@ std::string groupDigits(uint64_t value) {
   return digits;
 }
 
-pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseline>& against) {
+std::string baseUnitsText(uint64_t value, uint64_t tokenId) {
+  return groupDigits(value) + (tokenId ? " of token " + std::to_string(tokenId) : "");
+}
+
+pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseline>& against,
+                           const AmountText& amountText) {
+  const AmountText amount = amountText ? amountText : AmountText(baseUnitsText);
   auto typed = op.record.decode();
   if (!typed) {
     return pp::Error("The record does not decode: " + typed.error().message);
@@ -801,12 +812,12 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
     case Kind::Transfer: {
       const auto& tx = std::get<Ledger::TxDefault>(typed.value());
       s.title = "Transfer";
-      s.headline = "Send " + groupDigits(tx.amount) + (tx.tokenId ? " of token " + std::to_string(tx.tokenId) : "") +
-                   " from " + accountName(tx.fromWalletId) + " to " + accountName(tx.toWalletId);
+      s.headline = "Send " + amount(tx.amount, tx.tokenId) + " from " + accountName(tx.fromWalletId) + " to " +
+                   accountName(tx.toWalletId);
       s.lines = {{"From", accountName(tx.fromWalletId)},
                  {"To", accountName(tx.toWalletId)},
-                 {"Amount", groupDigits(tx.amount) + (tx.tokenId ? " of token " + std::to_string(tx.tokenId) : "")},
-                 {"Fee", groupDigits(tx.fee)}};
+                 {"Amount", amount(tx.amount, tx.tokenId)},
+                 {"Fee", amount(tx.fee, 0)}};
       break;
     }
     case Kind::Batch: {
@@ -822,20 +833,18 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       std::map<uint64_t, uint64_t> totals;
       uint64_t fees = 0;
       for (const auto& tx : all) {
-        s.lines.emplace_back("To " + accountName(tx.toWalletId),
-                             groupDigits(tx.amount) + (tx.tokenId ? " of token " + std::to_string(tx.tokenId) : ""));
+        s.lines.emplace_back("To " + accountName(tx.toWalletId), amount(tx.amount, tx.tokenId));
         totals[tx.tokenId] += tx.amount;
         fees += tx.fee;
       }
       std::string sums;
       for (const auto& [token, total] : totals) {
-        s.lines.emplace_back(token ? "Total of token " + std::to_string(token) : "Total", groupDigits(total));
-        sums +=
-            (sums.empty() ? "" : " and ") + groupDigits(total) + (token ? " of token " + std::to_string(token) : "");
+        s.lines.emplace_back("Total", amount(total, token));
+        sums += (sums.empty() ? "" : " and ") + amount(total, token);
       }
       s.headline = "Send " + std::to_string(all.size()) + " transfers from " + accountName(all.front().fromWalletId) +
                    ", " + sums + " in all";
-      s.lines.emplace_back("Fees, all", groupDigits(fees));
+      s.lines.emplace_back("Fees, all", amount(fees, 0));
       if (!all.front().meta.empty()) {
         s.lines.emplace_back("Each carries", std::to_string(all.front().meta.size()) + " bytes of metadata");
         markDetail(s);
@@ -845,19 +854,19 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
     case Kind::Mint: {
       const auto& tx = std::get<Ledger::TxDefault>(typed.value());
       s.title = "Mint new tokens to the reserve";
-      s.headline = "Mint " + groupDigits(tx.amount) + " new tokens to the Reserve";
-      s.lines = {{"Amount", groupDigits(tx.amount)}, {"Fee", groupDigits(tx.fee)}};
+      s.headline = "Mint " + amount(tx.amount, 0) + " new tokens to the Reserve";
+      s.lines = {{"Amount", amount(tx.amount, 0)}, {"Fee", amount(tx.fee, 0)}};
       break;
     }
     case Kind::NewAccount: {
       const auto& tx = std::get<Ledger::TxNewUser>(typed.value());
       s.title = "Create an account";
-      s.headline = "Create " + accountName(tx.toWalletId) + ", with " + groupDigits(tx.amount) + " from " +
+      s.headline = "Create " + accountName(tx.toWalletId) + ", with " + amount(tx.amount, 0) + " from " +
                    accountName(tx.fromWalletId);
       s.lines = {{"Account", accountName(tx.toWalletId)},
                  {"Funded by", accountName(tx.fromWalletId)},
-                 {"Amount", groupDigits(tx.amount)},
-                 {"Fee", groupDigits(tx.fee)}};
+                 {"Amount", amount(tx.amount, 0)},
+                 {"Fee", amount(tx.fee, 0)}};
       UserAccount account;
       if (account.ltsFromString(tx.meta)) {
         s.lines.emplace_back("Its keys", keysLine(account.wallet.publicKeys, account.wallet.minSignatures));
@@ -887,7 +896,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       if (const auto& r = account.wallet.recovery; r.hasSet()) {
         s.lines.emplace_back("Its recovery set", recoveryLine(r.publicKeys, r.minSignatures, r.delaySeconds));
       }
-      s.lines.emplace_back("Fee", groupDigits(tx.fee));
+      s.lines.emplace_back("Fee", amount(tx.fee, 0));
       break;
     }
     case Kind::ProgramCreate: {
@@ -899,15 +908,15 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       s.headline =
           (name.empty() ? "Make " + accountName(tx.toWalletId) + ", running program " + std::to_string(tx.program)
                         : "Make " + accountName(tx.toWalletId) + ", a " + name + " account") +
-          ", with " + groupDigits(tx.amount) + " from " + accountName(tx.fromWalletId);
+          ", with " + amount(tx.amount, 0) + " from " + accountName(tx.fromWalletId);
       s.lines = {{"Account", accountName(tx.toWalletId)},
                  {"Program", std::to_string(tx.program) + (name.empty() ? " (not one this tool knows)" : ", " + name)},
                  {"Made and funded by", accountName(tx.fromWalletId)},
-                 {"Amount", groupDigits(tx.amount)},
-                 {"Of it held", groupDigits(tx.held)},
+                 {"Amount", amount(tx.amount, 0)},
+                 {"Of it held", amount(tx.held, 0)},
                  {"If it ends, its balances go to", accountName(tx.onEnd)},
                  {"Capacity (bytes)", groupDigits(tx.capacity)},
-                 {"Fee", groupDigits(tx.fee)}};
+                 {"Fee", amount(tx.fee, 0)}};
       const program::Lines terms = program ? program->describeTerms(tx.meta) : program::Lines{};
       if (terms.empty()) {
         s.lines.emplace_back(
@@ -933,7 +942,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         }
       }
       s.headline = "Call " + accountName(tx.toWalletId) + " from " + accountName(tx.fromWalletId) + ": " + method +
-                   ", paying " + groupDigits(tx.amount) + " into it";
+                   ", paying " + amount(tx.amount, 0) + " into it";
       s.lines = {{"Account", accountName(tx.toWalletId)}, {"Called by", accountName(tx.fromWalletId)}};
       if (call.empty()) {
         s.lines.emplace_back("Method", std::to_string(tx.method));
@@ -948,7 +957,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
               label, label == "Method" ? std::to_string(tx.method) + " (the file says: " + value + ")" : value);
         }
       }
-      s.lines.emplace_back("Paid into it", groupDigits(tx.amount));
+      s.lines.emplace_back("Paid into it", amount(tx.amount, 0));
       if (!tx.newAccountIds.empty()) {
         std::string ids;
         for (uint64_t id : tx.newAccountIds) {
@@ -957,7 +966,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         s.lines.emplace_back("Ids for the accounts it may make", ids);
         markDetail(s);
       }
-      s.lines.emplace_back("Fee", groupDigits(tx.fee));
+      s.lines.emplace_back("Fee", amount(tx.fee, 0));
       break;
     }
     case Kind::DomainAssign: {
@@ -966,7 +975,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       s.headline = "Give " + accountName(tx.walletId) + " the domain " + tx.domain;
       s.lines = {{"Account", accountName(tx.walletId)},
                  {"Its domain", tx.domain + " (its token's symbol; never changed)"},
-                 {"Fee (from the registrar)", groupDigits(tx.fee)}};
+                 {"Fee (from the registrar)", amount(tx.fee, 0)}};
       break;
     }
     case Kind::MinerProducerKey: {
@@ -985,7 +994,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                     "it alone signs the account's blocks and sign-ins (from the next block); it cannot move funds "
                     "or change the account"}};
       }
-      s.lines.emplace_back("Fee (from the account)", groupDigits(tx.fee));
+      s.lines.emplace_back("Fee (from the account)", amount(tx.fee, 0));
       break;
     }
     case Kind::AccountRecovery: {
@@ -1026,7 +1035,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       }
       s.lines.emplace_back("Signed by", "the account's recovery set");
       markDetail(s);
-      s.lines.emplace_back("Fee (from the account)", groupDigits(tx.fee));
+      s.lines.emplace_back("Fee (from the account)", amount(tx.fee, 0));
       break;
     }
     case Kind::ConfigUpdate: {
@@ -1048,7 +1057,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         base->whose = "the config its creator gives in the file (configBefore): not signed, not checked here";
       }
       Summary will;
-      describeConfig(meta.config, will);
+      describeConfig(meta.config, will, amount);
       // Only a baseline from the chain (full) may fold a setting as detail: the file's own configBefore is its
       // author's word, and a changed value copied into it must not hide the change.
       const bool fromChain = base && base->full;
@@ -1063,7 +1072,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                              "to see it against the config in force");
       } else {
         Summary was;
-        describeConfig(base->meta.config, was);
+        describeConfig(base->meta.config, was, amount);
         auto mark = [&changed](const std::string& old, const std::string& now) {
           ++changed;
           return old + " → " + now + "  [changed]";
@@ -1178,7 +1187,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                    std::to_string(op.moreRecords.size()) + (op.moreRecords.size() == 1 ? " account" : " accounts") +
                    " besides its own";
       s.lines.emplace_back("Starts", utl::formatTimestampLocal(meta.config.genesisTime));
-      describeConfig(meta.config, s);
+      describeConfig(meta.config, s, amount);
       s.lines.emplace_back("Admin keys", keysLine(meta.genesis.wallet.publicKeys, meta.genesis.wallet.minSignatures));
       if (!meta.genesis.wallet.domain.empty()) {
         s.lines.emplace_back("The native token's symbol",
@@ -1199,7 +1208,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         const bool miner = created.wallet.miner.registered;
         std::string line = keysLine(created.wallet.publicKeys, created.wallet.minSignatures);
         if (account.value().amount > 0) {
-          line = groupDigits(account.value().amount) + (miner ? " staked; keys " : "; keys ") + line;
+          line = amount(account.value().amount, 0) + (miner ? " staked; keys " : "; keys ") + line;
         }
         if (!created.wallet.domain.empty()) {
           line = created.wallet.domain + "; " + line;
