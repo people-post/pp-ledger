@@ -12,7 +12,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pp::ledger::program {
@@ -163,8 +165,14 @@ TEST(DescribeTest, ASeriesAmountsAreTheCallersText) {
   commit.total = 7'400'001;
   commit.depth = 2;
   commit.lastSequence = 9;
-  expectAmounts(series.describeCall(series::M_COMMIT, commit.encode(), marker), {{7'400'001, kNative}},
-                "a series' commit");
+  // A commit's arguments do not say whether a vault holds the money behind its total: a plain number.
+  const Lines committed = series.describeCall(series::M_COMMIT, commit.encode(), marker);
+  ASSERT_FALSE(committed.empty());
+  for (const auto& [label, value] : committed) {
+    EXPECT_EQ(value.find('<'), std::string::npos) << label << ": " << value << " is shown as a token's amount";
+  }
+  EXPECT_NE(std::find(committed.begin(), committed.end(), std::pair<std::string, std::string>{"Total", "7400001"}),
+            committed.end());
 
   series::Terms terms;
   terms.owner = AccountIds::ID_FIRST_USER;
@@ -182,7 +190,21 @@ TEST(DescribeTest, ASeriesAmountsAreTheCallersText) {
   Writer head;
   head.u64(1).u8(0).u64(0);
   account.storage["state"] = head.bytes();
-  expectAmounts(series.describeState(account, marker), {{7'400'002, kNative}}, "a series' state");
+  // With no vault behind it, the total's unit is the statements' own: a plain number.
+  const Lines alone = series.describeState(account, marker);
+  ASSERT_FALSE(alone.empty());
+  bool plain = false;
+  for (const auto& [label, value] : alone) {
+    EXPECT_EQ(value.find('<'), std::string::npos) << label << ": " << value << " is shown as a token's amount";
+    plain = plain || value.find("total 7400002,") != std::string::npos;
+  }
+  EXPECT_TRUE(plain);
+  // A vault holding the money behind it: the native token.
+  terms.bond = AccountIds::ID_FIRST_USER + 1;
+  terms.lateFee = 10;
+  terms.vault = AccountIds::ID_FIRST_USER + 2;
+  account.terms = terms.encode();
+  expectAmounts(series.describeState(account, marker), {{7'400'002, kNative}}, "a series' state with a vault");
 }
 
 TEST(DescribeTest, ADistributionsAmountsAreTheCallersText) {
