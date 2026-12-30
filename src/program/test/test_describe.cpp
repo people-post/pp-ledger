@@ -64,6 +64,17 @@ void expectAmounts(const Lines& lines, const std::vector<Amount>& amounts, const
   }
 }
 
+/** `lines` carry no amount in the caller's text, and `digits` as a plain number: a value whose unit is not known. */
+void expectPlain(const Lines& lines, const std::string& digits, const std::string& what) {
+  ASSERT_FALSE(lines.empty()) << what << ": no lines (the bytes do not read)";
+  bool found = false;
+  for (const auto& [label, value] : lines) {
+    EXPECT_EQ(value.find('<'), std::string::npos) << what << ": " << label << " " << value << " is a token's amount";
+    found = found || value == digits;
+  }
+  EXPECT_TRUE(found) << what << ": " << digits << " is not shown as a plain number";
+}
+
 const Program& builtIn(uint64_t id) {
   const Program* program = Registry::builtIn().find(id);
   EXPECT_NE(program, nullptr) << id;
@@ -127,17 +138,19 @@ TEST(DescribeTest, AChallengesAmountsAreTheCallersText) {
   params.minDeposit = 7'200'001;
   expectAmounts(challenge.describeParams(params.encode(), marker), {{7'200'001, kNative}}, "a challenge's params");
 
-  // What a challenge claims, in each kind that carries an amount: in its terms, and in a bond's challenge call.
+  // What a challenge claims, in each kind that carries an amount: in its terms, and in a bond's challenge call. A leaf's
+  // amount is in the series' statement unit, which the claim does not tie to a vault: a plain number. A vault
+  // deposit's is native.
   challenge::Opening holds;
   holds.kind = challenge::Kind::Holds;
   holds.key = kHash;
   holds.amount = 7'200'002;
-  expectAmounts(holds.describe(marker), {{7'200'002, kNative}}, "a claim that a leaf holds");
+  expectPlain(holds.describe(marker), "7200002", "a claim that a leaf holds");
   challenge::Opening credited;
   credited.kind = challenge::Kind::Credited;
   credited.credit = challenge::Opening::Credit{};
   credited.credit->purpose.credited = 7'200'003;
-  expectAmounts(credited.describe(marker), {{7'200'003, kNative}}, "a claim that a credit is in");
+  expectPlain(credited.describe(marker), "7200003", "a claim that a credit is in");
   challenge::Opening deposit;
   deposit.kind = challenge::Kind::Deposit;
   deposit.deposit = challenge::Opening::DepositCredit{};

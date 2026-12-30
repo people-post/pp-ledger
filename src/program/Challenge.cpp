@@ -852,12 +852,14 @@ Lines Opening::describe(const AmountText& amountText) const {
   }
   if (kind == Kind::Holds) {
     lines.emplace_back("Leaf", hexOf(key));
-    lines.emplace_back("At least", amountText(amount, kNative));
+    // A leaf's amount is in the series' statement unit: native only with a vault behind the series, which nothing
+    // here says. A plain number, never shown in a token's units.
+    lines.emplace_back("At least", std::to_string(amount));
     if (target) {
       lines.emplace_back("Held to period", std::to_string(target->period));
     }
   } else if (kind == Kind::Credited) {
-    lines.emplace_back("Credited", amountText(credit->purpose.credited, kNative));
+    lines.emplace_back("Credited", std::to_string(credit->purpose.credited)); // a leaf's unit, as above
     lines.emplace_back("Payee's leaf", credit->purpose.payee.kind == Leaf::KIND_HOLD ? "a hold" : "claimable");
     lines.emplace_back("Applied by", credit->byLeaf ? "the payer's leaf in period " + std::to_string(credit->period)
                                                     : "the debit statement");
