@@ -39,8 +39,8 @@ struct Params {
   static Roe<Params> decode(std::string_view bytes);
   /** Within the bounds above. */
   Roe<void> check() const;
-  /** A name and a value a line, as a person reads them. */
-  Lines describe() const;
+  /** A name and a value a line, as a person reads them, each amount `amount`'s text. */
+  Lines describe(const AmountText& amount) const;
 };
 
 /** Set at creation, never changed. */
@@ -300,13 +300,13 @@ class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
-  Lines describeCall(uint16_t method, std::string_view args) const override;
+  Lines describeCall(uint16_t method, std::string_view args, const AmountText& amount) const override;
   std::string defaultParams() const override;
   Roe<void> checkParams(std::string_view params) const override;
-  Lines describeParams(std::string_view params) const override;
+  Lines describeParams(std::string_view params, const AmountText& amount) const override;
   std::string name() const override;
-  Lines describeTerms(std::string_view terms) const override;
-  Lines describeState(const ProgramAccount& account) const override;
+  Lines describeTerms(std::string_view terms, const AmountText& amount) const override;
+  Lines describeState(const ProgramAccount& account, const AmountText& amount) const override;
 
 private:
   Roe<void> deposit(Host& host, std::string_view args) const;

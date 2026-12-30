@@ -297,7 +297,7 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-Lines Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params, const AmountText&) const {
   auto read = readParams<Params>(params);
   return read ? read.value().describe() : Lines{};
 }
@@ -306,19 +306,19 @@ std::string Program::name() const {
   return "distribution";
 }
 
-Lines Program::describeTerms(std::string_view terms) const {
+Lines Program::describeTerms(std::string_view terms, const AmountText& amount) const {
   auto read = Terms::decode(terms);
   if (!read) {
     return {};
   }
   const Terms& t = read.value();
   return {{"Root", hexOf(t.root)},
-          {"Total", std::to_string(t.total)},
+          {"Total", amount(t.total, kNative)},
           {"Depth", std::to_string(t.depth)},
-          {"Pot", std::to_string(t.pot)}};
+          {"Pot", amount(t.pot, kNative)}};
 }
 
-Lines Program::describeCall(uint16_t method, std::string_view args) const {
+Lines Program::describeCall(uint16_t method, std::string_view args, const AmountText& amount) const {
   if (method != M_CLAIM) {
     return {};
   }
@@ -327,7 +327,7 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
     return {};
   }
   const Claim& c = read.value();
-  Lines lines = {{"Method", "claim"}, {"Leaf", std::to_string(c.path.index)}, {"Amount", std::to_string(c.amount)}};
+  Lines lines = {{"Method", "claim"}, {"Leaf", std::to_string(c.path.index)}, {"Amount", amount(c.amount, kNative)}};
   if (c.form == ClaimForm::Account) {
     lines.emplace_back("Paid to", "the signer, by its key " + std::to_string(c.keyIndex));
   } else {
@@ -336,7 +336,7 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
   return lines;
 }
 
-Lines Program::describeState(const ProgramAccount& account) const {
+Lines Program::describeState(const ProgramAccount& account, const AmountText& amount) const {
   uint64_t claimed = 0;
   if (const auto it = account.storage.find(std::string(kClaimedKey)); it != account.storage.end()) {
     for (unsigned char byte : it->second) {
@@ -345,7 +345,7 @@ Lines Program::describeState(const ProgramAccount& account) const {
       }
     }
   }
-  return {{"Leaves claimed", std::to_string(claimed)}, {"Left in the pot", std::to_string(account.held)}};
+  return {{"Leaves claimed", std::to_string(claimed)}, {"Left in the pot", amount(account.held, kNative)}};
 }
 
 } // namespace pp::ledger::program::distribution

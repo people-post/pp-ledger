@@ -235,7 +235,7 @@ void describeConfig(const BlockChainConfig& c, Summary& s, const AmountText& amo
     // Each program describes its own (PG030); bytes no program here reads show as their size.
     const program::Program* program = program::Registry::builtIn().find(entry.program);
     auto described =
-        program ? program->describeParams(entry.bytes) : std::vector<std::pair<std::string, std::string>>{};
+        program ? program->describeParams(entry.bytes, amount) : std::vector<std::pair<std::string, std::string>>{};
     if (described.empty()) {
       s.lines.emplace_back("Params, program " + std::to_string(entry.program), bytesLine(entry.bytes));
     }
@@ -918,7 +918,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                  {"If it ends, its balances go to", accountName(tx.onEnd)},
                  {"Capacity (bytes)", groupDigits(tx.capacity)},
                  {"Fee", amount(tx.fee, 0)}};
-      const program::Lines terms = program ? program->describeTerms(tx.meta) : program::Lines{};
+      const program::Lines terms = program ? program->describeTerms(tx.meta, amount) : program::Lines{};
       if (terms.empty()) {
         s.lines.emplace_back(
             "Terms", std::to_string(tx.meta.size()) + " bytes" + (program ? " that do not read as its terms" : ""));
@@ -931,7 +931,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
     case Kind::ProgramCall: {
       const auto& tx = std::get<Ledger::TxProgramCall>(typed.value());
       const program::Program* program = op.program ? program::Registry::builtIn().find(op.program) : nullptr;
-      const program::Lines call = program ? program->describeCall(tx.method, tx.meta) : program::Lines{};
+      const program::Lines call = program ? program->describeCall(tx.method, tx.meta, amount) : program::Lines{};
       s.title = "Call a program account";
       // The signed method number, always; a name only as the file's reading: the program is the creator's word,
       // unsigned, and method numbers overlap across programs.

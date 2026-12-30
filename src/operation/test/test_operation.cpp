@@ -6,6 +6,7 @@
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Challenge.h"
+#include "ledger/program/Distribution.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Vault.h"
 #include "ledger/common/Utilities.h"
@@ -664,6 +665,22 @@ TEST(OperationTest, EveryAmountASummaryWritesIsTheCallersText) {
   expectAmountsThroughTheCaller(
       programCall(from(alice), alice + 1, program::BuiltIn::SERIES, 1, "", 7'001'001, {}, 7'001'002),
       {{7'001'001, 0}, {7'001'002, 0}}, "a program call");
+  // A program's own lines too: a distribution's terms carry its total and its pot.
+  program::distribution::Terms pot;
+  pot.root = std::string(32, '\x11');
+  pot.total = 7'001'011;
+  pot.depth = 2;
+  pot.pot = 7'001'012;
+  ProgramAccountSpec potSpec;
+  potSpec.id = alice + 2;
+  potSpec.program = program::BuiltIn::DISTRIBUTION;
+  potSpec.terms = pot.encode();
+  potSpec.capacity = pot.capacityNeeded();
+  potSpec.amount = 7'001'014;
+  potSpec.held = 7'001'013;
+  expectAmountsThroughTheCaller(programCreate(from(alice), potSpec, 7'001'015),
+                                {{7'001'011, 0}, {7'001'012, 0}, {7'001'013, 0}, {7'001'014, 0}, {7'001'015, 0}},
+                                "a distribution account made, its terms");
 
   // A config: its amount settings, each fee coefficient, each method's cost; against a config before it too.
   GenesisAccountMeta next;

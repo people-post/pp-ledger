@@ -20,6 +20,7 @@ std::string termsHash(std::string_view terms) {
 namespace {
 
 constexpr size_t kHashBytes = 32;
+constexpr uint64_t kNative = AccountIds::ID_GENESIS;
 /** Any one span of slots a series states: about 35 000 years of 1 s slots. */
 constexpr uint64_t kMaxSlots = uint64_t{1} << 40;
 constexpr uint64_t kSecondsPerDay = 86'400;
@@ -652,7 +653,7 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-Lines Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params, const AmountText&) const {
   auto read = readParams<Params>(params);
   return read ? read.value().describe() : Lines{};
 }
@@ -661,7 +662,7 @@ std::string Program::name() const {
   return "series";
 }
 
-Lines Program::describeTerms(std::string_view terms) const {
+Lines Program::describeTerms(std::string_view terms, const AmountText&) const {
   auto read = Terms::decode(terms);
   if (!read) {
     return {};
@@ -684,7 +685,7 @@ Lines Program::describeTerms(std::string_view terms) const {
   return lines;
 }
 
-Lines Program::describeCall(uint16_t method, std::string_view args) const {
+Lines Program::describeCall(uint16_t method, std::string_view args, const AmountText& /*amount*/) const {
   if (method != M_COMMIT) {
     return {};
   }
@@ -696,13 +697,15 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
   return {{"Method", c.final ? "commit (its last)" : "commit"},
           {"Period", std::to_string(c.period)},
           {"Root", hexOf(c.root)},
+          // A commit's arguments do not say whether a vault holds the money behind the total: its unit is not
+          // known here, so it is a plain number, never shown in a token's units.
           {"Total", std::to_string(c.total)},
           {"Depth", std::to_string(c.depth)},
           {"Last statement", std::to_string(c.lastSequence)},
           {"Deposits credited", std::to_string(c.deposits)}};
 }
 
-Lines Program::describeState(const ProgramAccount& account) const {
+Lines Program::describeState(const ProgramAccount& account, const AmountText& amount) const {
   auto terms = Terms::decode(account.terms);
   if (!terms) {
     return {};
@@ -715,9 +718,12 @@ Lines Program::describeState(const ProgramAccount& account) const {
   Lines lines = {{"Periods committed", std::to_string(st.next)}, {"Ended", st.ended ? "yes" : "no"}};
   if (!st.kept.empty()) {
     const Kept& k = st.kept.back();
-    lines.emplace_back("Newest commitment", "period " + std::to_string(k.period) + ", total " +
-                                                std::to_string(k.total) + ", statements to " +
-                                                std::to_string(k.lastSequence) + ", slot " + std::to_string(k.slot));
+    // The total is an amount of the native token only when a vault holds the money behind it (its terms say so);
+    // else its unit is the statements' own, a plain number.
+    const std::string total = terms.value().vault != 0 ? amount(k.total, kNative) : std::to_string(k.total);
+    lines.emplace_back("Newest commitment", "period " + std::to_string(k.period) + ", total " + total +
+                                                ", statements to " + std::to_string(k.lastSequence) + ", slot " +
+                                                std::to_string(k.slot));
     lines.emplace_back("Its root", hexOf(k.root));
   }
   return lines;

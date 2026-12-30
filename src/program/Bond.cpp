@@ -1536,7 +1536,7 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
-Lines Program::describeParams(std::string_view params) const {
+Lines Program::describeParams(std::string_view params, const AmountText&) const {
   auto read = readParams<Params>(params);
   return read ? read.value().describe() : Lines{};
 }
@@ -1561,7 +1561,7 @@ std::string faultName(Fault fault) {
 
 } // namespace
 
-Lines Program::describeTerms(std::string_view terms) const {
+Lines Program::describeTerms(std::string_view terms, const AmountText&) const {
   auto read = Terms::decode(terms);
   if (!read) {
     return {};
@@ -1591,7 +1591,7 @@ Lines Program::describeTerms(std::string_view terms) const {
           {"Timely challenges counted over (periods)", std::to_string(t.timelyPeriods)}};
 }
 
-Lines Program::describeCall(uint16_t method, std::string_view args) const {
+Lines Program::describeCall(uint16_t method, std::string_view args, const AmountText& amount) const {
   switch (method) {
     case M_SLASH: {
       auto read = Slash::decode(args);
@@ -1630,7 +1630,7 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
         return {};
       }
       Lines lines = {{"Method", "challenge"}};
-      for (auto& line : read.value().describe()) {
+      for (auto& line : read.value().describe(amount)) {
         lines.push_back(std::move(line));
       }
       return lines;
@@ -1653,7 +1653,7 @@ Lines Program::describeCall(uint16_t method, std::string_view args) const {
   }
 }
 
-Lines Program::describeState(const ProgramAccount& account) const {
+Lines Program::describeState(const ProgramAccount& account, const AmountText& amount) const {
   auto read = State::read(account);
   if (!read) {
     return {};
@@ -1666,7 +1666,7 @@ Lines Program::describeState(const ProgramAccount& account) const {
   Lines lines = {{"Status", status},
                  {"Challenges open", std::to_string(st.openChallenges)},
                  {"Timely challenges open", std::to_string(st.openTimely)},
-                 {"Stake held", std::to_string(account.held)}};
+                 {"Stake held", amount(account.held, kNative)}};
   if (st.badPeriod) {
     lines.emplace_back("Earliest period left unanswered", std::to_string(*st.badPeriod));
     lines.emplace_back("Last good commitment",

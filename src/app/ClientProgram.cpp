@@ -572,9 +572,9 @@ int ProgramCommands::run(pp::ledger::Client* client) {
               << "  Capacity: " << a.program.capacity << " bytes, " << a.program.stateBytes() << " used\n";
     if (program) {
       std::cout << "Terms:\n";
-      printLines(program->describeTerms(a.program.terms));
+      printLines(program->describeTerms(a.program.terms, op::baseUnitsText));
       std::cout << "State:\n";
-      printLines(program->describeState(a.program));
+      printLines(program->describeState(a.program, op::baseUnitsText));
     }
     return 0;
   }

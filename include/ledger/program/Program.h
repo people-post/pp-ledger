@@ -40,6 +40,12 @@ using Roe = ResultOrError<T, Error>;
 /** What a program shows a person: a name and a value a line. */
 using Lines = std::vector<std::pair<std::string, std::string>>;
 
+/**
+ * How an amount reads: `value` in base units of token `tokenId` (0: the native token), the whole phrase. The caller
+ * decides the units; programs hold none and write every amount through it.
+ */
+using AmountText = std::function<std::string(uint64_t value, uint64_t tokenId)>;
+
 /** The block a call runs in: every deadline is read against it, lazily (PG014). */
 struct Now {
   uint64_t height{0};
@@ -185,21 +191,22 @@ public:
   virtual std::string defaultParams() const { return {}; }
   /** May a network set these parameter bytes? They read, exactly, and keep to the program's bounds. */
   virtual Roe<void> checkParams(std::string_view params) const;
-  /** These parameter bytes as a person reads them. Bytes that don't read: none. */
-  virtual Lines describeParams(std::string_view params) const;
+  /** These parameter bytes as a person reads them, each amount `amount`'s text. Bytes that don't read: none. */
+  virtual Lines describeParams(std::string_view params, const AmountText& amount) const;
 
   /**
    * How a program shows itself to a person (PG031): tools and operation files show program records
-   * from these, and know nothing of any one program. Bytes that don't read: no lines.
+   * from these, and know nothing of any one program. Each amount is `amount`'s text, with its token. Bytes that
+   * don't read: no lines.
    */
   /** Its name: one lowercase word. */
   virtual std::string name() const { return {}; }
   /** An account's terms. */
-  virtual Lines describeTerms(std::string_view terms) const;
+  virtual Lines describeTerms(std::string_view terms, const AmountText& amount) const;
   /** A call: `method`'s name, then its arguments. An unknown method: none. */
-  virtual Lines describeCall(uint16_t method, std::string_view args) const;
+  virtual Lines describeCall(uint16_t method, std::string_view args, const AmountText& amount) const;
   /** An account's state, from its storage. */
-  virtual Lines describeState(const ProgramAccount& account) const;
+  virtual Lines describeState(const ProgramAccount& account, const AmountText& amount) const;
 };
 
 /**
