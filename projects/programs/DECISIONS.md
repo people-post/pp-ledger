@@ -1254,7 +1254,9 @@ where a settlement may rightly name up to 2^(depth − shardDepth) of them.
 ([DESIGN § Tokens other than the native one](DESIGN.md#tokens-other-than-the-native-one-pg052)). Amends PG008's
 "`held` is native only".  
 **Decision:** A series, a vault, a bond and a distribution each name one token in their terms (terms version 2), and
-every amount inside the instance is in it. A program account's `held`, and the `amount` a create or a call pays in,
+every amount inside the instance is in it. Instances linked by their terms (a series, its vault and its bond; a
+distribution and the bond or vault that makes it) name the same token: the creation that makes a link refuses another
+token's, and a call pays an instance only in its token. A program account's `held`, and the `amount` a create or a call pays in,
 become maps `token → u64` in the canonical form of the effects' `deltas` (ascending token, no zero amount): at most 16
 entries in the bytes, and at most one, the native token, until other tokens are taken. The fee and the challenge's
 deposit stay native. Built in two steps: the formats before any network switches a program on (they replace the old

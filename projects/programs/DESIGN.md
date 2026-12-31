@@ -91,6 +91,23 @@ every amount inside the instance is in that token. A holder of several tokens ru
   reference and the leaves need no token field.
 - A sum tree never adds two units.
 - The bond's `lateFee`, its slash and the prover's share are in the instance's token: a bond per token needs no price.
+  The late fee goes, as today, to the fee account, now in that token: the series passes it out of the call's
+  `amounts` entry in its token, and the fee account holds it as any account holds a balance. Kept choice 2 below is
+  the ledger's price for a record, unchanged; a penalty inside a program's money is not that price. In the rules in
+  force, nothing moves a balance of the fee account on its own: one leaves only by a transfer its key holders sign,
+  which may carry any token. Step 2 states, before it is built, what becomes of the fee account's balances in issued
+  tokens.
+- **Linked instances name the same token.** Where an instance's terms name another instance, the creation that makes
+  the link is refused unless both name the same token. The vault's creation refuses a series of another token; the
+  bond's creation refuses a series or a vault of another token; a distribution that a bond's `settle` or a vault's
+  `close` makes is in its maker's token, and one made directly names its own. The series, made first, checks nothing
+  new: a bond counts for it only when it names the series back (PG045), and that bond's creation checked the token. The
+  challenge names no token: it holds its native deposit, and what a slash pays out of the bond is in the bond's token.
+  So cover compares one unit, and a settlement pays in the token its tree counts.
+- **A call pays an instance only in its token.** A call whose `amounts` name any other token is refused; the fee is
+  apart from `amounts`, native as for every record.
+- Both rules are written and tested in step 1, where they can't fail (only the native token is taken), so that step 2
+  only lifts a refusal (condition (2) below).
 - The challenge keeps a native deposit (below).
 
 ### Two steps
@@ -144,7 +161,9 @@ record, not a new one.
   or format change). Tried at 0 entries (an account holding nothing for others, a call paying nothing), 1, 16 and 17.
 - **Rent.** Today rent is the size fee on 52 + `terms` + `capacity` bytes, `held` a fixed 8 of the 52. Under B the 52
   stays: its 8 bytes are the native entry's place, and each further entry counts 16 bytes (token and amount) inside
-  `capacity`, as storage does. So a native instance's rent is the same in step 1 and after step 2 (condition (2)).
+  `capacity`, as storage does. So a native instance's rent is the same in step 1 and after step 2 (condition (2)). In step 2, an effect that
+  would give an account a new `held` entry beyond what its `capacity` has room for fails the call, as a storage write
+  past `capacity` does, and nothing of the call is applied: never a dropped entry. Step 1 has no second entry.
 - **Create.** Per token, `held[t] ≤ amounts[t]`. The fee is native, as for every record, and still covers the new
   account's rent and `newAccountFee`; renewal takes native above `held[native]` alone. A create that pays only an
   issued token has no native for its renewals beyond what its fee covered, as for any account, and is refused when its
@@ -187,14 +206,22 @@ The new token id is tried:
   refused at creation and on a call);
 - at a token whose issuer ends later (step 2 states what an instance holding it does then, before it is built: its
   `held` stays a balance like any account's, and payouts still move it);
+- at a late fee in an issued token, which reaches the fee account (step 2 states, before it is built, what becomes of
+  the fee account's balances in issued tokens: in the rules in force they stay until its key holders send them);
 - in the user and system ranges (not a token: refused);
 - under B: a map out of order, with a duplicate key, a zero amount, a second entry (refused, step 1), or more than 16
-  entries (refused by the bytes).
+  entries (refused by the bytes);
+- across linked instances, one try per link: a vault over a series of another token, a bond over a series of another
+  token, a bond over a vault of another token (each refused at creation), a distribution made by `settle` or `close`
+  (its terms carry the maker's token), and a call paying an instance in another token (refused). In step 1 the
+  non-native id is refused first, so the link checks are tried directly with two token ids, and end to end in step 2;
+- in step 2, a call whose effects would add a `held` entry with `capacity` full (the call fails, nothing applied).
 
 ### Sizes
 
 - **Step 1:** one PR of moderate size: the formats, the refusals, the operation-file kinds and pp-client flags, the
-  WIRE_SCHEMA, OPERATION_FILE and PROGRAMS § 9 text, known answers and the refusal tests. No money logic.
+  WIRE_SCHEMA, OPERATION_FILE and PROGRAMS § 9 text, the token checks between linked instances, known answers and
+  the refusal tests. No money logic.
 - **Step 2:** about two to three times step 1: the host per token, every money path of the four programs in the
   instance's token (deposit, withdraw, pay, return, refund, drain, close, cover, slash, `lateFee`, distributions,
   claims), tests per program with an issued token, the L1 smoke with one, and an epoch's release if a network has
