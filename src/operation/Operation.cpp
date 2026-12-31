@@ -1160,12 +1160,12 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       if (!cert.ltsFromString(tx.meta)) {
         return pp::Error("The beacon certificate does not decode");
       }
-      s.lines = {
-          {"Generation", std::to_string(cert.generation)},
-          {"Beacon key", fingerprint(cert.publicKey)},
-          {"Cutover",
-           cert.hasCutover() ? "block " + std::to_string(cert.cutoverHeight) + " (blocks after it are dropped)" : "none"},
-          {"Dial hints", std::to_string(cert.dialHints.size())}};
+      s.lines = {{"Generation", std::to_string(cert.generation)},
+                 {"Beacon key", fingerprint(cert.publicKey)},
+                 {"Cutover", cert.hasCutover()
+                                 ? "block " + std::to_string(cert.cutoverHeight) + " (blocks after it are dropped)"
+                                 : "none"},
+                 {"Dial hints", std::to_string(cert.dialHints.size())}};
       markDetail(s);
       s.lines.emplace_back("Seed anchor", cert.hasSeedChain() ? utl::hexEncode(cert.seedAnchor) + ", epoch " +
                                                                     std::to_string(cert.seedAnchorEpoch) + ", " +
