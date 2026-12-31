@@ -162,6 +162,56 @@ pp::Roe<std::vector<Ledger::Record>> signedRecords(const Operation& op);
  */
 pp::Roe<void> checkConfigNetwork(const Operation& op);
 
+struct PhraseArg;
+
+/**
+ * A piece of a summary as words an app can say in its own language: a key naming an English template, the template's
+ * arguments, and the English text. `key` empty: `text` is data (an amount from the caller's AmountText, a number, a
+ * key's fingerprint, a domain, a network id) or a program's line, which has no key yet; it is shown as it is.
+ *
+ * Keys and their placeholder names are an interface for apps: a key's English template may be reworded; its
+ * placeholders and its meaning never change. A different meaning is a new key. `summaryKeys()` lists every key with
+ * its template.
+ *
+ * A keyed phrase's `text` is `render(phrase, English)`, said by the same code an app uses. How deep phrases nest is
+ * fixed by this library's code, never by the operation's data (at most four levels): a list of any length (the keys
+ * of a set, the totals of a batch) is one argument of data the library joins. Where a word has a singular and a
+ * plural, the key picks the form ("op.value.key_count_one" and "op.value.key_count"); that covers English and Chinese.
+ * A language with more forms needs the count itself, a later change.
+ */
+struct Phrase {
+  std::string key;
+  std::vector<PhraseArg> args;
+  std::string text;
+};
+
+/** An argument of a phrase: `{name}` in its template. Its own phrase is said first, then put in once. */
+struct PhraseArg {
+  std::string name;
+  Phrase value;
+};
+
+/** A line of a summary: what it is about (`label`) and what the operation does to it (`value`). */
+struct SummaryLine {
+  Phrase label;
+  Phrase value;
+};
+
+/** Every key a built-in summary can hold, with its English template ("op.transfer.headline", "Send {amount} …"). */
+const std::vector<std::pair<std::string, std::string>>& summaryKeys();
+
+/** The template for a key, in some language; null when that language has none. */
+using TemplateOf = std::function<const std::string*(const std::string& key)>;
+
+/**
+ * `phrase` in the language of `templateOf`: each `{name}` of the key's template replaced by its argument, said the
+ * same way. What an argument says is put in as it is and never read for placeholders again, so a name from an
+ * operation file holding "{amount}" shows as typed. Empty when a key, or a key of an argument, has no template, or
+ * when a template's placeholders are not exactly the phrase's arguments: the caller then shows the library's English
+ * (`text`) for the whole summary, not a mix within one sentence.
+ */
+std::optional<std::string> render(const Phrase& phrase, const TemplateOf& templateOf);
+
 /** What an operation does, for people: recomputed from the record, every time. */
 struct Summary {
   std::string title;
@@ -181,6 +231,20 @@ struct Summary {
   /** The record's validity window (Unix seconds); 0 when it has none. */
   int64_t validFrom{0};
   int64_t validUntil{0};
+  /**
+   * The summary as phrases: the one source. `title`, `headline` and `lines` are its English text, built from it (each
+   * phrase's `text`); they stay until the next major version and then go. `detail` indexes these lines as it does
+   * `lines`. A program's own lines (terms, call arguments, params) have no key yet and say their English.
+   *
+   * All or nothing: an app says a summary in another language only when `render` gives text for the title, the
+   * headline and every line's label and value; else it shows the whole summary in the library's English.
+   */
+  struct Keyed {
+    Phrase title;
+    Phrase headline;
+    std::vector<SummaryLine> lines;
+  };
+  Keyed keyed;
 };
 
 /**

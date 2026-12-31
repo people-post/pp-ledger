@@ -17,6 +17,7 @@
 
 #include <algorithm>
 
+#include <map>
 #include <set>
 
 using namespace pp;
@@ -1233,6 +1234,311 @@ TEST(OperationTest, AMethodNameIsTheFilesReadingBesideTheSignedNumber) {
   for (const auto& [label, value] : shown.value().lines) {
     EXPECT_NE(value, "settle") << label << ": the reading stated bare";
   }
+}
+
+// ---- Summaries as phrases: keys an app says in its own language ----
+
+const std::string* english(const std::string& key) {
+  static const std::map<std::string, std::string> byKey(summaryKeys().begin(), summaryKeys().end());
+  const auto found = byKey.find(key);
+  return found == byKey.end() ? nullptr : &found->second;
+}
+
+std::set<std::string> placeholdersOf(const std::string& tmpl) {
+  std::set<std::string> names;
+  for (size_t open = tmpl.find('{'); open != std::string::npos; open = tmpl.find('{', open + 1)) {
+    names.insert(tmpl.substr(open + 1, tmpl.find('}', open) - open - 1));
+  }
+  return names;
+}
+
+/** Checks one phrase and all below it; records the keys; returns how many keyed levels it has. */
+size_t walk(const Phrase& phrase, std::set<std::string>& used) {
+  size_t below = 0;
+  for (const auto& arg : phrase.args) {
+    below = std::max(below, walk(arg.value, used));
+  }
+  if (phrase.key.empty()) {
+    EXPECT_TRUE(phrase.args.empty()) << "data has no arguments: " << phrase.text;
+    return 0;
+  }
+  used.insert(phrase.key);
+  const std::string* tmpl = english(phrase.key);
+  EXPECT_NE(tmpl, nullptr) << "not listed: " << phrase.key;
+  if (tmpl) {
+    std::set<std::string> names;
+    for (const auto& arg : phrase.args) {
+      EXPECT_TRUE(names.insert(arg.name).second) << phrase.key << " has " << arg.name << " twice";
+    }
+    EXPECT_EQ(names, placeholdersOf(*tmpl)) << "the arguments are the template's placeholders: " << phrase.key;
+  }
+  EXPECT_EQ(render(phrase, english), phrase.text) << "one source for the English: " << phrase.key;
+  return below + 1;
+}
+
+/** Every built-in summary shape, built through the library's own builders where they take it. */
+std::vector<Summary> everySummary() {
+  Keys keys(3);
+  Keys one(1);
+  std::vector<Summary> all;
+  const uint64_t alice = AccountIds::ID_FIRST_USER + 5;
+  auto add = [&all](const pp::Roe<Operation>& op, const std::optional<ConfigBaseline>& against = std::nullopt) {
+    EXPECT_TRUE(op) << op.error().message;
+    if (!op) {
+      return;
+    }
+    auto summary = summarize(op.value(), against);
+    EXPECT_TRUE(summary) << summary.error().message;
+    if (summary) {
+      all.push_back(summary.value());
+    }
+  };
+  auto wrapped = [&](uint16_t type, const std::string& data, std::optional<uint64_t> account) {
+    Ledger::Record record;
+    record.type = type;
+    record.data = data;
+    return wrap(common(keys, 2, account), record);
+  };
+
+  add(transfer(common(keys, 2, AccountIds::ID_RESERVE), AccountIds::ID_REGISTRAR, 5'000, 10));
+  add(transfer(common(keys, 2, AccountIds::ID_GENESIS), alice, 5'000, 10));
+  add(transfers(common(keys, 2, AccountIds::ID_RESERVE),
+                {{AccountIds::ID_FEE, 10, 0}, {AccountIds::ID_RECYCLE, 20, 5}, {alice, 30, 6}}, 1, "payroll"));
+  add(transfers(common(keys, 2, AccountIds::ID_RESERVE), {{alice, 10, 0}, {alice + 1, 20, 0}}, 1));
+  add(mint(common(keys, 2, std::nullopt), 1'000, 0));
+
+  UserAccount account;
+  account.wallet.publicKeys = keys.publicKeys();
+  account.wallet.minSignatures = 2;
+  account.wallet.keyType = 1;
+  account.wallet.domain = "ABC";
+  add(newAccount(common(keys, 2, AccountIds::ID_REGISTRAR), alice, account, 1000, 50));
+  Ledger::TxNewUser unread;
+  unread.fromWalletId = AccountIds::ID_REGISTRAR;
+  unread.toWalletId = alice;
+  unread.meta = "not an account";
+  add(wrapped(Ledger::T_NEW_USER, utl::binaryPack(unread), AccountIds::ID_REGISTRAR));
+
+  UserAccount current;
+  current.wallet.publicKeys = keys.publicKeys();
+  current.wallet.minSignatures = 2;
+  current.wallet.keyType = 1;
+  current.wallet.mBalances[AccountIds::ID_GENESIS] = 500;
+  add(setRecovery(common(keys, 2, alice), current, one.publicKeys(), 1, 7 * 86400, 1));
+  add(replaceKeys(common(keys, 2, alice), current, one.publicKeys(), 1, 1));
+  add(announceRecovery(common(one, 1, alice), alice, keys.publicKeys(), 2, 1));
+  add(withdrawRecovery(common(one, 1, alice), alice, 1));
+  add(changeRecovery(common(one, 1, alice), alice, keys.publicKeys(), 2, 3 * 3600, 1));
+  add(changeRecovery(common(one, 1, alice), alice, keys.publicKeys(), 2, 90, 1));
+  add(changeRecovery(common(one, 1, alice), alice, {}, 0, 0, 1));
+  add(assignDomain(common(keys, 2, AccountIds::ID_REGISTRAR), AccountIds::ID_FIRST_ISSUED + 12, "ACME", 1));
+  add(minerProducerKey(common(keys, 2, alice), one.publicKeys().front(), 1));
+  add(minerProducerKey(common(keys, 2, alice), "", 1));
+
+  program::series::Terms terms;
+  terms.owner = alice;
+  terms.periodSlots = 10;
+  terms.kept = 3;
+  terms.domain = "example:balance";
+  ProgramAccountSpec spec;
+  spec.id = alice + 1;
+  spec.program = program::BuiltIn::SERIES;
+  spec.terms = terms.encode();
+  spec.capacity = terms.capacityNeeded();
+  spec.amount = 500;
+  add(programCreate(common(keys, 2, alice), spec, 3));
+  Ledger::TxProgramCreate made;
+  made.fromWalletId = alice;
+  made.toWalletId = alice + 1;
+  made.program = program::BuiltIn::SERIES;
+  made.meta = "not terms";
+  add(wrapped(Ledger::T_PROGRAM_CREATE, utl::binaryPack(made), alice));
+  made.program = 999;
+  add(wrapped(Ledger::T_PROGRAM_CREATE, utl::binaryPack(made), alice));
+  program::series::Commit commit;
+  commit.root = std::string(32, 'r');
+  commit.total = 1'000;
+  commit.lastSequence = 9;
+  auto call = programCall(common(keys, 2, alice), spec.id, program::BuiltIn::SERIES, program::series::M_COMMIT,
+                          commit.encode(), 0, {alice + 2}, 2);
+  add(call);
+  if (call) {
+    Operation unnamed = call.value();
+    unnamed.program = 0;
+    add(unnamed);
+  }
+
+  // Config updates: against nothing, against the file's word, against the chain (one change, several, the keys).
+  GenesisAccountMeta next;
+  next.config.networkId = "test-net";
+  next.config.programs.closed = {7};
+  next.config.programs.params = {{999, "abc"}};
+  next.config.programs.costs = {{program::BuiltIn::SERIES, 1, 5}};
+  next.genesis.wallet.publicKeys = keys.publicKeys();
+  next.genesis.wallet.minSignatures = 2;
+  add(configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next));
+  BlockChainConfig before = next.config;
+  before.heartbeatSlots += 1;
+  before.programs.closed = {};
+  add(configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next, before));
+  GenesisAccountMeta inForce = next;
+  inForce.genesis.wallet.publicKeys = one.publicKeys();
+  inForce.genesis.wallet.minSignatures = 1;
+  add(configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next), ConfigBaseline{inForce, true, "read here"});
+  inForce.config.heartbeatSlots += 1;
+  add(configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next), ConfigBaseline{inForce, true, "read here"});
+  inForce.config.slotsPerEpoch += 1;
+  add(configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next), ConfigBaseline{inForce, true, "read here"});
+  inForce.genesis.wallet = next.genesis.wallet;
+  add(configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next), ConfigBaseline{inForce, true, "read here"});
+  inForce.config.slotsPerEpoch = next.config.slotsPerEpoch;
+  add(configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next), ConfigBaseline{inForce, true, "read here"});
+  inForce.genesis.meta = "attached";
+  add(configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next), ConfigBaseline{inForce, true, "read here"});
+  auto other = configUpdate(common(keys, 2, AccountIds::ID_GENESIS), next);
+  if (other) {
+    auto tx = utl::binaryUnpack<Ledger::TxConfig>(other.value().record.data).value();
+    GenesisAccountMeta elsewhere = next;
+    elsewhere.config.networkId = "other-net";
+    tx.meta = elsewhere.ltsToString();
+    other.value().record.data = utl::binaryPack(tx);
+  }
+  add(other);
+
+  for (const bool cutover : {true, false}) {
+    BeaconCertificate cert;
+    cert.networkId = "test-net";
+    cert.generation = 2;
+    cert.publicKey = keys.pairs[0].publicKey;
+    cert.cutoverHeight = cutover ? 1'234 : BeaconCertificate::kNoCutover;
+    cert.seedAnchor = cutover ? std::string(32, 'a') : "";
+    cert.seedAnchorEpoch = 7;
+    cert.seedChainLength = cutover ? 50 : 0;
+    Ledger::TxBeaconCert tx;
+    tx.meta = cert.ltsToString();
+    add(wrapped(Ledger::T_BEACON_CERT, utl::binaryPack(tx), AccountIds::ID_GENESIS));
+  }
+  RecoveryAnnouncement announcement;
+  announcement.networkId = "test-net";
+  announcement.adminPublicKeys = keys.publicKeys();
+  announcement.adminMinSignatures = 2;
+  Ledger::TxRecovery recoveryTx;
+  recoveryTx.meta = announcement.ltsToString();
+  add(wrapped(Ledger::T_RECOVERY, utl::binaryPack(recoveryTx), std::nullopt));
+
+  auto records = genesisRecords(keys);
+  add(genesis(records, "launch", 1'800'000'000));
+  {
+    auto tx = utl::binaryUnpack<Ledger::TxGenesis>(records[0].data).value();
+    GenesisAccountMeta meta;
+    meta.ltsFromString(tx.meta);
+    meta.genesis.wallet.domain = "PP";
+    tx.meta = meta.ltsToString();
+    records[0].data = utl::binaryPack(tx);
+    UserAccount minerAccount;
+    minerAccount.wallet.publicKeys = {};
+    minerAccount.wallet.minSignatures = 0;
+    minerAccount.wallet.domain = "MNR";
+    minerAccount.wallet.miner.registered = true;
+    minerAccount.wallet.miner.producerKey = one.publicKeys().front();
+    Ledger::TxNewUser minerTx;
+    minerTx.fromWalletId = AccountIds::ID_GENESIS;
+    minerTx.toWalletId = alice;
+    minerTx.amount = 10;
+    minerTx.meta = minerAccount.ltsToString();
+    records.resize(2);
+    records[1].data = utl::binaryPack(minerTx);
+    add(genesis(records, "launch", 1'800'000'000));
+  }
+  add(wrapped(Ledger::T_MINER_REVOKE, utl::binaryPack(Ledger::TxMinerRevoke{}), alice));
+  return all;
+}
+
+// Rule: every key is listed, has exactly its template's placeholders, says the English text the pairs carry, and is
+// used; nesting is fixed by code (at most four keyed levels).
+TEST(SummaryKeysTest, EveryKeyIsListedSaysTheEnglishAndIsUsed) {
+  std::set<std::string> listed;
+  for (const auto& [key, tmpl] : summaryKeys()) {
+    EXPECT_TRUE(listed.insert(key).second) << "listed twice: " << key;
+    EXPECT_EQ(key.rfind("op.", 0), 0u) << key;
+    EXPECT_EQ(tmpl.find("{{"), std::string::npos) << key;
+  }
+  std::set<std::string> used;
+  for (const Summary& s : everySummary()) {
+    size_t depth = std::max(walk(s.keyed.title, used), walk(s.keyed.headline, used));
+    EXPECT_FALSE(s.keyed.title.key.empty());
+    EXPECT_FALSE(s.keyed.headline.key.empty()) << s.headline;
+    EXPECT_EQ(s.title, s.keyed.title.text);
+    EXPECT_EQ(s.headline, s.keyed.headline.text);
+    ASSERT_EQ(s.lines.size(), s.keyed.lines.size());
+    for (size_t i = 0; i < s.lines.size(); ++i) {
+      depth = std::max({depth, walk(s.keyed.lines[i].label, used), walk(s.keyed.lines[i].value, used)});
+      EXPECT_EQ(s.lines[i].first, s.keyed.lines[i].label.text);
+      EXPECT_EQ(s.lines[i].second, s.keyed.lines[i].value.text);
+    }
+    EXPECT_LE(depth, 4u) << s.headline;
+  }
+  for (const auto& key : listed) {
+    EXPECT_TRUE(used.count(key)) << "listed and never said: " << key;
+  }
+}
+
+// Rule: an argument is data, put in once: a name from an operation file holding a placeholder shows as typed, in the
+// English and in another language.
+TEST(SummaryKeysTest, AnArgumentIsPutInOnceAndNeverReadAgain) {
+  Keys keys(1);
+  const uint64_t alice = AccountIds::ID_FIRST_ISSUED + 12;
+  Ledger::TxDomainAssign tx; // a file made by another tool: its domain is whatever it says
+  tx.walletId = alice;
+  tx.domain = "{account}";
+  tx.fee = 1;
+  Ledger::Record record;
+  record.type = Ledger::T_DOMAIN_ASSIGN;
+  record.data = utl::binaryPack(tx);
+  auto op = wrap(common(keys, 1, AccountIds::ID_REGISTRAR), record);
+  ASSERT_TRUE(op) << op.error().message;
+  op.value().networkId = "{domain}";
+  auto shown = summarize(op.value(), std::nullopt, [](uint64_t, uint64_t) { return std::string("{from}"); });
+  ASSERT_TRUE(shown) << shown.error().message;
+  EXPECT_EQ(shown.value().headline, "Give Account " + std::to_string(alice) + " the domain {account}");
+  EXPECT_EQ(shown.value().lines.front(), std::make_pair(std::string("Network"), std::string("{domain}")));
+  EXPECT_EQ(shown.value().lines.back().second, "{from}");
+
+  const std::map<std::string, std::string> other{{"op.domain_assign.headline", "给{account}域名{domain}"},
+                                                 {"op.account.numbered", "账户{id}"}};
+  auto said = render(shown.value().keyed.headline, [&](const std::string& key) {
+    const auto found = other.find(key);
+    return found == other.end() ? nullptr : &found->second;
+  });
+  EXPECT_EQ(said, "给账户" + std::to_string(alice) + "域名{account}");
+}
+
+// Rule: a language says a phrase only when it holds every key below it and each template has exactly the phrase's
+// placeholders; otherwise nothing, and the app shows the library's English for the whole summary.
+TEST(SummaryKeysTest, ATemplateMissingOrOffSaysNothing) {
+  Keys keys(1);
+  auto op = transfer(common(keys, 1, AccountIds::ID_RESERVE), AccountIds::ID_FIRST_USER + 5, 5'000, 10);
+  ASSERT_TRUE(op);
+  const Phrase headline = summarize(op.value()).value().keyed.headline;
+  std::map<std::string, std::string> table{{"op.transfer.headline", "从{from}向{to}发送{amount}"},
+                                           {"op.account.reserve", "储备"},
+                                           {"op.account.numbered", "账户{id}"}};
+  auto in = [&table](const std::string& key) {
+    const auto found = table.find(key);
+    return found == table.end() ? nullptr : &found->second;
+  };
+  EXPECT_EQ(render(headline, in), "从储备向账户" + std::to_string(AccountIds::ID_FIRST_USER + 5) + "发送5,000");
+
+  table.erase("op.account.reserve");
+  EXPECT_FALSE(render(headline, in)) << "a key below it missing";
+  table["op.account.reserve"] = "储备";
+  table["op.transfer.headline"] = "从{from}向{to}发送";
+  EXPECT_FALSE(render(headline, in)) << "a template that drops the amount";
+  table["op.transfer.headline"] = "从{from}向{to}发送{amount}{fee}";
+  EXPECT_FALSE(render(headline, in)) << "a placeholder the phrase does not have";
+  table["op.transfer.headline"] = "从{from}向{to}发送{amount";
+  EXPECT_FALSE(render(headline, in)) << "a brace left open";
+  EXPECT_EQ(render(Phrase{"", {}, "as it is {x}"}, in), "as it is {x}") << "data is said as it is";
 }
 
 } // namespace
