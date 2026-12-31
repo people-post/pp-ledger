@@ -47,7 +47,9 @@ release.yml passes them into the image build.
 
 **Dev images:** Actions → **release** → Run workflow with a ref on main (refused otherwise). It pushes
 `pp-ledger:<lib>-dev.<sha>`, `<lib>` the newest `lib-v*` tag the commit holds (`7.9.0-dev.0123abcd`), and runs the
-image smoke. No tag, no GitHub release, never `latest`.
+image smoke, then attests the image's provenance: the attestation is what says it passed, and a network runs only an
+attested image ([deploy/README.md § Networks](../../deploy/README.md#networks)). No tag, no GitHub release, never
+`latest`.
 
 ## Library tags
 
