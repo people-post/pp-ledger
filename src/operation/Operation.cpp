@@ -126,50 +126,288 @@ auto partsOf(Op& op) {
   return parts;
 }
 
-std::string accountName(uint64_t id) {
+/** Every built-in key and its English template: the one place the library's summary words live. */
+const std::vector<std::pair<std::string, std::string>> kTemplates = {
+    // Accounts the chain names, and every other one by its number.
+    {"op.account.genesis", "Genesis (admin)"},
+    {"op.account.reserve", "Reserve"},
+    {"op.account.registrar", "Registrar"},
+    {"op.account.fee", "Fee"},
+    {"op.account.recycle", "Recycle"},
+    {"op.account.numbered", "Account {id}"},
+    // Titles and headlines, by operation.
+    {"op.transfer.title", "Transfer"},
+    {"op.transfer.headline", "Send {amount} from {from} to {to}"},
+    {"op.batch.title", "{count} transfers from {from}"},
+    {"op.batch.headline", "Send {count} transfers from {from}, {sums} in all"},
+    {"op.mint.title", "Mint new tokens to the reserve"},
+    {"op.mint.headline", "Mint {amount} new tokens to the Reserve"},
+    {"op.new_account.title", "Create an account"},
+    {"op.new_account.headline", "Create {account}, with {amount} from {from}"},
+    {"op.account_update.title", "Update an account: its keys, its recovery"},
+    {"op.account_update.headline", "Set {account}'s keys to {keys}, with a recovery set of {recovery}"},
+    {"op.account_update.headline_no_recovery", "Set {account}'s keys to {keys}, with no recovery set"},
+    {"op.program_create.title", "Make a {program} account"},
+    {"op.program_create.title_unknown", "Make an account that runs program {id}"},
+    {"op.program_create.headline", "Make {account}, a {program} account, with {amount} from {from}"},
+    {"op.program_create.headline_unknown", "Make {account}, running program {id}, with {amount} from {from}"},
+    {"op.program_call.title", "Call a program account"},
+    {"op.program_call.headline", "Call {account} from {from}: {method}, paying {amount} into it"},
+    {"op.domain_assign.title", "Give an account its domain"},
+    {"op.domain_assign.headline", "Give {account} the domain {domain}"},
+    {"op.producer_clear.title", "Clear a miner's producer key"},
+    {"op.producer_clear.headline", "Clear {account}'s producer key: its own keys sign its blocks again"},
+    {"op.producer_set.title", "Certify a miner's producer key"},
+    {"op.producer_set.headline", "Let one producer key sign {account}'s blocks and sign-ins"},
+    {"op.recovery_announce.title", "Recover an account: new keys, the account frozen until then"},
+    {"op.recovery_announce.headline", "Recover {account} with new keys, {keys}; the account is frozen until then"},
+    {"op.recovery_withdraw.title", "Withdraw an account's recovery"},
+    {"op.recovery_withdraw.headline", "Withdraw the recovery of {account}: its keys sign again"},
+    {"op.recovery_change.title", "Change an account's recovery set"},
+    {"op.recovery_change.headline", "Set {account}'s recovery set to {keys}"},
+    {"op.recovery_change.headline_remove", "Remove {account}'s recovery set"},
+    {"op.config.title", "Change the chain's config (from the next epoch)"},
+    {"op.config.headline_unbased",
+     "Change the chain's config from the next epoch: every setting it signs is listed; the file names no config to "
+     "compare them with"},
+    {"op.config.headline_file",
+     "Change the chain's config from the next epoch: compared only against the config the file names (its creator's "
+     "word, not checked); every setting it signs is listed"},
+    {"op.config.headline_one", "Change the chain's config from the next epoch: 1 change against the config in force"},
+    {"op.config.headline_one_keys",
+     "Change the chain's config from the next epoch: 1 change against the config in force, which replaces the admin "
+     "keys"},
+    {"op.config.headline_many",
+     "Change the chain's config from the next epoch: {count} changes against the config in force"},
+    {"op.config.headline_many_keys",
+     "Change the chain's config from the next epoch: {count} changes against the config in force, one replaces the "
+     "admin keys"},
+    {"op.beacon.title", "Certify a new beacon key"},
+    {"op.beacon.headline", "Certify beacon key {key} as generation {generation}"},
+    {"op.beacon.headline_cutover",
+     "Certify beacon key {key} as generation {generation}, dropping the blocks after "
+     "{height}"},
+    {"op.admin_recovery.title", "Replace the admin keys (recovery)"},
+    {"op.admin_recovery.headline", "Replace the admin keys with {keys} (the recovery set acting)"},
+    {"op.genesis.title", "Start the chain (genesis)"},
+    {"op.genesis.headline", "Start network {network} on {time}, with {count} accounts besides its own"},
+    {"op.genesis.headline_one", "Start network {network} on {time}, with 1 account besides its own"},
+    {"op.other.title", "Transaction of type {type}"},
+    {"op.other.headline", "A transaction of type {type}, which this tool cannot read"},
+    {"op.refused.title", "REFUSED: {title}"},
+    {"op.refused.headline", "REFUSED, not for this network: {headline}"},
+    // Line labels.
+    {"op.line.network", "Network"},
+    {"op.line.not_for_network", "NOT FOR THIS NETWORK"},
+    {"op.line.from", "From"},
+    {"op.line.to", "To"},
+    {"op.line.to_account", "To {account}"},
+    {"op.line.amount", "Amount"},
+    {"op.line.fee", "Fee"},
+    {"op.line.fee_from_account", "Fee (from the account)"},
+    {"op.line.fee_from_registrar", "Fee (from the registrar)"},
+    {"op.line.total", "Total"},
+    {"op.line.fees_all", "Fees, all"},
+    {"op.line.each_carries", "Each carries"},
+    {"op.line.account", "Account"},
+    {"op.line.funded_by", "Funded by"},
+    {"op.line.its_keys", "Its keys"},
+    {"op.line.its_keys_then", "Its keys from then on"},
+    {"op.line.its_domain", "Its domain"},
+    {"op.line.its_recovery_set", "Its recovery set"},
+    {"op.line.its_recovery_set_then", "Its recovery set from then on"},
+    {"op.line.program", "Program"},
+    {"op.line.program_said", "Program (as the creator says)"},
+    {"op.line.made_by", "Made and funded by"},
+    {"op.line.held", "Of it held"},
+    {"op.line.on_end", "If it ends, its balances go to"},
+    {"op.line.capacity", "Capacity (bytes)"},
+    {"op.line.terms", "Terms"},
+    {"op.line.terms_of", "Terms: {label}"},
+    {"op.line.called_by", "Called by"},
+    {"op.line.method", "Method"},
+    {"op.line.arguments", "Arguments"},
+    {"op.line.paid_into", "Paid into it"},
+    {"op.line.new_ids", "Ids for the accounts it may make"},
+    {"op.line.from_then_on", "From then on"},
+    {"op.line.producer_key", "Producer key"},
+    {"op.line.take_over", "They take over"},
+    {"op.line.meanwhile", "Meanwhile"},
+    {"op.line.signed_by", "Signed by"},
+    {"op.line.compared_against", "Compared against"},
+    {"op.line.settings_changed", "Settings changed"},
+    {"op.line.admin_keys", "Admin keys"},
+    {"op.line.attachment", "Genesis account attachment"},
+    {"op.line.generation", "Generation"},
+    {"op.line.beacon_key", "Beacon key"},
+    {"op.line.cutover", "Cutover"},
+    {"op.line.dial_hints", "Dial hints"},
+    {"op.line.seed_anchor", "Seed anchor"},
+    {"op.line.new_admin_keys", "New admin keys"},
+    {"op.line.starts", "Starts"},
+    {"op.line.native_symbol", "The native token's symbol"},
+    {"op.line.recovery_keys", "Recovery keys"},
+    {"op.line.beacon_key_generation", "Beacon key (generation {generation})"},
+    {"op.line.miner", "Miner {id}"},
+    // The config's settings, every one (describeConfig).
+    {"op.line.genesis_time", "Genesis time (Unix seconds)"},
+    {"op.line.slot_seconds", "Slot (seconds)"},
+    {"op.line.slots_per_epoch", "Slots per epoch"},
+    {"op.line.transactions_per_block", "Transactions per block"},
+    {"op.line.block_bytes", "Block bytes"},
+    {"op.line.finality_seconds", "Finality (seconds)"},
+    {"op.line.validity_seconds", "Transaction validity, longest (seconds)"},
+    {"op.line.mint_per_epoch", "Mint per epoch, most"},
+    {"op.line.new_account_fee", "New account fee"},
+    {"op.line.fee_coefficients", "Fee coefficients"},
+    {"op.line.free_meta_bytes", "Free meta bytes"},
+    {"op.line.meta_bytes_most", "Meta bytes, most"},
+    {"op.line.heartbeat_slots", "Heartbeat slots"},
+    {"op.line.miner_stake", "Miner stake, least"},
+    {"op.line.miner_registration_fee", "Miner registration fee"},
+    {"op.line.miner_due_after", "Miner due after (slots)"},
+    {"op.line.miner_missed_slots", "Miner missed slots, most"},
+    {"op.line.miner_cooldown", "Miner re-registration cooldown (epochs)"},
+    {"op.line.checkpoint_blocks", "Checkpoint, least blocks"},
+    {"op.line.checkpoint_age", "Checkpoint, least age (seconds)"},
+    {"op.line.programs_on", "Programs on"},
+    {"op.line.programs_closed", "Programs closed to new accounts"},
+    {"op.line.call_depth", "Program call depth, most"},
+    {"op.line.max_pledges", "Reserved (maxPledges, unused)"},
+    {"op.line.params_of", "Params, program {program}"},
+    {"op.line.cost_of", "Cost, program {program} method {method}"},
+    // Values that are words.
+    {"op.value.none", "none"},
+    {"op.value.none_bracketed", "(none)"},
+    {"op.value.keys", "{min} of {count}: {fingerprints}"},
+    {"op.value.no_keys", "{min} of 0, no keys"},
+    {"op.value.key_count", "{min} of {count} keys"},
+    {"op.value.key_count_one", "{min} of 1 key"},
+    {"op.value.days", "{n} day(s)"},
+    {"op.value.hours", "{n} hour(s)"},
+    {"op.value.seconds", "{n} s"},
+    {"op.value.recovery_set", "{keys}; new keys wait at least {delay}, to an epoch start"},
+    {"op.value.bytes_hashed", "{size} bytes, sha256 {hash}…"},
+    {"op.value.size_bytes", "{size} bytes"},
+    {"op.value.terms_unread", "{size} bytes that do not read as its terms"},
+    {"op.value.metadata_bytes", "{size} bytes of metadata"},
+    {"op.value.and", "{first} and {second}"},
+    {"op.value.domain", "{domain} (its token's symbol; never changed)"},
+    {"op.value.account_unread", "(the account record does not decode)"},
+    {"op.value.program_named", "{id}, {name}"},
+    {"op.value.program_unknown", "{id} (not one this tool knows)"},
+    {"op.value.method", "method {method}"},
+    {"op.value.method_said", "method {method} (the file says: {program} {name})"},
+    {"op.value.method_number_said", "{method} (the file says: {name})"},
+    {"op.value.own_keys_sign_again", "the account's own keys sign its blocks and sign-ins again"},
+    {"op.value.producer_alone",
+     "it alone signs the account's blocks and sign-ins (from the next block); it cannot move funds or change the "
+     "account"},
+    {"op.value.take_over", "at the first epoch start after the account's recovery delay"},
+    {"op.value.frozen", "the account is frozen: its keys sign nothing; only its recovery set can withdraw this"},
+    {"op.value.keys_sign_again", "as they are: they sign again"},
+    {"op.value.no_recovery", "none: if its keys are lost, so is the account"},
+    {"op.value.by_recovery_set", "the account's recovery set"},
+    {"op.value.whose_file", "the config its creator gives in the file (configBefore): not signed, not checked here"},
+    {"op.value.compared_nothing",
+     "nothing: run `op show FILE --genesis-hash H` with a node of your own to see it against the config in force"},
+    {"op.value.changed", "{old} → {now}  [changed]"},
+    {"op.value.not_compared", "{value} (not compared)"},
+    {"op.value.as_in_force", "{value}, as in force"},
+    {"op.value.cutover", "block {height} (blocks after it are dropped)"},
+    {"op.value.seed_anchor", "{anchor}, epoch {epoch}, {length} epochs"},
+    {"op.value.native_symbol", "{domain} (the genesis account's domain)"},
+    {"op.value.recovery_keys", "{keys}; takes effect {epochs} epoch(s) after announcing"},
+    {"op.value.funded_keys", "{amount}; keys {keys}"},
+    {"op.value.staked_keys", "{amount} staked; keys {keys}"},
+    {"op.value.domain_then", "{domain}; {rest}"},
+    {"op.value.with_producer", "{rest}; producer key {key}"},
+    {"op.value.wrong_network",
+     "This config update names network '{config}', and the file is for '{file}': a config update keeps the network "
+     "id; not signed or sent"},
+};
+
+const std::string* englishTemplate(const std::string& key) {
+  static const std::map<std::string, std::string> byKey(kTemplates.begin(), kTemplates.end());
+  const auto found = byKey.find(key);
+  return found == byKey.end() ? nullptr : &found->second;
+}
+
+/** Data, said as it is: an amount, a number, a fingerprint, a name from the file, or a program's own line. */
+Phrase data(std::string text) {
+  return Phrase{"", {}, std::move(text)};
+}
+
+/** What a phrase's text is when its English does not render: words, never a key. */
+constexpr const char* kNotSaid = "(not said: a fault in this library)";
+
+/**
+ * The phrase of `key` with `args`, its English text said now. A key missing from kTemplates, or arguments that are
+ * not its template's, is a fault in this library (SummaryKeysTest says every summary's phrases); `summarize` refuses
+ * a summary holding such a phrase, so its text is never shown as a summary.
+ */
+Phrase say(const std::string& key, std::vector<PhraseArg> args = {}) {
+  Phrase phrase{key, std::move(args), ""};
+  auto text = render(phrase, englishTemplate);
+  phrase.text = text ? std::move(text.value()) : kNotSaid;
+  return phrase;
+}
+
+SummaryLine line(const std::string& labelKey, Phrase value) {
+  return SummaryLine{say(labelKey), std::move(value)};
+}
+
+Phrase accountName(uint64_t id) {
   switch (id) {
     case AccountIds::ID_GENESIS:
-      return "Genesis (admin)";
+      return say("op.account.genesis");
     case AccountIds::ID_RESERVE:
-      return "Reserve";
+      return say("op.account.reserve");
     case AccountIds::ID_REGISTRAR:
-      return "Registrar";
+      return say("op.account.registrar");
     case AccountIds::ID_FEE:
-      return "Fee";
+      return say("op.account.fee");
     case AccountIds::ID_RECYCLE:
-      return "Recycle";
+      return say("op.account.recycle");
     default:
-      return "Account " + std::to_string(id);
+      return say("op.account.numbered", {{"id", data(std::to_string(id))}});
   }
 }
 
-std::string keysLine(const std::vector<std::string>& keys, uint32_t minSignatures);
+Phrase number(uint64_t value) {
+  return data(std::to_string(value));
+}
 
 /** A key set in a headline: "2 of 3 keys". */
-std::string keyCount(size_t keys, uint32_t minSignatures) {
-  return std::to_string(minSignatures) + " of " + std::to_string(keys) + (keys == 1 ? " key" : " keys");
+Phrase keyCount(size_t keys, uint32_t minSignatures) {
+  return keys == 1 ? say("op.value.key_count_one", {{"min", number(minSignatures)}})
+                   : say("op.value.key_count", {{"min", number(minSignatures)}, {"count", number(keys)}});
 }
 
 /** The last line added to `s` is detail (Summary::detail). */
 void markDetail(Summary& s) {
-  s.detail.push_back(s.lines.size() - 1);
+  s.detail.push_back(s.keyed.lines.size() - 1);
+}
+
+/** A key set: how many sign, of how many, and each key's fingerprint. */
+Phrase keysLine(const std::vector<std::string>& keys, uint32_t minSignatures) {
+  if (keys.empty()) {
+    return say("op.value.no_keys", {{"min", number(minSignatures)}});
+  }
+  std::string fingerprints;
+  for (size_t i = 0; i < keys.size(); ++i) {
+    fingerprints += (i == 0 ? "" : ", ") + fingerprint(keys[i]);
+  }
+  return say("op.value.keys",
+             {{"min", number(minSignatures)}, {"count", number(keys.size())}, {"fingerprints", data(fingerprints)}});
 }
 
 /** A recovery set: its keys, how many act, and how long an announcement waits at least. */
-std::string recoveryLine(const std::vector<std::string>& keys, uint32_t minSignatures, uint64_t delaySeconds) {
-  const std::string delay = delaySeconds % 86400 == 0  ? std::to_string(delaySeconds / 86400) + " day(s)"
-                            : delaySeconds % 3600 == 0 ? std::to_string(delaySeconds / 3600) + " hour(s)"
-                                                       : std::to_string(delaySeconds) + " s";
-  return keysLine(keys, minSignatures) + "; new keys wait at least " + delay + ", to an epoch start";
-}
-
-std::string keysLine(const std::vector<std::string>& keys, uint32_t minSignatures) {
-  std::ostringstream out;
-  out << minSignatures << " of " << keys.size() << ":";
-  for (size_t i = 0; i < keys.size(); ++i) {
-    out << (i == 0 ? " " : ", ") << fingerprint(keys[i]);
-  }
-  return out.str();
+Phrase recoveryLine(const std::vector<std::string>& keys, uint32_t minSignatures, uint64_t delaySeconds) {
+  const Phrase delay = delaySeconds % 86400 == 0  ? say("op.value.days", {{"n", number(delaySeconds / 86400)}})
+                       : delaySeconds % 3600 == 0 ? say("op.value.hours", {{"n", number(delaySeconds / 3600)}})
+                                                  : say("op.value.seconds", {{"n", number(delaySeconds)}});
+  return say("op.value.recovery_set", {{"keys", keysLine(keys, minSignatures)}, {"delay", delay}});
 }
 
 template <typename Tx>
@@ -181,71 +419,75 @@ void windowOf(const Tx& tx, Summary& summary) {
 }
 
 /** Bytes this build does not read, as people compare them: the size and a short SHA-256, so a same-size change shows. */
-std::string bytesLine(const std::string& bytes) {
-  return std::to_string(bytes.size()) + " bytes, sha256 " + utl::sha256(bytes).substr(0, 16) + "…";
+Phrase bytesLine(const std::string& bytes) {
+  return say("op.value.bytes_hashed",
+             {{"size", number(bytes.size())}, {"hash", data(utl::sha256(bytes).substr(0, 16))}});
 }
 
 /** Every field of the config, for people: "every signed setting" rests on this (OperationTest guards its count). */
-void describeConfig(const BlockChainConfig& c, Summary& s, const AmountText& amount) {
+void describeConfig(const BlockChainConfig& c, std::vector<SummaryLine>& lines, const AmountText& amount) {
   // A count, a size or a duration: digits grouped. An amount of the native token: the caller's text.
-  auto line = [&s](const std::string& label, uint64_t value) { s.lines.emplace_back(label, groupDigits(value)); };
-  auto money = [&s, &amount](const std::string& label, uint64_t value) {
-    s.lines.emplace_back(label, amount(value, 0));
+  auto count = [&lines](const std::string& key, uint64_t value) {
+    lines.push_back(line(key, data(groupDigits(value))));
   };
-  s.lines.emplace_back("Network", c.networkId);
-  s.lines.emplace_back("Genesis time (Unix seconds)", std::to_string(c.genesisTime)); // a time, not a number to read
-  line("Slot (seconds)", c.slotDuration);
-  line("Slots per epoch", c.slotsPerEpoch);
-  line("Transactions per block", c.maxTransactionsPerBlock);
-  line("Block bytes", c.maxBlockBytes);
-  line("Finality (seconds)", c.finalitySeconds);
-  line("Transaction validity, longest (seconds)", c.maxValidationTimespanSeconds);
-  money("Mint per epoch, most", c.maxIssuancePerEpoch);
-  money("New account fee", c.newAccountFee);
+  auto money = [&lines, &amount](const std::string& key, uint64_t value) {
+    lines.push_back(line(key, data(amount(value, 0))));
+  };
+  lines.push_back(line("op.line.network", data(c.networkId)));
+  lines.push_back(line("op.line.genesis_time", data(std::to_string(c.genesisTime)))); // a time, not a number to read
+  count("op.line.slot_seconds", c.slotDuration);
+  count("op.line.slots_per_epoch", c.slotsPerEpoch);
+  count("op.line.transactions_per_block", c.maxTransactionsPerBlock);
+  count("op.line.block_bytes", c.maxBlockBytes);
+  count("op.line.finality_seconds", c.finalitySeconds);
+  count("op.line.validity_seconds", c.maxValidationTimespanSeconds);
+  money("op.line.mint_per_epoch", c.maxIssuancePerEpoch);
+  money("op.line.new_account_fee", c.newAccountFee);
   // Each coefficient is an amount of the native token (per its unit of size).
   std::string fees;
   for (size_t i = 0; i < c.minFeeCoefficients.size(); ++i) {
     fees += (i ? "; " : "") + amount(c.minFeeCoefficients[i], 0); // a separator no amount's text holds
   }
-  s.lines.emplace_back("Fee coefficients", fees);
-  line("Free meta bytes", c.freeCustomMetaSize);
-  line("Meta bytes, most", c.maxCustomMetaSize);
-  line("Heartbeat slots", c.heartbeatSlots);
-  money("Miner stake, least", c.minerMinStake);
-  money("Miner registration fee", c.minerRegistrationFee);
-  line("Miner due after (slots)", c.minerDueAfterSlots);
-  line("Miner missed slots, most", c.minerMaxMissedSlots);
-  line("Miner re-registration cooldown (epochs)", c.minerReregisterCooldownEpochs);
-  line("Checkpoint, least blocks", c.checkpoint.minBlocks);
-  line("Checkpoint, least age (seconds)", c.checkpoint.minAgeSeconds);
+  lines.push_back(line("op.line.fee_coefficients", data(fees)));
+  count("op.line.free_meta_bytes", c.freeCustomMetaSize);
+  count("op.line.meta_bytes_most", c.maxCustomMetaSize);
+  count("op.line.heartbeat_slots", c.heartbeatSlots);
+  money("op.line.miner_stake", c.minerMinStake);
+  money("op.line.miner_registration_fee", c.minerRegistrationFee);
+  count("op.line.miner_due_after", c.minerDueAfterSlots);
+  count("op.line.miner_missed_slots", c.minerMaxMissedSlots);
+  count("op.line.miner_cooldown", c.minerReregisterCooldownEpochs);
+  count("op.line.checkpoint_blocks", c.checkpoint.minBlocks);
+  count("op.line.checkpoint_age", c.checkpoint.minAgeSeconds);
   auto ids = [](const std::vector<uint64_t>& list) {
-    std::ostringstream out;
+    std::string out;
     for (size_t i = 0; i < list.size(); ++i) {
-      out << (i ? ", " : "") << list[i];
+      out += (i ? ", " : "") + std::to_string(list[i]);
     }
-    return list.empty() ? std::string("none") : out.str();
+    return list.empty() ? say("op.value.none") : data(out);
   };
-  s.lines.emplace_back("Programs on", ids(c.programs.enabled));
+  lines.push_back(line("op.line.programs_on", ids(c.programs.enabled)));
   if (!c.programs.closed.empty()) {
-    s.lines.emplace_back("Programs closed to new accounts", ids(c.programs.closed));
+    lines.push_back(line("op.line.programs_closed", ids(c.programs.closed)));
   }
-  line("Program call depth, most", c.programs.maxCallDepth);
-  line("Reserved (maxPledges, unused)", c.programs.maxPledges);
+  count("op.line.call_depth", c.programs.maxCallDepth);
+  count("op.line.max_pledges", c.programs.maxPledges);
   for (const auto& entry : c.programs.params) {
     // Each program describes its own (PG030); bytes no program here reads show as their size.
     const program::Program* program = program::Registry::builtIn().find(entry.program);
-    auto described =
-        program ? program->describeParams(entry.bytes, amount) : std::vector<std::pair<std::string, std::string>>{};
+    auto described = program ? program->describeParams(entry.bytes, amount) : program::Lines{};
     if (described.empty()) {
-      s.lines.emplace_back("Params, program " + std::to_string(entry.program), bytesLine(entry.bytes));
+      lines.push_back(
+          SummaryLine{say("op.line.params_of", {{"program", number(entry.program)}}), bytesLine(entry.bytes)});
     }
     for (auto& [name, value] : described) {
-      s.lines.emplace_back(std::move(name), std::move(value));
+      lines.push_back(SummaryLine{data(std::move(name)), data(std::move(value))}); // a program's line: no key yet
     }
   }
   for (const auto& entry : c.programs.costs) {
-    s.lines.emplace_back("Cost, program " + std::to_string(entry.program) + " method " + std::to_string(entry.method),
-                         amount(entry.cost, 0));
+    lines.push_back(
+        SummaryLine{say("op.line.cost_of", {{"program", number(entry.program)}, {"method", number(entry.method)}}),
+                    data(amount(entry.cost, 0))});
   }
 }
 
@@ -743,9 +985,10 @@ pp::Roe<Operation> merge(const std::vector<Operation>& copies) {
   return merged;
 }
 
-pp::Roe<void> checkConfigNetwork(const Operation& op) {
+/** A config update naming another network than the file's: what is wrong, as a phrase; none when it is not that. */
+static pp::Roe<std::optional<Phrase>> wrongNetwork(const Operation& op) {
   if (op.kind != Kind::ConfigUpdate) {
-    return {};
+    return std::optional<Phrase>{};
   }
   auto tx = utl::binaryUnpack<Ledger::TxConfig>(op.record.data);
   GenesisAccountMeta meta;
@@ -753,8 +996,19 @@ pp::Roe<void> checkConfigNetwork(const Operation& op) {
     return pp::Error("The config update does not decode");
   }
   if (meta.config.networkId != op.networkId) {
-    return pp::Error("This config update names network '" + meta.config.networkId + "', and the file is for '" +
-                     op.networkId + "': a config update keeps the network id; not signed or sent");
+    return std::optional<Phrase>{
+        say("op.value.wrong_network", {{"config", data(meta.config.networkId)}, {"file", data(op.networkId)}})};
+  }
+  return std::optional<Phrase>{};
+}
+
+pp::Roe<void> checkConfigNetwork(const Operation& op) {
+  auto wrong = wrongNetwork(op);
+  if (!wrong) {
+    return wrong.error();
+  }
+  if (wrong.value()) {
+    return pp::Error(wrong.value()->text);
   }
   return {};
 }
@@ -786,6 +1040,65 @@ pp::Roe<Ledger::Record> signedRecord(const Operation& op) {
   return records.value().front();
 }
 
+const std::vector<std::pair<std::string, std::string>>& summaryKeys() {
+  return kTemplates;
+}
+
+namespace {
+
+/** render, `phrase` being at keyed level `depth` (1 at the top). */
+std::optional<std::string> renderAt(const Phrase& phrase, const TemplateOf& templateOf, size_t depth) {
+  if (phrase.key.empty()) {
+    return phrase.text;
+  }
+  if (depth > kPhraseDepth) {
+    return std::nullopt; // deeper than any built-in summary says: the header's bound holds for any caller's phrase
+  }
+  const std::string* tmpl = templateOf(phrase.key);
+  if (!tmpl) {
+    return std::nullopt;
+  }
+  std::vector<bool> used(phrase.args.size(), false);
+  std::string out;
+  size_t at = 0;
+  while (at < tmpl->size()) {
+    const size_t open = tmpl->find('{', at);
+    if (open == std::string::npos) {
+      out.append(*tmpl, at, std::string::npos);
+      break;
+    }
+    const size_t close = tmpl->find('}', open);
+    if (close == std::string::npos) {
+      return std::nullopt; // a "{" opens a placeholder, always
+    }
+    out.append(*tmpl, at, open - at);
+    const std::string name = tmpl->substr(open + 1, close - open - 1);
+    const auto arg =
+        std::find_if(phrase.args.begin(), phrase.args.end(), [&](const auto& a) { return a.name == name; });
+    if (arg == phrase.args.end()) {
+      return std::nullopt;
+    }
+    auto said = renderAt(arg->value, templateOf, depth + 1);
+    if (!said) {
+      return std::nullopt;
+    }
+    out += said.value(); // put in once; never read for placeholders again
+    used[static_cast<size_t>(arg - phrase.args.begin())] = true;
+    at = close + 1;
+  }
+  // Every argument said: a template that drops one (an amount, an account) would hide it from a signer.
+  if (std::find(used.begin(), used.end(), false) != used.end()) {
+    return std::nullopt;
+  }
+  return out;
+}
+
+} // namespace
+
+std::optional<std::string> render(const Phrase& phrase, const TemplateOf& templateOf) {
+  return renderAt(phrase, templateOf, 1);
+}
+
 std::string groupDigits(uint64_t value) {
   std::string digits = std::to_string(value);
   for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3) {
@@ -801,23 +1114,30 @@ std::string baseUnitsText(uint64_t value, uint64_t tokenId) {
 pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseline>& against,
                            const AmountText& amountText) {
   const AmountText amount = amountText ? amountText : AmountText(baseUnitsText);
+  auto money = [&amount](uint64_t value, uint64_t tokenId) { return data(amount(value, tokenId)); };
   auto typed = op.record.decode();
   if (!typed) {
     return pp::Error("The record does not decode: " + typed.error().message);
   }
+  auto wrong = wrongNetwork(op);
+  if (!wrong) {
+    return wrong.error();
+  }
   Summary s;
+  Phrase& title = s.keyed.title;
+  Phrase& headline = s.keyed.headline;
+  std::vector<SummaryLine>& lines = s.keyed.lines;
   const Kind kind = kindOf(op);
   std::visit([&s](const auto& tx) { windowOf(tx, s); }, typed.value());
   switch (kind) {
     case Kind::Transfer: {
       const auto& tx = std::get<Ledger::TxDefault>(typed.value());
-      s.title = "Transfer";
-      s.headline = "Send " + amount(tx.amount, tx.tokenId) + " from " + accountName(tx.fromWalletId) + " to " +
-                   accountName(tx.toWalletId);
-      s.lines = {{"From", accountName(tx.fromWalletId)},
-                 {"To", accountName(tx.toWalletId)},
-                 {"Amount", amount(tx.amount, tx.tokenId)},
-                 {"Fee", amount(tx.fee, 0)}};
+      title = say("op.transfer.title");
+      headline = say("op.transfer.headline", {{"amount", money(tx.amount, tx.tokenId)},
+                                              {"from", accountName(tx.fromWalletId)},
+                                              {"to", accountName(tx.toWalletId)}});
+      lines = {line("op.line.from", accountName(tx.fromWalletId)), line("op.line.to", accountName(tx.toWalletId)),
+               line("op.line.amount", money(tx.amount, tx.tokenId)), line("op.line.fee", money(tx.fee, 0))};
       break;
     }
     case Kind::Batch: {
@@ -829,102 +1149,124 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         }
         all.push_back(tx.value());
       }
-      s.title = std::to_string(all.size()) + " transfers from " + accountName(all.front().fromWalletId);
+      const Phrase from = accountName(all.front().fromWalletId);
+      title = say("op.batch.title", {{"count", number(all.size())}, {"from", from}});
       std::map<uint64_t, uint64_t> totals;
       uint64_t fees = 0;
       for (const auto& tx : all) {
-        s.lines.emplace_back("To " + accountName(tx.toWalletId), amount(tx.amount, tx.tokenId));
+        lines.push_back(SummaryLine{say("op.line.to_account", {{"account", accountName(tx.toWalletId)}}),
+                                    money(tx.amount, tx.tokenId)});
         totals[tx.tokenId] += tx.amount;
         fees += tx.fee;
       }
-      std::string sums;
+      // A list of any length is one argument of joined data, so no phrase nests deeper for more tokens.
+      std::vector<std::string> sums;
       for (const auto& [token, total] : totals) {
-        s.lines.emplace_back("Total", amount(total, token));
-        sums += (sums.empty() ? "" : " and ") + amount(total, token);
+        lines.push_back(line("op.line.total", money(total, token)));
+        sums.push_back(amount(total, token));
       }
-      s.headline = "Send " + std::to_string(all.size()) + " transfers from " + accountName(all.front().fromWalletId) +
-                   ", " + sums + " in all";
-      s.lines.emplace_back("Fees, all", amount(fees, 0));
+      std::string first;
+      for (size_t i = 0; i + 1 < sums.size(); ++i) {
+        first += (i ? ", " : "") + sums[i];
+      }
+      const Phrase inAll = sums.size() == 1
+                               ? data(sums.front())
+                               : say("op.value.and", {{"first", data(first)}, {"second", data(sums.back())}});
+      headline = say("op.batch.headline", {{"count", number(all.size())}, {"from", from}, {"sums", inAll}});
+      lines.push_back(line("op.line.fees_all", money(fees, 0)));
       if (!all.front().meta.empty()) {
-        s.lines.emplace_back("Each carries", std::to_string(all.front().meta.size()) + " bytes of metadata");
+        lines.push_back(
+            line("op.line.each_carries", say("op.value.metadata_bytes", {{"size", number(all.front().meta.size())}})));
         markDetail(s);
       }
       break;
     }
     case Kind::Mint: {
       const auto& tx = std::get<Ledger::TxDefault>(typed.value());
-      s.title = "Mint new tokens to the reserve";
+      title = say("op.mint.title");
       // The record's own token: a file naming another is shown with it, never as the native one.
-      s.headline = "Mint " + amount(tx.amount, tx.tokenId) + " new tokens to the Reserve";
-      s.lines = {{"Amount", amount(tx.amount, tx.tokenId)}, {"Fee", amount(tx.fee, 0)}};
+      headline = say("op.mint.headline", {{"amount", money(tx.amount, tx.tokenId)}});
+      lines = {line("op.line.amount", money(tx.amount, tx.tokenId)), line("op.line.fee", money(tx.fee, 0))};
       break;
     }
     case Kind::NewAccount: {
       const auto& tx = std::get<Ledger::TxNewUser>(typed.value());
-      s.title = "Create an account";
-      s.headline = "Create " + accountName(tx.toWalletId) + ", with " + amount(tx.amount, 0) + " from " +
-                   accountName(tx.fromWalletId);
-      s.lines = {{"Account", accountName(tx.toWalletId)},
-                 {"Funded by", accountName(tx.fromWalletId)},
-                 {"Amount", amount(tx.amount, 0)},
-                 {"Fee", amount(tx.fee, 0)}};
+      title = say("op.new_account.title");
+      headline = say("op.new_account.headline", {{"account", accountName(tx.toWalletId)},
+                                                 {"amount", money(tx.amount, 0)},
+                                                 {"from", accountName(tx.fromWalletId)}});
+      lines = {line("op.line.account", accountName(tx.toWalletId)),
+               line("op.line.funded_by", accountName(tx.fromWalletId)), line("op.line.amount", money(tx.amount, 0)),
+               line("op.line.fee", money(tx.fee, 0))};
       UserAccount account;
       if (account.ltsFromString(tx.meta)) {
-        s.lines.emplace_back("Its keys", keysLine(account.wallet.publicKeys, account.wallet.minSignatures));
+        lines.push_back(line("op.line.its_keys", keysLine(account.wallet.publicKeys, account.wallet.minSignatures)));
         if (!account.wallet.domain.empty()) {
-          s.lines.emplace_back("Its domain", account.wallet.domain + " (its token's symbol; never changed)");
+          lines.push_back(
+              line("op.line.its_domain", say("op.value.domain", {{"domain", data(account.wallet.domain)}})));
         }
       } else {
-        s.lines.emplace_back("Its keys", "(the account record does not decode)");
+        lines.push_back(line("op.line.its_keys", say("op.value.account_unread")));
       }
       break;
     }
     case Kind::AccountUpdate: {
       const auto& tx = std::get<Ledger::TxUserUpdate>(typed.value());
-      s.title = "Update an account: its keys, its recovery";
+      title = say("op.account_update.title");
       UserAccount account;
       if (!account.ltsFromString(tx.meta)) {
         return pp::Error("The account update does not decode");
       }
-      s.headline = "Set " + accountName(tx.walletId) + "'s keys to " +
-                   keyCount(account.wallet.publicKeys.size(), account.wallet.minSignatures) +
-                   (account.wallet.recovery.hasSet()
-                        ? ", with a recovery set of " +
-                              keyCount(account.wallet.recovery.publicKeys.size(), account.wallet.recovery.minSignatures)
-                        : ", with no recovery set");
-      s.lines = {{"Account", accountName(tx.walletId)},
-                 {"Its keys from then on", keysLine(account.wallet.publicKeys, account.wallet.minSignatures)}};
-      if (const auto& r = account.wallet.recovery; r.hasSet()) {
-        s.lines.emplace_back("Its recovery set", recoveryLine(r.publicKeys, r.minSignatures, r.delaySeconds));
+      const auto& r = account.wallet.recovery;
+      const Phrase keys = keyCount(account.wallet.publicKeys.size(), account.wallet.minSignatures);
+      headline =
+          r.hasSet()
+              ? say("op.account_update.headline", {{"account", accountName(tx.walletId)},
+                                                   {"keys", keys},
+                                                   {"recovery", keyCount(r.publicKeys.size(), r.minSignatures)}})
+              : say("op.account_update.headline_no_recovery", {{"account", accountName(tx.walletId)}, {"keys", keys}});
+      lines = {line("op.line.account", accountName(tx.walletId)),
+               line("op.line.its_keys_then", keysLine(account.wallet.publicKeys, account.wallet.minSignatures))};
+      if (r.hasSet()) {
+        lines.push_back(line("op.line.its_recovery_set", recoveryLine(r.publicKeys, r.minSignatures, r.delaySeconds)));
       }
-      s.lines.emplace_back("Fee", amount(tx.fee, 0));
+      lines.push_back(line("op.line.fee", money(tx.fee, 0)));
       break;
     }
     case Kind::ProgramCreate: {
       const auto& tx = std::get<Ledger::TxProgramCreate>(typed.value());
       const program::Program* program = program::Registry::builtIn().find(tx.program);
       const std::string name = program && !program->name().empty() ? program->name() : "";
-      s.title = name.empty() ? "Make an account that runs program " + std::to_string(tx.program)
-                             : "Make a " + name + " account";
-      s.headline =
-          (name.empty() ? "Make " + accountName(tx.toWalletId) + ", running program " + std::to_string(tx.program)
-                        : "Make " + accountName(tx.toWalletId) + ", a " + name + " account") +
-          ", with " + amount(tx.amount, 0) + " from " + accountName(tx.fromWalletId);
-      s.lines = {{"Account", accountName(tx.toWalletId)},
-                 {"Program", std::to_string(tx.program) + (name.empty() ? " (not one this tool knows)" : ", " + name)},
-                 {"Made and funded by", accountName(tx.fromWalletId)},
-                 {"Amount", amount(tx.amount, 0)},
-                 {"Of it held", amount(tx.held, 0)},
-                 {"If it ends, its balances go to", accountName(tx.onEnd)},
-                 {"Capacity (bytes)", groupDigits(tx.capacity)},
-                 {"Fee", amount(tx.fee, 0)}};
+      const Phrase id = number(tx.program);
+      title = name.empty() ? say("op.program_create.title_unknown", {{"id", id}})
+                           : say("op.program_create.title", {{"program", data(name)}});
+      headline = name.empty() ? say("op.program_create.headline_unknown", {{"account", accountName(tx.toWalletId)},
+                                                                           {"id", id},
+                                                                           {"amount", money(tx.amount, 0)},
+                                                                           {"from", accountName(tx.fromWalletId)}})
+                              : say("op.program_create.headline", {{"account", accountName(tx.toWalletId)},
+                                                                   {"program", data(name)},
+                                                                   {"amount", money(tx.amount, 0)},
+                                                                   {"from", accountName(tx.fromWalletId)}});
+      lines = {
+          line("op.line.account", accountName(tx.toWalletId)),
+          line("op.line.program", name.empty() ? say("op.value.program_unknown", {{"id", id}})
+                                               : say("op.value.program_named", {{"id", id}, {"name", data(name)}})),
+          line("op.line.made_by", accountName(tx.fromWalletId)),
+          line("op.line.amount", money(tx.amount, 0)),
+          line("op.line.held", money(tx.held, 0)),
+          line("op.line.on_end", accountName(tx.onEnd)),
+          line("op.line.capacity", data(groupDigits(tx.capacity))),
+          line("op.line.fee", money(tx.fee, 0))};
       const program::Lines terms = program ? program->describeTerms(tx.meta, amount) : program::Lines{};
       if (terms.empty()) {
-        s.lines.emplace_back(
-            "Terms", std::to_string(tx.meta.size()) + " bytes" + (program ? " that do not read as its terms" : ""));
+        const Phrase size = number(tx.meta.size());
+        lines.push_back(line("op.line.terms", program ? say("op.value.terms_unread", {{"size", size}})
+                                                      : say("op.value.size_bytes", {{"size", size}})));
       }
       for (const auto& [label, value] : terms) {
-        s.lines.emplace_back("Terms: " + label, value);
+        // A program's own words: no key yet.
+        lines.push_back(SummaryLine{say("op.line.terms_of", {{"label", data(label)}}), data(value)});
       }
       break;
     }
@@ -932,70 +1274,75 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       const auto& tx = std::get<Ledger::TxProgramCall>(typed.value());
       const program::Program* program = op.program ? program::Registry::builtIn().find(op.program) : nullptr;
       const program::Lines call = program ? program->describeCall(tx.method, tx.meta, amount) : program::Lines{};
-      s.title = "Call a program account";
+      title = say("op.program_call.title");
       // The signed method number, always; a name only as the file's reading: the program is the creator's word,
       // unsigned, and method numbers overlap across programs.
-      std::string method = "method " + std::to_string(tx.method);
+      Phrase method = say("op.value.method", {{"method", number(tx.method)}});
       for (const auto& [label, value] : call) {
         if (label == "Method") {
-          method += " (the file says: " + program->name() + " " + value + ")";
+          method = say("op.value.method_said",
+                       {{"method", number(tx.method)}, {"program", data(program->name())}, {"name", data(value)}});
           break;
         }
       }
-      s.headline = "Call " + accountName(tx.toWalletId) + " from " + accountName(tx.fromWalletId) + ": " + method +
-                   ", paying " + amount(tx.amount, 0) + " into it";
-      s.lines = {{"Account", accountName(tx.toWalletId)}, {"Called by", accountName(tx.fromWalletId)}};
+      headline = say("op.program_call.headline", {{"account", accountName(tx.toWalletId)},
+                                                  {"from", accountName(tx.fromWalletId)},
+                                                  {"method", method},
+                                                  {"amount", money(tx.amount, 0)}});
+      lines = {line("op.line.account", accountName(tx.toWalletId)),
+               line("op.line.called_by", accountName(tx.fromWalletId))};
       if (call.empty()) {
-        s.lines.emplace_back("Method", std::to_string(tx.method));
-        s.lines.emplace_back("Arguments", std::to_string(tx.meta.size()) + " bytes");
+        lines.push_back(line("op.line.method", number(tx.method)));
+        lines.push_back(line("op.line.arguments", say("op.value.size_bytes", {{"size", number(tx.meta.size())}})));
       } else {
         // The creator's word for the program: checked against the node on submit.
-        s.lines.emplace_back("Program (as the creator says)", std::to_string(op.program) + ", " + program->name());
+        lines.push_back(line("op.line.program_said", say("op.value.program_named", {{"id", number(op.program)},
+                                                                                    {"name", data(program->name())}})));
         for (const auto& [label, value] : call) {
           // The signed number beside the name read under the creator's program, so the line states no unsigned
           // reading as fact.
-          s.lines.emplace_back(
-              label, label == "Method" ? std::to_string(tx.method) + " (the file says: " + value + ")" : value);
+          lines.push_back(label == "Method"
+                              ? line("op.line.method", say("op.value.method_number_said",
+                                                           {{"method", number(tx.method)}, {"name", data(value)}}))
+                              : SummaryLine{data(label), data(value)}); // a program's: no key yet
         }
       }
-      s.lines.emplace_back("Paid into it", amount(tx.amount, 0));
+      lines.push_back(line("op.line.paid_into", money(tx.amount, 0)));
       if (!tx.newAccountIds.empty()) {
         std::string ids;
         for (uint64_t id : tx.newAccountIds) {
           ids += (ids.empty() ? "" : ", ") + std::to_string(id);
         }
-        s.lines.emplace_back("Ids for the accounts it may make", ids);
+        lines.push_back(line("op.line.new_ids", data(ids)));
         markDetail(s);
       }
-      s.lines.emplace_back("Fee", amount(tx.fee, 0));
+      lines.push_back(line("op.line.fee", money(tx.fee, 0)));
       break;
     }
     case Kind::DomainAssign: {
       const auto& tx = std::get<Ledger::TxDomainAssign>(typed.value());
-      s.title = "Give an account its domain";
-      s.headline = "Give " + accountName(tx.walletId) + " the domain " + tx.domain;
-      s.lines = {{"Account", accountName(tx.walletId)},
-                 {"Its domain", tx.domain + " (its token's symbol; never changed)"},
-                 {"Fee (from the registrar)", amount(tx.fee, 0)}};
+      title = say("op.domain_assign.title");
+      headline = say("op.domain_assign.headline", {{"account", accountName(tx.walletId)}, {"domain", data(tx.domain)}});
+      lines = {line("op.line.account", accountName(tx.walletId)),
+               line("op.line.its_domain", say("op.value.domain", {{"domain", data(tx.domain)}})),
+               line("op.line.fee_from_registrar", money(tx.fee, 0))};
       break;
     }
     case Kind::MinerProducerKey: {
       const auto& tx = std::get<Ledger::TxMinerProducerKey>(typed.value());
       if (tx.producerKey.empty()) {
-        s.title = "Clear a miner's producer key";
-        s.headline = "Clear " + accountName(tx.walletId) + "'s producer key: its own keys sign its blocks again";
-        s.lines = {{"Account", accountName(tx.walletId)},
-                   {"From then on", "the account's own keys sign its blocks and sign-ins again"}};
+        title = say("op.producer_clear.title");
+        headline = say("op.producer_clear.headline", {{"account", accountName(tx.walletId)}});
+        lines = {line("op.line.account", accountName(tx.walletId)),
+                 line("op.line.from_then_on", say("op.value.own_keys_sign_again"))};
       } else {
-        s.title = "Certify a miner's producer key";
-        s.headline = "Let one producer key sign " + accountName(tx.walletId) + "'s blocks and sign-ins";
-        s.lines = {{"Account", accountName(tx.walletId)},
-                   {"Producer key", keysLine({tx.producerKey}, 1)},
-                   {"From then on",
-                    "it alone signs the account's blocks and sign-ins (from the next block); it cannot move funds "
-                    "or change the account"}};
+        title = say("op.producer_set.title");
+        headline = say("op.producer_set.headline", {{"account", accountName(tx.walletId)}});
+        lines = {line("op.line.account", accountName(tx.walletId)),
+                 line("op.line.producer_key", keysLine({tx.producerKey}, 1)),
+                 line("op.line.from_then_on", say("op.value.producer_alone"))};
       }
-      s.lines.emplace_back("Fee (from the account)", amount(tx.fee, 0));
+      lines.push_back(line("op.line.fee_from_account", money(tx.fee, 0)));
       break;
     }
     case Kind::AccountRecovery: {
@@ -1004,214 +1351,225 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       if (!action.ltsFromString(tx.meta)) {
         return pp::Error("The account recovery does not decode");
       }
-      s.lines = {{"Account", accountName(tx.walletId)}};
+      const Phrase account = accountName(tx.walletId);
+      lines = {line("op.line.account", account)};
       switch (action.kind) {
         case AccountRecoveryAction::ANNOUNCE:
-          s.title = "Recover an account: new keys, the account frozen until then";
-          s.headline = "Recover " + accountName(tx.walletId) + " with new keys, " +
-                       keyCount(action.publicKeys.size(), action.minSignatures) + "; the account is frozen until then";
-          s.lines.emplace_back("Its keys from then on", keysLine(action.publicKeys, action.minSignatures));
-          s.lines.emplace_back("They take over", "at the first epoch start after the account's recovery delay");
-          s.lines.emplace_back("Meanwhile",
-                               "the account is frozen: its keys sign nothing; only its recovery set can "
-                               "withdraw this");
+          title = say("op.recovery_announce.title");
+          headline = say("op.recovery_announce.headline",
+                         {{"account", account}, {"keys", keyCount(action.publicKeys.size(), action.minSignatures)}});
+          lines.push_back(line("op.line.its_keys_then", keysLine(action.publicKeys, action.minSignatures)));
+          lines.push_back(line("op.line.take_over", say("op.value.take_over")));
+          lines.push_back(line("op.line.meanwhile", say("op.value.frozen")));
           break;
         case AccountRecoveryAction::WITHDRAW:
-          s.title = "Withdraw an account's recovery";
-          s.headline = "Withdraw the recovery of " + accountName(tx.walletId) + ": its keys sign again";
-          s.lines.emplace_back("Its keys", "as they are: they sign again");
+          title = say("op.recovery_withdraw.title");
+          headline = say("op.recovery_withdraw.headline", {{"account", account}});
+          lines.push_back(line("op.line.its_keys", say("op.value.keys_sign_again")));
           break;
         case AccountRecoveryAction::CHANGE:
-          s.title = "Change an account's recovery set";
-          s.headline = action.publicKeys.empty() ? "Remove " + accountName(tx.walletId) + "'s recovery set"
-                                                 : "Set " + accountName(tx.walletId) + "'s recovery set to " +
-                                                       keyCount(action.publicKeys.size(), action.minSignatures);
-          s.lines.emplace_back("Its recovery set from then on",
+          title = say("op.recovery_change.title");
+          headline =
+              action.publicKeys.empty()
+                  ? say("op.recovery_change.headline_remove", {{"account", account}})
+                  : say("op.recovery_change.headline",
+                        {{"account", account}, {"keys", keyCount(action.publicKeys.size(), action.minSignatures)}});
+          lines.push_back(line("op.line.its_recovery_set_then",
                                action.publicKeys.empty()
-                                   ? "none: if its keys are lost, so is the account"
-                                   : recoveryLine(action.publicKeys, action.minSignatures, action.delaySeconds));
+                                   ? say("op.value.no_recovery")
+                                   : recoveryLine(action.publicKeys, action.minSignatures, action.delaySeconds)));
           break;
         default:
           return pp::Error("Unknown account recovery action " + std::to_string(action.kind));
       }
-      s.lines.emplace_back("Signed by", "the account's recovery set");
+      lines.push_back(line("op.line.signed_by", say("op.value.by_recovery_set")));
       markDetail(s);
-      s.lines.emplace_back("Fee (from the account)", amount(tx.fee, 0));
+      lines.push_back(line("op.line.fee_from_account", money(tx.fee, 0)));
       break;
     }
     case Kind::ConfigUpdate: {
       const auto& tx = std::get<Ledger::TxConfig>(typed.value());
-      s.title = "Change the chain's config (from the next epoch)";
+      title = say("op.config.title");
       GenesisAccountMeta meta;
       if (!meta.ltsFromString(tx.meta)) {
         return pp::Error("The config update does not decode");
       }
       // Every setting it signs, always: a baseline only marks what differs from it, so nothing signed can hide.
       std::optional<ConfigBaseline> base = against;
-      if (!base && !op.configBefore.empty()) {
+      std::optional<Phrase> whose;
+      if (base) {
+        whose = data(base->whose); // the caller's own words
+      } else if (!op.configBefore.empty()) {
         auto before = utl::binaryUnpack<BlockChainConfig>(op.configBefore);
         if (!before) {
           return pp::Error("The config it replaces does not decode");
         }
         base = ConfigBaseline{};
         base->meta.config = before.value();
-        base->whose = "the config its creator gives in the file (configBefore): not signed, not checked here";
+        whose = say("op.value.whose_file");
       }
       // Each config twice, line for line: as shown (the caller's text) and exact (base units). What changed is
       // decided on the exact lines, so a caller whose text is the same for two values hides no change.
-      Summary will;
+      std::vector<SummaryLine> will;
       describeConfig(meta.config, will, amount);
-      Summary willExact;
+      std::vector<SummaryLine> willExact;
       describeConfig(meta.config, willExact, baseUnitsText);
       // Only a baseline from the chain (full) may fold a setting as detail: the file's own configBefore is its
       // author's word, and a changed value copied into it must not hide the change.
       const bool fromChain = base && base->full;
       size_t changed = 0;
+      auto mark = [&changed](const Phrase& old, const Phrase& now) {
+        ++changed;
+        return say("op.value.changed", {{"old", old}, {"now", now}});
+      };
       if (!base) {
-        s.headline =
-            "Change the chain's config from the next epoch: every setting it signs is listed; "
-            "the file names no config to compare them with";
-        s.lines = std::move(will.lines);
-        s.lines.emplace_back("Compared against",
-                             "nothing: run `op show FILE --genesis-hash H` with a node of your own "
-                             "to see it against the config in force");
+        headline = say("op.config.headline_unbased");
+        lines = std::move(will);
+        lines.push_back(line("op.line.compared_against", say("op.value.compared_nothing")));
       } else {
-        Summary was;
+        std::vector<SummaryLine> was;
         describeConfig(base->meta.config, was, amount);
-        Summary wasExact;
+        std::vector<SummaryLine> wasExact;
         describeConfig(base->meta.config, wasExact, baseUnitsText);
-        auto mark = [&changed](const std::string& old, const std::string& now) {
-          ++changed;
-          return old + " → " + now + "  [changed]";
-        };
-        auto at = [](const Summary& exact, const std::string& label) {
+        // A setting is found by its label, as said in English (a program's params lines have no key).
+        auto at = [](const std::vector<SummaryLine>& exact, const std::string& label) {
           const auto found =
-              std::find_if(exact.lines.begin(), exact.lines.end(), [&](const auto& l) { return l.first == label; });
-          return static_cast<size_t>(found - exact.lines.begin());
+              std::find_if(exact.begin(), exact.end(), [&](const auto& l) { return l.label.text == label; });
+          return static_cast<size_t>(found - exact.begin());
         };
-        for (size_t i = 0; i < will.lines.size(); ++i) {
-          const auto& [label, value] = will.lines[i];
-          const size_t old = at(wasExact, label);
-          if (old == wasExact.lines.size()) {
-            s.lines.emplace_back(label, mark("(none)", value));
+        for (size_t i = 0; i < will.size(); ++i) {
+          const SummaryLine& now = will[i];
+          const size_t old = at(wasExact, now.label.text);
+          if (old == wasExact.size()) {
+            lines.push_back(SummaryLine{now.label, mark(say("op.value.none_bracketed"), now.value)});
           } else {
-            const bool same = wasExact.lines[old].second == willExact.lines[i].second;
-            s.lines.emplace_back(label, same ? value : mark(was.lines[old].second, value));
+            const bool same = wasExact[old].value.text == willExact[i].value.text;
+            lines.push_back(SummaryLine{now.label, same ? now.value : mark(was[old].value, now.value)});
             if (fromChain && same) {
               markDetail(s); // as in force: nothing to decide on
             }
           }
         }
-        for (size_t i = 0; i < was.lines.size(); ++i) {
-          if (at(willExact, wasExact.lines[i].first) == willExact.lines.size()) {
-            s.lines.emplace_back(was.lines[i].first, mark(was.lines[i].second, "(none)"));
+        for (size_t i = 0; i < was.size(); ++i) {
+          if (at(willExact, wasExact[i].label.text) == willExact.size()) {
+            lines.push_back(SummaryLine{was[i].label, mark(was[i].value, say("op.value.none_bracketed"))});
           }
         }
-        s.lines.emplace_back("Compared against", base->whose);
-        s.lines.emplace_back("Settings changed", std::to_string(changed));
+        lines.push_back(line("op.line.compared_against", *whose));
+        lines.push_back(line("op.line.settings_changed", number(changed)));
       }
       bool keysChanged = false;
       bool attachmentChanged = false;
       const auto& wallet = meta.genesis.wallet;
-      std::string keys = keysLine(wallet.publicKeys, wallet.minSignatures);
-      std::string attachment = bytesLine(meta.genesis.meta);
+      Phrase keys = keysLine(wallet.publicKeys, wallet.minSignatures);
+      Phrase attachment = bytesLine(meta.genesis.meta);
       if (fromChain) {
         const auto& oldWallet = base->meta.genesis.wallet;
         if (oldWallet.publicKeys != wallet.publicKeys || oldWallet.minSignatures != wallet.minSignatures) {
-          keys = keysLine(oldWallet.publicKeys, oldWallet.minSignatures) + " → " + keys + "  [changed]";
+          keys = say("op.value.changed",
+                     {{"old", keysLine(oldWallet.publicKeys, oldWallet.minSignatures)}, {"now", keys}});
           keysChanged = true;
         }
         attachmentChanged = base->meta.genesis.meta != meta.genesis.meta;
-        attachment = base->meta.genesis.meta == meta.genesis.meta
-                         ? attachment + ", as in force"
-                         : bytesLine(base->meta.genesis.meta) + " → " + attachment + "  [changed]";
+        attachment = attachmentChanged
+                         ? say("op.value.changed", {{"old", bytesLine(base->meta.genesis.meta)}, {"now", attachment}})
+                         : say("op.value.as_in_force", {{"value", attachment}});
       } else {
-        keys += " (not compared)";
-        attachment += " (not compared)";
+        keys = say("op.value.not_compared", {{"value", keys}});
+        attachment = say("op.value.not_compared", {{"value", attachment}});
       }
       // A config update replaces the admin keys and the genesis account's attachment too, not only the config.
-      s.lines.emplace_back("Admin keys", keys);
+      lines.push_back(line("op.line.admin_keys", keys));
       if (fromChain && !keysChanged) {
         markDetail(s);
       }
-      s.lines.emplace_back("Genesis account attachment", attachment);
+      lines.push_back(line("op.line.attachment", attachment));
       if (fromChain && !attachmentChanged) {
         markDetail(s);
       }
       if (fromChain) {
         const size_t all = changed + (keysChanged ? 1 : 0) + (attachmentChanged ? 1 : 0);
         // Who controls the chain is named, not only counted.
-        s.headline = "Change the chain's config from the next epoch: " + std::to_string(all) +
-                     (all == 1 ? " change" : " changes") + " against the config in force" +
-                     (!keysChanged ? ""
-                      : all == 1   ? ", which replaces the admin keys"
-                                   : ", one replaces the admin keys");
+        headline = all == 1 ? say(keysChanged ? "op.config.headline_one_keys" : "op.config.headline_one")
+                            : say(keysChanged ? "op.config.headline_many_keys" : "op.config.headline_many",
+                                  {{"count", number(all)}});
       } else if (base) {
-        s.headline =
-            "Change the chain's config from the next epoch: compared only against the config the file "
-            "names (its creator's word, not checked); every setting it signs is listed";
+        headline = say("op.config.headline_file");
       }
       break;
     }
     case Kind::BeaconCertificate: {
       const auto& tx = std::get<Ledger::TxBeaconCert>(typed.value());
-      s.title = "Certify a new beacon key";
+      title = say("op.beacon.title");
       BeaconCertificate cert;
       if (!cert.ltsFromString(tx.meta)) {
         return pp::Error("The beacon certificate does not decode");
       }
-      s.lines = {{"Generation", std::to_string(cert.generation)},
-                 {"Beacon key", fingerprint(cert.publicKey)},
-                 {"Cutover", cert.hasCutover()
-                                 ? "block " + std::to_string(cert.cutoverHeight) + " (blocks after it are dropped)"
-                                 : "none"},
-                 {"Dial hints", std::to_string(cert.dialHints.size())}};
+      const Phrase height = number(cert.cutoverHeight);
+      lines = {line("op.line.generation", number(cert.generation)),
+               line("op.line.beacon_key", data(fingerprint(cert.publicKey))),
+               line("op.line.cutover",
+                    cert.hasCutover() ? say("op.value.cutover", {{"height", height}}) : say("op.value.none")),
+               line("op.line.dial_hints", number(cert.dialHints.size()))};
       markDetail(s);
-      s.lines.emplace_back("Seed anchor", cert.hasSeedChain() ? utl::hexEncode(cert.seedAnchor) + ", epoch " +
-                                                                    std::to_string(cert.seedAnchorEpoch) + ", " +
-                                                                    std::to_string(cert.seedChainLength) + " epochs"
-                                                              : "none");
-      s.headline = "Certify beacon key " + fingerprint(cert.publicKey) + " as generation " +
-                   std::to_string(cert.generation) +
-                   (cert.hasCutover() ? ", dropping the blocks after " + std::to_string(cert.cutoverHeight) : "");
+      lines.push_back(line("op.line.seed_anchor",
+                           cert.hasSeedChain()
+                               ? say("op.value.seed_anchor", {{"anchor", data(utl::hexEncode(cert.seedAnchor))},
+                                                              {"epoch", number(cert.seedAnchorEpoch)},
+                                                              {"length", number(cert.seedChainLength)}})
+                               : say("op.value.none")));
+      const std::vector<PhraseArg> named{{"key", data(fingerprint(cert.publicKey))},
+                                         {"generation", number(cert.generation)}};
+      if (cert.hasCutover()) {
+        auto args = named;
+        args.push_back({"height", height});
+        headline = say("op.beacon.headline_cutover", std::move(args));
+      } else {
+        headline = say("op.beacon.headline", named);
+      }
       break;
     }
     case Kind::Recovery: {
       const auto& tx = std::get<Ledger::TxRecovery>(typed.value());
-      s.title = "Replace the admin keys (recovery)";
+      title = say("op.admin_recovery.title");
       RecoveryAnnouncement announcement;
       if (!announcement.ltsFromString(tx.meta)) {
         return pp::Error("The recovery announcement does not decode");
       }
-      s.lines = {{"New admin keys", keysLine(announcement.adminPublicKeys, announcement.adminMinSignatures)}};
-      s.headline = "Replace the admin keys with " +
-                   keyCount(announcement.adminPublicKeys.size(), announcement.adminMinSignatures) +
-                   " (the recovery set acting)";
+      lines = {line("op.line.new_admin_keys", keysLine(announcement.adminPublicKeys, announcement.adminMinSignatures))};
+      headline = say("op.admin_recovery.headline",
+                     {{"keys", keyCount(announcement.adminPublicKeys.size(), announcement.adminMinSignatures)}});
       break;
     }
     case Kind::Genesis: {
       const auto& tx = std::get<Ledger::TxGenesis>(typed.value());
-      s.title = "Start the chain (genesis)";
+      title = say("op.genesis.title");
       GenesisAccountMeta meta;
       if (!meta.ltsFromString(tx.meta)) {
         return pp::Error("The genesis record does not decode");
       }
-      s.headline = "Start network " + meta.config.networkId + " on " +
-                   utl::formatTimestampLocal(meta.config.genesisTime) + ", with " +
-                   std::to_string(op.moreRecords.size()) + (op.moreRecords.size() == 1 ? " account" : " accounts") +
-                   " besides its own";
-      s.lines.emplace_back("Starts", utl::formatTimestampLocal(meta.config.genesisTime));
-      describeConfig(meta.config, s, amount);
-      s.lines.emplace_back("Admin keys", keysLine(meta.genesis.wallet.publicKeys, meta.genesis.wallet.minSignatures));
+      const Phrase starts = data(utl::formatTimestampLocal(meta.config.genesisTime));
+      const size_t others = op.moreRecords.size();
+      headline = others == 1
+                     ? say("op.genesis.headline_one", {{"network", data(meta.config.networkId)}, {"time", starts}})
+                     : say("op.genesis.headline",
+                           {{"network", data(meta.config.networkId)}, {"time", starts}, {"count", number(others)}});
+      lines.push_back(line("op.line.starts", starts));
+      describeConfig(meta.config, lines, amount);
+      lines.push_back(
+          line("op.line.admin_keys", keysLine(meta.genesis.wallet.publicKeys, meta.genesis.wallet.minSignatures)));
       if (!meta.genesis.wallet.domain.empty()) {
-        s.lines.emplace_back("The native token's symbol",
-                             meta.genesis.wallet.domain + " (the genesis account's domain)");
+        lines.push_back(line("op.line.native_symbol",
+                             say("op.value.native_symbol", {{"domain", data(meta.genesis.wallet.domain)}})));
       }
       const auto& recovery = meta.authority.recovery;
-      s.lines.emplace_back("Recovery keys", keysLine(recovery.publicKeys, recovery.minSignatures) + "; takes effect " +
-                                                std::to_string(recovery.delayEpochs) + " epoch(s) after announcing");
-      s.lines.emplace_back("Beacon key (generation " + std::to_string(meta.authority.beacon.generation) + ")",
-                           fingerprint(meta.authority.beacon.publicKey));
+      lines.push_back(
+          line("op.line.recovery_keys",
+               say("op.value.recovery_keys", {{"keys", keysLine(recovery.publicKeys, recovery.minSignatures)},
+                                              {"epochs", number(recovery.delayEpochs)}})));
+      lines.push_back(
+          SummaryLine{say("op.line.beacon_key_generation", {{"generation", number(meta.authority.beacon.generation)}}),
+                      data(fingerprint(meta.authority.beacon.publicKey))});
       for (const auto& extra : op.moreRecords) {
         auto account = utl::binaryUnpack<Ledger::TxNewUser>(extra.data);
         UserAccount created;
@@ -1220,51 +1578,71 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
         }
         const uint64_t id = account.value().toWalletId;
         const bool miner = created.wallet.miner.registered;
-        std::string line = keysLine(created.wallet.publicKeys, created.wallet.minSignatures);
+        Phrase value = keysLine(created.wallet.publicKeys, created.wallet.minSignatures);
         if (account.value().amount > 0) {
-          line = amount(account.value().amount, 0) + (miner ? " staked; keys " : "; keys ") + line;
+          value = say(miner ? "op.value.staked_keys" : "op.value.funded_keys",
+                      {{"amount", money(account.value().amount, 0)}, {"keys", value}});
         }
         if (!created.wallet.domain.empty()) {
-          line = created.wallet.domain + "; " + line;
+          value = say("op.value.domain_then", {{"domain", data(created.wallet.domain)}, {"rest", value}});
         }
         if (created.wallet.miner.hasProducerKey()) {
-          line += "; producer key " + keysLine({created.wallet.miner.producerKey}, 1);
+          value = say("op.value.with_producer",
+                      {{"rest", value}, {"key", keysLine({created.wallet.miner.producerKey}, 1)}});
         }
-        s.lines.emplace_back(miner ? "Miner " + std::to_string(id) : accountName(id), line);
+        lines.push_back(SummaryLine{miner ? say("op.line.miner", {{"id", number(id)}}) : accountName(id), value});
       }
       break;
     }
     case Kind::Other:
-      s.title = "Transaction of type " + std::to_string(op.record.type);
-      s.headline = "A transaction of type " + std::to_string(op.record.type) + ", which this tool cannot read";
+      title = say("op.other.title", {{"type", number(op.record.type)}});
+      headline = say("op.other.headline", {{"type", number(op.record.type)}});
       break;
   }
   // The network first, said once: a genesis or a config update lists its config's network among the settings, and
   // when that is the file's own it moves up rather than being said twice. It never folds: the signature binds it.
-  const auto own = std::find_if(s.lines.begin(), s.lines.end(), [&op](const auto& line) {
-    return line.first == "Network" && line.second == op.networkId;
+  const auto own = std::find_if(lines.begin(), lines.end(), [&op](const SummaryLine& l) {
+    return l.label.key == "op.line.network" && l.value.key.empty() && l.value.text == op.networkId;
   });
   size_t above = 0;
-  if (own == s.lines.end()) {
-    s.lines.insert(s.lines.begin(), {"Network", op.networkId});
+  if (own == lines.end()) {
+    lines.insert(lines.begin(), line("op.line.network", data(op.networkId)));
     above = 1;
   } else {
-    const size_t at = static_cast<size_t>(own - s.lines.begin());
-    std::rotate(s.lines.begin(), own, own + 1);
+    const size_t at = static_cast<size_t>(own - lines.begin());
+    std::rotate(lines.begin(), own, own + 1);
     s.detail.erase(std::remove(s.detail.begin(), s.detail.end(), at), s.detail.end());
     for (auto& index : s.detail) {
       index += index < at ? 1 : 0;
     }
   }
-  if (auto network = checkConfigNetwork(op); !network) {
+  if (wrong.value()) {
     // First, above everything: this tool neither signs nor submits it.
-    s.title = "REFUSED: " + s.title;
-    s.headline = "REFUSED, not for this network: " + s.headline;
-    s.lines.insert(s.lines.begin(), {"NOT FOR THIS NETWORK", network.error().message});
+    title = say("op.refused.title", {{"title", title}});
+    headline = say("op.refused.headline", {{"headline", headline}});
+    lines.insert(lines.begin(), line("op.line.not_for_network", *wrong.value()));
     ++above;
   }
   for (auto& index : s.detail) {
     index += above;
+  }
+  // Said whole or not at all: a phrase whose English does not render is a fault in this library, and a summary
+  // holding one is refused rather than shown with a gap where an amount or an account would be.
+  std::vector<const Phrase*> said{&title, &headline};
+  for (const auto& l : lines) {
+    said.push_back(&l.label);
+    said.push_back(&l.value);
+  }
+  for (const Phrase* phrase : said) {
+    if (!render(*phrase, englishTemplate)) {
+      return pp::Error("This operation's summary could not be put in words: a fault in this library");
+    }
+  }
+  // The English text, built from the phrases in this one place (kept until the next major).
+  s.title = title.text;
+  s.headline = headline.text;
+  for (const auto& l : lines) {
+    s.lines.emplace_back(l.label.text, l.value.text);
   }
   return s;
 }

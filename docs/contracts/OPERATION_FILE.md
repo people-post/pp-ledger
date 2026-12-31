@@ -60,6 +60,16 @@ a signature in the file is exactly a signature the node checks.
   the token named when it is not the native one. Counts, heights, sizes and times are not amounts.
   The built-in programs' own lines (terms, call arguments, params, state) take the same text: every
   program amount is in the native token.
+- **Words.** A summary is also given as phrases, so a tool can say it in its own language: each
+  title, headline, line label and line value is a key naming an English template, with its
+  arguments, or data shown as it is (an amount in the caller's text, a number, a fingerprint, a
+  name from the file). `summaryKeys()` lists every key with its English template; the English text
+  is the same phrases said with that table. An argument is put in once and never read for
+  placeholders again, so a name in a file holding `{amount}` shows as typed. A tool says a summary
+  in another language only when it holds every key in it, each with exactly its English
+  template's placeholders; otherwise it shows the whole summary in English. A key's template may be
+  reworded; its placeholders and its meaning never change, and a different meaning is a new key.
+  A program's own lines have no key yet.
 - **Signatures.** A signature counts when it verifies under one of `signers.publicKeys` and that
   key has not been counted already; others are invalid (shown, never submitted). Only a signer
   signs, and each key once. With `moreRecords`, a key has signed once it has signed every record.
