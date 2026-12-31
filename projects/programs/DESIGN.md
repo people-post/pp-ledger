@@ -294,8 +294,8 @@ the leaf commits to them, and the owner signed them once, when it paid into the 
   `⌈filled × rate⌉` in each period makes the sum of credits at least the sum of fills at the rate (need 2), rounding
   each time for the owner. What the owner put in bounds the sum of fills, since a leaf's amount can't go below 0.
 - **The other series:** `creditSeries` must be a series other than the order's, of another token, with a bond, the
-  order's series' owner and the same schedule: the same `periodSlots`, `deadlineSlots` and `graceSlots`, and a
-  `startSlot` on the same grid (equal modulo `periodSlots`). "The same period" is then the period of `creditSeries`
+  order's series' owner and the same schedule: the same `periodSlots`, `deadlineSlots`, `graceSlots` and `kept`, and
+  a `startSlot` on the same grid (equal modulo `periodSlots`). "The same period" is then the period of `creditSeries`
   with the same first slot. A tie that breaks this can't be shown, so a fill of such an order is a fault and an order
   with no fill is not: the ledger refuses the tie rather than defining it across schedules. The same owner keeps a
   slash on one owner: a fault in the credit's series never slashes a stranger's bond. A bond on it lets the owner hold
@@ -329,8 +329,11 @@ Refused unless the ids and state rebuild a `0x04` key. `creditSeries` is read fr
   made its final commitment before `p`, or missed `p` for good, the challenge opens on the order's series alone, and
   the only good answer has `filled` 0;
 - if it has not yet committed `p` and may still, the challenge is refused: it opens once both have;
-- if it no longer keeps `p`, the challenge is refused: the owner opens it while both series keep `p`, so its time to
-  do so is the shorter of the two rings;
+- if it no longer keeps `p`, the challenge is refused: the owner opens it while both series keep `p`. *K*, how many
+  commitments a series keeps, is its owner's term (1 to the network's `maxKept`), and the rules in force set no floor
+  on it against the check window: each commitment drops the oldest from the ring. So the order's own ring already
+  bounds the owner's time to open any challenge, and the same `kept` (above) keeps the credit series' ring from
+  bounding it more, but for the grace by which one series may commit after the other;
 - otherwise the challenge copies its commitment of `p` too.
 
 It is timely until the later of the two commitments' slots plus the bond's check window. It copies the order series'
