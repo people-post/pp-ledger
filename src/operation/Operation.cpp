@@ -1164,7 +1164,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
           {"Generation", std::to_string(cert.generation)},
           {"Beacon key", fingerprint(cert.publicKey)},
           {"Cutover",
-           cert.hasCutover() ? "block " + groupDigits(cert.cutoverHeight) + " (blocks after it are dropped)" : "none"},
+           cert.hasCutover() ? "block " + std::to_string(cert.cutoverHeight) + " (blocks after it are dropped)" : "none"},
           {"Dial hints", std::to_string(cert.dialHints.size())}};
       markDetail(s);
       s.lines.emplace_back("Seed anchor", cert.hasSeedChain() ? utl::hexEncode(cert.seedAnchor) + ", epoch " +
@@ -1173,7 +1173,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                                                               : "none");
       s.headline = "Certify beacon key " + fingerprint(cert.publicKey) + " as generation " +
                    std::to_string(cert.generation) +
-                   (cert.hasCutover() ? ", dropping the blocks after " + groupDigits(cert.cutoverHeight) : "");
+                   (cert.hasCutover() ? ", dropping the blocks after " + std::to_string(cert.cutoverHeight) : "");
       break;
     }
     case Kind::Recovery: {

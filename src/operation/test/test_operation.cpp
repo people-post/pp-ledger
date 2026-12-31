@@ -223,6 +223,32 @@ TEST(OperationTest, ABeaconCertificateShowsItsSeedAnchor) {
   EXPECT_EQ(show(""), "none");
 }
 
+// A block number names a block: it is written plain, as people type it to look the block up.
+TEST(OperationTest, ACutoverNamesItsBlockPlain) {
+  Keys keys(2);
+  BeaconCertificate cert;
+  cert.networkId = "test-net";
+  cert.generation = 2;
+  cert.publicKey = keys.pairs[0].publicKey;
+  cert.cutoverHeight = 1'234'567;
+  Ledger::TxBeaconCert tx;
+  tx.meta = cert.ltsToString();
+  Ledger::Record record;
+  record.type = Ledger::T_BEACON_CERT;
+  record.data = utl::binaryPack(tx);
+  auto op = wrap(common(keys, 2, AccountIds::ID_GENESIS), record);
+  ASSERT_TRUE(op) << op.error().message;
+  auto summary = summarize(op.value());
+  ASSERT_TRUE(summary) << summary.error().message;
+  bool cutover = false;
+  for (const auto& [label, value] : summary.value().lines) {
+    cutover = cutover || (label == "Cutover" && value == "block 1234567 (blocks after it are dropped)");
+  }
+  EXPECT_TRUE(cutover);
+  EXPECT_NE(summary.value().headline.find(", dropping the blocks after 1234567"), std::string::npos)
+      << summary.value().headline;
+}
+
 TEST(OperationTest, TheSignersAreTheAccountTheChainChecks) {
   Keys keys(2);
   auto op = transfer(common(keys, 1, AccountIds::ID_RESERVE), AccountIds::ID_REGISTRAR, 1, 0);
