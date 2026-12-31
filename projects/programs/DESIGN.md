@@ -277,12 +277,19 @@ the leaf commits to them, and the owner signed them once, when it paid into the 
   a credit in the same period of `creditSeries`: the owner's claimable leaf there (`creditAccountId`, the owner's
   Account ID in that series) lists a fill credit, id `0x03 ‖ H("pp-ledger/fill-id/v1" ‖ u64 series ‖ Bytes32
   orderKey)`, `orderKey` the order leaf's key in that period, of at least `⌈filled × rateNum / rateDen⌉`, the product
-  taken without wrapping. `filled` is the period's lowering less what the owner's authorization lowered: with one
-  applied in the period, its `prevDebited` less the leaf's `debited` before the period, refused below 0.
-- **Lowered by its owner** with an authorization of PG033's form, at any time (taking back what is not filled). An
-  authorization applied in a period is that period's last lowering of the leaf: fills after it fall in the next.
-- **No fill after `expirySlot`:** a period that starts after it has `filled` 0. The owner's rate then can't be used
-  against a market that has moved on.
+  taken without wrapping. `filled` is the period's lowering (`debited` in the period less `debited` before it) less
+  what the owner's authorization lowered in it (its `decrease`). The order key changes each period with the salt, so
+  the id does too: one fill credit per order per period, its amount the period's total for that order, and a later
+  period's fills are a new entry.
+- **Lowered by its owner** with an authorization of PG033's form, at any time (taking back what is not filled), at
+  most one in a period: `lastAuth` shows only the last, so a second waits for the next period. Fills may come on both
+  sides of it: those before it are its `prevDebited` less `debited` before the period, those after are `debited` in
+  the period less `prevDebited + decrease`, neither below 0. So for an order leaf, unlike PG033's owned leaves, the
+  `debited` a statement names may be above the authorization's `prevDebited + decrease`.
+- **No fill after `expirySlot`, held to the period:** a period that starts after it has `filled` 0, so the owner's
+  rate can't be used against a market that has moved on. The ledger holds an expiry only to the end of the period
+  that contains it: a fill in that period after `expirySlot` can't be seen in a commitment, and that the holder
+  honours the exact slot is its promise, provable from its own records only.
 - **One period checks alone.** The check is per period, so no total runs across periods: a credit of at least
   `⌈filled × rate⌉` in each period makes the sum of credits at least the sum of fills at the rate (need 2), rounding
   each time for the owner. What the owner put in bounds the sum of fills, since a leaf's amount can't go below 0.
@@ -295,9 +302,11 @@ the leaf commits to them, and the owner signed them once, when it paid into the 
 
 ### The challenge: `filled` (kind 5)
 
-Opened through the order's series' bond, like the other kinds, naming the order leaf's ids and its chain state in a
-period `p` the series keeps. Refused unless the ids and state rebuild a `0x04` key, and `creditSeries` keeps period
-`p`'s match, or has missed it for good (then no credit can be shown). It copies the order series' commitments of `p`
+Opened through the order's series' bond, like the other kinds, by anyone who has the order leaf's ids and its chain
+state in a period `p` the series keeps (the owner, or a watcher it gave them to): it carries no signature or consent.
+Refused unless the ids and state rebuild a `0x04` key, and both series have committed `p`, or `creditSeries` has
+missed it for good (then no credit can be shown). It is timely until the later of the two commitments' slots plus
+the bond's check window. It copies the order series' commitments of `p`
 and `p − 1`, and `creditSeries`' commitment of the same period: one commitment (81 bytes) more in its terms than
 today's challenges, so its deposit covers a little more rent.
 
@@ -332,14 +341,14 @@ for a `holds` answer. It does not grow with the order's life or its number of fi
 
 ### Open points
 
-1. **Timeliness:** a `filled` challenge is timely by the order series' commitment of `p` and its bond's check window.
-   The credit series may commit `p` up to its grace later; the window has to cover both, or timeliness counts from the
-   later of the two.
+1. **Timeliness, taken:** the credit series may commit `p` up to its grace after the order's series; a `filled`
+   challenge opens only once both have, and its window counts from the later commitment (above).
 2. **The order leaf in every period:** the answer reads the leaf in `p` and `p − 1`, so an order leaf is in every
    period's tree from its first payment until a period that starts after its `expirySlot`, even at amount 0. Today an
    account its owner emptied needn't keep a leaf; an order's expiry bounds how long it must.
-3. **The owner's consent** for a credit to its own order leaf: the `credited` challenge asks the payee's consent; here
-   payer and payee are one owner, and the authorization may stand for both.
+3. **The owner's consent** for the pay-in to its own order leaf: the `credited` challenge asks the payee's consent;
+   here payer and payee are one owner, and the authorization may stand for both. A standing delegation (consent form
+   2) covers it as any. `filled` needs no consent.
 4. **A least fill:** each period's rounding is the owner's gain, so dust fills cost the holder, not the owner. No
    least fill is proposed.
 5. **The shared formats:** kind `0x04`, credit purpose kind `4`, credit id kind `0x03` and challenge kind 5 are

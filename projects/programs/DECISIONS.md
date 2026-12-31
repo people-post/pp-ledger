@@ -1280,9 +1280,10 @@ frozen formats); leaving `held` native until a rule epoch (the formats would cha
 ([DESIGN § A lowering tied to a credit in another series](DESIGN.md#a-lowering-tied-to-a-credit-in-another-series-pg053-proposed)).  
 **Decision:** A leaf kind `0x04`, an order, whose key carries its terms: its owner, the series to credit, the owner's
 Account ID there, a rate and an expiry. Its owner pays into it with an authorization of PG033's form and takes back
-from it the same way; the holder lowers it without a signature, and each period's lowering by fills must be matched,
+from it the same way, at most once a period; the holder lowers it without a signature, and each period's lowering by fills must be matched,
 in the same period, by a fill credit to the owner's claimable leaf in the named series of at least the lowering at
-the rate, rounded up. A challenge kind `filled` holds one period to it. The named series must have the same owner
+the rate, rounded up. A challenge kind `filled` holds one period to it; the ledger holds the expiry to the end of the
+period that contains it. The named series must have the same owner
 and schedule; a tie that breaks that can't be shown, so its fill is a fault.  
 **Rationale:** A trade between two tokens is two legs in two series of one owner, and nothing held one leg to the
 other. Terms in the key are signed once and committed every period, so an order rests before its counterparty is
