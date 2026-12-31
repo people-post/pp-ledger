@@ -1276,8 +1276,8 @@ frozen formats); leaving `held` native until a rule epoch (the formats would cha
 ## PG053 — An order leaf is lowered only with a credit in another series, period by period
 
 **Date:** 2026-12-31  
-**Status:** Proposed; design only, not built
-([DESIGN § A lowering tied to a credit in another series](DESIGN.md#a-lowering-tied-to-a-credit-in-another-series-pg053-proposed)).  
+**Status:** Accepted (Hongwei, 2026-12-31); design only, not built
+([DESIGN § A lowering tied to a credit in another series](DESIGN.md#a-lowering-tied-to-a-credit-in-another-series-pg053)).  
 **Decision:** A leaf kind `0x04`, an order, whose key carries its terms: its owner, the series to credit, the owner's
 Account ID there, a rate and an expiry. Its owner pays into it with an authorization of PG033's form and takes back
 from it the same way, at most once a period; the holder lowers it without a signature, and each period's lowering by fills must be matched,

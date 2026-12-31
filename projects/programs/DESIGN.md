@@ -227,7 +227,7 @@ The new token id is tried:
   claims), tests per program with an issued token, the L1 smoke with one, and an epoch's release if a network has
   switched programs on by then.
 
-## A lowering tied to a credit in another series (PG053, proposed)
+## A lowering tied to a credit in another series (PG053)
 
 Design only: nothing here is built yet. It rests on [PG052](DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps)
 (one token per instance) and is built after PG052's step 2, since a tie between two series of the native token
