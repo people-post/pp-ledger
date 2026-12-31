@@ -106,7 +106,8 @@ start (the checkpoint design is that they don't).
 ## PG008 — Program accounts pay rent on what they don't hold
 
 **Date:** 2026-12-11  
-**Status:** Accepted (Hongwei, 2026-12-13)  
+**Status:** Accepted (Hongwei, 2026-12-13). "`held` is native only" is amended by
+[PG052](#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps).  
 **Decision:** Program accounts renew like every account, and pay the same size fee (`a + b·x + c·x²`) on their
 attachment, storage counted at its `capacity` (PG015), with no separate coefficient. Renewal takes its fee only from
 native balance above `held`, and `held` is native only (other tokens later, at a rule epoch); anyone may top an
@@ -1245,3 +1246,29 @@ switched on on any network, and their rules are not frozen (pg8).
 that repeats the vault's and the bond's arithmetic (what a drain leaves, each shard's rent) in every client, and a
 client whose copy is behind sends a call refused for good. A cap on the ids a call may name: a new chain parameter,
 where a settlement may rightly name up to 2^(depth − shardDepth) of them.
+
+## PG052 — A program instance names its token; held money and a call's payment are maps
+
+**Date:** 2026-12-31  
+**Status:** Accepted (Hongwei, 2026-12-31); design only, not built
+([DESIGN § Tokens other than the native one](DESIGN.md#tokens-other-than-the-native-one-pg052)). Amends PG008's
+"`held` is native only".  
+**Decision:** A series, a vault, a bond and a distribution each name one token in their terms (terms version 2), and
+every amount inside the instance is in it. Instances linked by their terms (a series, its vault and its bond; a
+distribution and the bond or vault that makes it) name the same token: the creation that makes a link refuses another
+token's, and a call pays an instance only in its token. A program account's `held`, and the `amount` a create or a call pays in,
+become maps `token → u64` in the canonical form of the effects' `deltas` (ascending token, no zero amount): at most 16
+entries in the bytes, and at most one, the native token, until other tokens are taken. The fee and the challenge's
+deposit stay native. Built in two steps: the formats before any network switches a program on (they replace the old
+forms, which no chain ever carried); other tokens taken later, with no second format, through a rule epoch (RL006)
+only if a network has switched programs on by then.  
+**Rationale:** Services that hold others' money in an issued token need a program account to hold it, take it in on a
+call and pay it out. One token per instance keeps every frozen shared format byte for byte (the instance says the
+token), never adds two units in one sum tree, and lets a bond per token stand without a price. Maps rather than one
+token per account, because a program that holds a pair in one account (a swap kept in one account, a pool, a loan)
+or a call that pays two tokens would otherwise need a second account format, carried forever once programs are on.  
+**Costs accepted:** The maps' canonical checks and their bound, and 16 bytes of `capacity` for each token beyond the
+native one. A holder of several tokens runs one instance set per token: more rent and more stakes.  
+**Alternatives rejected:** One held token per account, fixed at creation (smaller, but short for a pair in one account
+or two tokens in one call); several tokens in one instance (a new commitment form with a root per token, against
+frozen formats); leaving `held` native until a rule epoch (the formats would change after a switch-on, carried twice).
