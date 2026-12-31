@@ -1476,7 +1476,7 @@ TEST(SummaryKeysTest, EveryKeyIsListedSaysTheEnglishAndIsUsed) {
       EXPECT_EQ(s.lines[i].first, s.keyed.lines[i].label.text);
       EXPECT_EQ(s.lines[i].second, s.keyed.lines[i].value.text);
     }
-    EXPECT_LE(depth, 4u) << s.headline;
+    EXPECT_LE(depth, kPhraseDepth) << s.headline;
   }
   for (const auto& key : listed) {
     EXPECT_TRUE(used.count(key)) << "listed and never said: " << key;
@@ -1539,6 +1539,33 @@ TEST(SummaryKeysTest, ATemplateMissingOrOffSaysNothing) {
   table["op.transfer.headline"] = "从{from}向{to}发送{amount";
   EXPECT_FALSE(render(headline, in)) << "a brace left open";
   EXPECT_EQ(render(Phrase{"", {}, "as it is {x}"}, in), "as it is {x}") << "data is said as it is";
+}
+
+// Rule: render says keyed phrases kPhraseDepth deep at most, whoever built them; deeper says nothing.
+TEST(SummaryKeysTest, RenderSaysNoDeeperThanTheBound) {
+  const std::map<std::string, std::string> table{{"op.value.and", "{first} and {second}"}};
+  auto in = [&table](const std::string& key) {
+    const auto found = table.find(key);
+    return found == table.end() ? nullptr : &found->second;
+  };
+  Phrase phrase{"", {}, "x"};
+  for (size_t level = 1; level <= kPhraseDepth + 1; ++level) {
+    phrase = Phrase{"op.value.and", {{"first", phrase}, {"second", Phrase{"", {}, "y"}}}, ""};
+    EXPECT_EQ(render(phrase, in).has_value(), level <= kPhraseDepth) << level << " keyed levels";
+  }
+}
+
+// Rule: an operation that says it is a config update and whose record is not one is refused, never summarized as
+// what its record is (only an operation built by hand reaches this: a file's kind is checked against its record).
+TEST(SummaryKeysTest, AConfigUpdateWhoseRecordIsNotOneIsRefused) {
+  Keys keys(1);
+  auto op = transfer(common(keys, 1, AccountIds::ID_RESERVE), AccountIds::ID_FIRST_USER + 5, 5'000, 10);
+  ASSERT_TRUE(op);
+  op.value().kind = Kind::ConfigUpdate;
+  auto shown = summarize(op.value());
+  ASSERT_FALSE(shown);
+  EXPECT_EQ(shown.error().message, "The config update does not decode");
+  EXPECT_FALSE(checkConfigNetwork(op.value()));
 }
 
 } // namespace

@@ -338,11 +338,18 @@ Phrase data(std::string text) {
   return Phrase{"", {}, std::move(text)};
 }
 
-/** The phrase of `key` with `args`, its English text said now. A key missing from kTemplates is a bug (tests). */
+/** What a phrase's text is when its English does not render: words, never a key. */
+constexpr const char* kNotSaid = "(not said: a fault in this library)";
+
+/**
+ * The phrase of `key` with `args`, its English text said now. A key missing from kTemplates, or arguments that are
+ * not its template's, is a fault in this library (SummaryKeysTest says every summary's phrases); `summarize` refuses
+ * a summary holding such a phrase, so its text is never shown as a summary.
+ */
 Phrase say(const std::string& key, std::vector<PhraseArg> args = {}) {
   Phrase phrase{key, std::move(args), ""};
   auto text = render(phrase, englishTemplate);
-  phrase.text = text ? std::move(text.value()) : key;
+  phrase.text = text ? std::move(text.value()) : kNotSaid;
   return phrase;
 }
 
@@ -1037,9 +1044,15 @@ const std::vector<std::pair<std::string, std::string>>& summaryKeys() {
   return kTemplates;
 }
 
-std::optional<std::string> render(const Phrase& phrase, const TemplateOf& templateOf) {
+namespace {
+
+/** render, `phrase` being at keyed level `depth` (1 at the top). */
+std::optional<std::string> renderAt(const Phrase& phrase, const TemplateOf& templateOf, size_t depth) {
   if (phrase.key.empty()) {
     return phrase.text;
+  }
+  if (depth > kPhraseDepth) {
+    return std::nullopt; // deeper than any built-in summary says: the header's bound holds for any caller's phrase
   }
   const std::string* tmpl = templateOf(phrase.key);
   if (!tmpl) {
@@ -1065,7 +1078,7 @@ std::optional<std::string> render(const Phrase& phrase, const TemplateOf& templa
     if (arg == phrase.args.end()) {
       return std::nullopt;
     }
-    auto said = render(arg->value, templateOf);
+    auto said = renderAt(arg->value, templateOf, depth + 1);
     if (!said) {
       return std::nullopt;
     }
@@ -1078,6 +1091,12 @@ std::optional<std::string> render(const Phrase& phrase, const TemplateOf& templa
     return std::nullopt;
   }
   return out;
+}
+
+} // namespace
+
+std::optional<std::string> render(const Phrase& phrase, const TemplateOf& templateOf) {
+  return renderAt(phrase, templateOf, 1);
 }
 
 std::string groupDigits(uint64_t value) {
@@ -1606,6 +1625,18 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
   }
   for (auto& index : s.detail) {
     index += above;
+  }
+  // Said whole or not at all: a phrase whose English does not render is a fault in this library, and a summary
+  // holding one is refused rather than shown with a gap where an amount or an account would be.
+  std::vector<const Phrase*> said{&title, &headline};
+  for (const auto& l : lines) {
+    said.push_back(&l.label);
+    said.push_back(&l.value);
+  }
+  for (const Phrase* phrase : said) {
+    if (!render(*phrase, englishTemplate)) {
+      return pp::Error("This operation's summary could not be put in words: a fault in this library");
+    }
   }
   // The English text, built from the phrases in this one place (kept until the next major).
   s.title = title.text;

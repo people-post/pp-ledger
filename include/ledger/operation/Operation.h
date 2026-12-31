@@ -11,6 +11,7 @@
 #include "ledger/program/Program.h"
 #include "common/ResultOrError.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -205,15 +206,19 @@ struct SummaryLine {
 /** Every key a built-in summary can hold, with its English template ("op.transfer.headline", "Send {amount} …"). */
 const std::vector<std::pair<std::string, std::string>>& summaryKeys();
 
+/** How deep keyed phrases nest, at most: the deepest a built-in summary says, and the most `render` says. */
+inline constexpr size_t kPhraseDepth = 4;
+
 /** The template for a key, in some language; null when that language has none. */
 using TemplateOf = std::function<const std::string*(const std::string& key)>;
 
 /**
  * `phrase` in the language of `templateOf`: each `{name}` of the key's template replaced by its argument, said the
  * same way. What an argument says is put in as it is and never read for placeholders again, so a name from an
- * operation file holding "{amount}" shows as typed. Empty when a key, or a key of an argument, has no template, or
- * when a template's placeholders are not exactly the phrase's arguments: the caller then shows the library's English
- * (`text`) for the whole summary, not a mix within one sentence.
+ * operation file holding "{amount}" shows as typed. Empty when a key, or a key of an argument, has no template, when
+ * a template's placeholders are not exactly the phrase's arguments, or when keyed phrases nest deeper than
+ * kPhraseDepth: the caller then shows the library's English (`text`) for the whole summary, not a mix within one
+ * sentence.
  */
 std::optional<std::string> render(const Phrase& phrase, const TemplateOf& templateOf);
 
