@@ -71,6 +71,8 @@ that token, take it in on a call and pay it out. Today the native token is assum
    token into an account; the vault's `deposit` is that `amount`.
 3. `ProgramEffects` part 4, `held`: a `u64`.
 4. The host: `setHeld(u64)`, a chained `call`'s `value`, and `transfer`'s "never below `held`" guard.
+   A chained call's `value` is in no bytes (the effects carry `deltas` by token): it is step 2's host change, and
+   step 1 leaves it.
 5. Every amount inside the four money programs: the series' `total` and cover, the vault's deposit and payout records,
    the bond's `lateFee`, slash and prover's share, a distribution's pot and its claims.
 
@@ -120,7 +122,7 @@ step 1).
 |---|---|
 | LS006 hash lock / time lock (claimable after T, refundable after T′) | Yes: one lock holds one token |
 | Escrow with an arbiter (k-of-n, a dispute), one deal paid in one token | Yes |
-| A swap on chain (F4) as two hash locks on one secret | Yes: one lock per side |
+| A swap on chain as two hash locks on one secret | Yes: one lock per side |
 | A swap on chain as one account holding both sides until both are in | **No**: two tokens in one account |
 | A distribution that pays in a token (a pot, claims) | Yes |
 | A market's holds (hold leaves in a per-token series, deposits in a per-token vault) | Yes |
@@ -148,9 +150,9 @@ record, not a new one.
   issued token has no native for its renewals beyond what its fee covered, as for any account, and is refused when its
   fee is short, never accepted short.
 
-The four programs keep one token per instance as a rule of their terms, not of the account's bytes. If the reviewers
-prefer A's smaller surface, moving to B later costs a second `ProgramAccount` tag, a second create and call version
-and a second effects part, carried forever.
+The four programs keep one token per instance as a rule of their terms, not of the account's bytes. B is taken now
+because moving from A to B later would cost a second `ProgramAccount` tag, a second create and call form and a second
+effects part, carried forever.
 
 ### The three choices kept native or fixed, with reasons and the cost of changing them later
 
