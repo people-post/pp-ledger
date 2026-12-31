@@ -15,6 +15,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pp::ledger::operation {
@@ -187,6 +188,10 @@ struct Phrase {
 
 /** An argument of a phrase: `{name}` in its template. Its own phrase is said first, then put in once. */
 struct PhraseArg {
+  // A constructor, not an aggregate: GCC 12 and 13 at -O3 warn -Wmaybe-uninitialized falsely on a brace list of
+  // aggregates that hold strings ({{"n", phrase}}); built through a constructor, the same lists compile clean.
+  PhraseArg(std::string name, Phrase value) : name(std::move(name)), value(std::move(value)) {}
+
   std::string name;
   Phrase value;
 };
