@@ -53,7 +53,7 @@ Amended, Hongwei, 2026-12-13: time to react before a slash.
     commitments it is judged by
     ([PG026](DECISIONS.md#pg026--a-challenge-has-one-window-and-carries-its-commitments)).
 
-## Tokens other than the native one (PG052, proposed)
+## Tokens other than the native one (PG052)
 
 Design only: nothing here is built yet, and [PROGRAMS.md](../../docs/contracts/PROGRAMS.md) and
 [WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md) change with the build. Decided by Hongwei, 2026-12-31: one token per
