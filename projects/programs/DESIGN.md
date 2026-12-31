@@ -226,3 +226,121 @@ The new token id is tried:
   instance's token (deposit, withdraw, pay, return, refund, drain, close, cover, slash, `lateFee`, distributions,
   claims), tests per program with an issued token, the L1 smoke with one, and an epoch's release if a network has
   switched programs on by then.
+
+## A lowering tied to a credit in another series (PG053, proposed)
+
+Design only: nothing here is built yet. It rests on [PG052](DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps)
+(one token per instance) and is built after PG052's step 2, since a tie between two series of the native token
+trades nothing. Its formats go in before any network switches programs on, as PG052's step 1 does.
+
+### The question
+
+A trade between two tokens is two legs in two series of one owner: the trader's leaf in token X's series is lowered,
+and the trader's own leaf in token Y's series is credited. Each series' checks see one leg. Today an owner's
+authorization ([PG033](DECISIONS.md#pg033--no-leaf-is-lowered-without-its-owner)) lowers a leaf by an exact step, and
+a `credited` challenge ([PG039](DECISIONS.md#pg039--each-owned-leaf-lists-the-credits-of-its-period)) holds the payee's
+credit to the same series' tree. Nothing holds the Y leg to the X leg: the holder could apply the lowering and never the
+credit, with the trader's signature to show for it. [PG034](DECISIONS.md#pg034--a-hold-leaf-has-two-owners) set aside
+a release proven by a matching credit, because the ledger would read two statements as one entry. Here the two legs
+are read from two series' kept commitments, on chain, under one owner, and that is what this design adds.
+
+Three needs shape it:
+
+1. **The trader is held to its own terms whatever the other legs are**, and the terms are signed before a counterparty
+   is known (an order resting in a book).
+2. **An order fills in parts**, over one period or many, and the sum of fills never passes what the trader put in, at
+   no worse than its rate.
+3. **No price on chain.** The ledger compares an amount in Y with an amount in X only through the trader's own rate.
+
+### The lead tried first, and why it is not taken
+
+The lead was an authorization (a version 2 beside PG033's) that names, besides its lowering, the credit its owner must
+get: the other series, the owner's own leaf there, a least amount, the same period. It holds the trader to one fill
+signed at that fill. For a resting order filled in parts it needs either one signature per fill (the trader online at
+every match) or a standing authorization whose fills run across periods; the latter needs running totals of both the
+lowering and the credit across every period of the order, and a challenge then has to prove a chain of credits in the
+other series, period by period, or trust a stated running total that the holder writes. Both grow with the order's
+life, and a new authorization form joins PG033's frozen one.
+
+### The design: an order leaf
+
+**A leaf kind `0x04`, an order:** `0x04 ‖ H("pp-ledger/order-leaf/v1" ‖ Bytes32 salt ‖ Bytes32 ownerId ‖ u64
+creditSeries ‖ Bytes32 creditAccountId ‖ u64 rateNum ‖ u64 rateDen ‖ u64 expirySlot)`, 33 bytes as the other kinds.
+Its amount is what is still offered, in the series' token. The key carries the terms, so every commitment that holds
+the leaf commits to them, and the owner signed them once, when it paid into the leaf.
+
+- **Paid into by its owner:** an authorization of PG033's form, unchanged, lowers the owner's claimable leaf, its
+  purpose a credit to an order leaf (a new credit purpose kind, `u8 4`, over the order's ids, `credited` and a
+  nonce). The `credited` challenge holds that credit as it holds any. A trade done at once is an order paid into and
+  filled in one period.
+- **Lowered by fills.** The holder lowers the leaf without a signature, and every period's lowering is checked against
+  a credit in the same period of `creditSeries`: the owner's claimable leaf there (`creditAccountId`, the owner's
+  Account ID in that series) lists a fill credit, id `0x03 ‖ H("pp-ledger/fill-id/v1" ‖ u64 series ‖ Bytes32
+  orderKey)`, `orderKey` the order leaf's key in that period, of at least `⌈filled × rateNum / rateDen⌉`, the product
+  taken without wrapping. `filled` is the period's lowering less what the owner's authorization lowered: with one
+  applied in the period, its `prevDebited` less the leaf's `debited` before the period, refused below 0.
+- **Lowered by its owner** with an authorization of PG033's form, at any time (taking back what is not filled). An
+  authorization applied in a period is that period's last lowering of the leaf: fills after it fall in the next.
+- **No fill after `expirySlot`:** a period that starts after it has `filled` 0. The owner's rate then can't be used
+  against a market that has moved on.
+- **One period checks alone.** The check is per period, so no total runs across periods: a credit of at least
+  `⌈filled × rate⌉` in each period makes the sum of credits at least the sum of fills at the rate (need 2), rounding
+  each time for the owner. What the owner put in bounds the sum of fills, since a leaf's amount can't go below 0.
+- **The other series:** `creditSeries` must have the order's series' owner and the same schedule: the same
+  `periodSlots`, `deadlineSlots` and `graceSlots`, and a `startSlot` on the same grid (equal modulo `periodSlots`).
+  "The same period" is then the period of `creditSeries` with the same first slot. A tie that breaks this can't be
+  shown, so a fill of such an order is a fault and an order with no fill is not: the ledger refuses the tie rather
+  than defining it across schedules. The same owner keeps a slash on one owner: a fault in the credit's series never
+  slashes a stranger's bond.
+
+### The challenge: `filled` (kind 5)
+
+Opened through the order's series' bond, like the other kinds, naming the order leaf's ids and its chain state in a
+period `p` the series keeps. Refused unless the ids and state rebuild a `0x04` key, and `creditSeries` keeps period
+`p`'s match, or has missed it for good (then no credit can be shown). It copies the order series' commitments of `p`
+and `p − 1`, and `creditSeries`' commitment of the same period: one commitment (81 bytes) more in its terms than
+today's challenges, so its deposit covers a little more rent.
+
+**The answer** shows:
+
+- the order leaf in `p`: its owned content and path;
+- what it had lowered before `p`: its leaf in `p − 1` (owned content and path), or nothing when the leaf in `p` has
+  `creditedBefore` 0 (nothing was ever paid in before `p`, so nothing was lowered);
+- the owner's authorization, when one was applied in `p` (`lastAuth` changed), passing the owner's check;
+- when `filled` is above 0: the owner's claimable leaf in the credit series' commitment (salt, owned content, path),
+  passing the sum rule, and the fill credit's entry and path in its list, as a `credited` answer (form 4) shows its
+  payee's leaf.
+
+The order leaf's `debited` must not fall from `p − 1` to `p`. With no answer by the deadline, the bond is slashed as
+for any unanswered challenge.
+
+`holds` keeps holding an order leaf to its total ever paid in (`amount + debited`, and the floor with a target), but
+its owner's test does not ask an authorization for a rise in `debited`: fills raise it, and `filled` checks each
+period's rise.
+
+**Size.** At most three leaf paths and one credit path, about 1.2 KB each at depth 30, the owned contents, and the
+owner's authorization when one is there (about 5.3 KB with ML-DSA-65): under 11 KB at depth 30, near PG033's 9 KB
+for a `holds` answer. It does not grow with the order's life or its number of fills.
+
+### What the ledger checks, and what it doesn't
+
+- **Checked:** each order's own terms, period by period, whatever its counterparty's legs. A trade between two traders
+  is two orders, each checked alone; the holder's own leaves (`0x80`+) have no owner the ledger knows, as today.
+- **Not checked:** which orders were matched with which, in what order, or at what price beyond each order's limit.
+  An order filled at its limit when a better price was on offer is no fault here; that needs the order log.
+- **Not checked:** an order the holder never fills. The owner takes it back by its own authorization.
+
+### Open points
+
+1. **Timeliness:** a `filled` challenge is timely by the order series' commitment of `p` and its bond's check window.
+   The credit series may commit `p` up to its grace later; the window has to cover both, or timeliness counts from the
+   later of the two.
+2. **The order leaf in every period:** the answer reads the leaf in `p` and `p − 1`, so an order leaf is in every
+   period's tree from its first payment until a period that starts after its `expirySlot`, even at amount 0. Today an
+   account its owner emptied needn't keep a leaf; an order's expiry bounds how long it must.
+3. **The owner's consent** for a credit to its own order leaf: the `credited` challenge asks the payee's consent; here
+   payer and payee are one owner, and the authorization may stand for both.
+4. **A least fill:** each period's rounding is the owner's gain, so dust fills cost the holder, not the owner. No
+   least fill is proposed.
+5. **The shared formats:** kind `0x04`, credit purpose kind `4`, credit id kind `0x03` and challenge kind 5 are
+   additions; no frozen byte changes, and every format a chain carries today reads as before.

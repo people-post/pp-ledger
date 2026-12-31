@@ -1272,3 +1272,27 @@ native one. A holder of several tokens runs one instance set per token: more ren
 **Alternatives rejected:** One held token per account, fixed at creation (smaller, but short for a pair in one account
 or two tokens in one call); several tokens in one instance (a new commitment form with a root per token, against
 frozen formats); leaving `held` native until a rule epoch (the formats would change after a switch-on, carried twice).
+
+## PG053 — An order leaf is lowered only with a credit in another series, period by period
+
+**Date:** 2026-12-31  
+**Status:** Proposed; design only, not built
+([DESIGN § A lowering tied to a credit in another series](DESIGN.md#a-lowering-tied-to-a-credit-in-another-series-pg053-proposed)).  
+**Decision:** A leaf kind `0x04`, an order, whose key carries its terms: its owner, the series to credit, the owner's
+Account ID there, a rate and an expiry. Its owner pays into it with an authorization of PG033's form and takes back
+from it the same way; the holder lowers it without a signature, and each period's lowering by fills must be matched,
+in the same period, by a fill credit to the owner's claimable leaf in the named series of at least the lowering at
+the rate, rounded up. A challenge kind `filled` holds one period to it. The named series must have the same owner
+and schedule; a tie that breaks that can't be shown, so its fill is a fault.  
+**Rationale:** A trade between two tokens is two legs in two series of one owner, and nothing held one leg to the
+other. Terms in the key are signed once and committed every period, so an order rests before its counterparty is
+known and fills in parts with no further signature; a check per period needs no running total across periods and
+an answer that does not grow with the order's life. The rate rounds for the owner each period, so the sum of credits
+is at least the sum of fills at the rate, and what the owner paid in bounds the fills.  
+**Costs accepted:** a new leaf kind, credit purpose kind, credit id kind and challenge kind (additions; no frozen byte
+changes); a challenge that reads two series and copies one commitment more; an order leaf kept in every period until
+its expiry has passed.  
+**Alternatives rejected:** an authorization version 2 naming the credit for each lowering (one signature per fill,
+or a standing authorization whose fills need running totals proven across periods); a hold carrying the order (its
+key has no room for a rate, and its payee's capture is signed by the payee, not the trader); a tie across series of
+different owners or schedules (a fault in one would slash the other's bond; "the same period" would need defining).
