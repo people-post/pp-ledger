@@ -293,22 +293,49 @@ the leaf commits to them, and the owner signed them once, when it paid into the 
 - **One period checks alone.** The check is per period, so no total runs across periods: a credit of at least
   `⌈filled × rate⌉` in each period makes the sum of credits at least the sum of fills at the rate (need 2), rounding
   each time for the owner. What the owner put in bounds the sum of fills, since a leaf's amount can't go below 0.
-- **The other series:** `creditSeries` must have the order's series' owner and the same schedule: the same
-  `periodSlots`, `deadlineSlots` and `graceSlots`, and a `startSlot` on the same grid (equal modulo `periodSlots`).
-  "The same period" is then the period of `creditSeries` with the same first slot. A tie that breaks this can't be
-  shown, so a fill of such an order is a fault and an order with no fill is not: the ledger refuses the tie rather
-  than defining it across schedules. The same owner keeps a slash on one owner: a fault in the credit's series never
-  slashes a stranger's bond.
+- **The other series:** `creditSeries` must be a series other than the order's, of another token, with a bond, the
+  order's series' owner and the same schedule: the same `periodSlots`, `deadlineSlots` and `graceSlots`, and a
+  `startSlot` on the same grid (equal modulo `periodSlots`). "The same period" is then the period of `creditSeries`
+  with the same first slot. A tie that breaks this can't be shown, so a fill of such an order is a fault and an order
+  with no fill is not: the ledger refuses the tie rather than defining it across schedules. The same owner keeps a
+  slash on one owner: a fault in the credit's series never slashes a stranger's bond. A bond on it lets the owner hold
+  its credited leaf there as any. `creditSeries` is named by a leaf, not by an instance's terms, so PG052's rule that
+  linked instances name the same token does not apply; this tie asks the opposite.
+- **Units:** the rate compares base units of the two tokens. The ledger knows no decimals; a wallet that shows a price
+  converts it by each token's decimals before the owner signs.
+- **Each field of the key at its edges.** The ledger never sees the key's terms when an order is paid into (the key is
+  a hash); it reads them when a `filled` challenge opens them. Each edge is either taken or makes any fill a fault (an
+  order with no fill is never one, and its owner takes it back):
+
+  | Field | Edge | Outcome |
+  |---|---|---|
+  | `creditSeries` | 0, its largest, an id that is no series, the order's own series, a series of the same token, one with no bond, another owner or schedule | any fill is a fault |
+  | `creditSeries` | a series that made its final commitment before `p`, or missed `p` for good | a fill in `p` is a fault |
+  | `rateDen` | 0 | any fill is a fault |
+  | `rateNum` | 0 (a credit of 0 would do: the owner's money given away by a slip) | any fill is a fault |
+  | the product | `⌈filled × rateNum / rateDen⌉` above 2⁶³ − 1 | no leaf amount can meet it: that fill is a fault |
+  | `expirySlot` | 0, or any slot before the period | a fill in a period that starts after it is a fault |
+  | `expirySlot` | its largest | taken: no expiry (below, open point 2) |
+  | `creditAccountId` | all zeros | any fill is a fault (no key has that Account ID) |
+  | `creditAccountId` | another's Account ID | taken: the ledger can't know the owner's Account ID in another series; the owner's signature names it |
 
 ### The challenge: `filled` (kind 5)
 
 Opened through the order's series' bond, like the other kinds, by anyone who has the order leaf's ids and its chain
 state in a period `p` the series keeps (the owner, or a watcher it gave them to): it carries no signature or consent.
-Refused unless the ids and state rebuild a `0x04` key, and both series have committed `p`, or `creditSeries` has
-missed it for good (then no credit can be shown). It is timely until the later of the two commitments' slots plus
-the bond's check window. It copies the order series' commitments of `p`
-and `p − 1`, and `creditSeries`' commitment of the same period: one commitment (81 bytes) more in its terms than
-today's challenges, so its deposit covers a little more rent.
+Refused unless the ids and state rebuild a `0x04` key. `creditSeries` is read from the chain when it opens:
+
+- if it breaks a condition above (no series, the same one, the same token, no bond, another owner or schedule), or
+  made its final commitment before `p`, or missed `p` for good, the challenge opens on the order's series alone, and
+  the only good answer has `filled` 0;
+- if it has not yet committed `p` and may still, the challenge is refused: it opens once both have;
+- if it no longer keeps `p`, the challenge is refused: the owner opens it while both series keep `p`, so its time to
+  do so is the shorter of the two rings;
+- otherwise the challenge copies its commitment of `p` too.
+
+It is timely until the later of the two commitments' slots plus the bond's check window. It copies the order series'
+commitments of `p` and `p − 1`, and in the last case `creditSeries`' commitment of the same period: one commitment
+(81 bytes) more in its terms than today's challenges, so its deposit covers a little more rent.
 
 **The answer** shows:
 
@@ -338,14 +365,36 @@ for a `holds` answer. It does not grow with the order's life or its number of fi
 - **Not checked:** which orders were matched with which, in what order, or at what price beyond each order's limit.
   An order filled at its limit when a better price was on offer is no fault here; that needs the order log.
 - **Not checked:** an order the holder never fills. The owner takes it back by its own authorization.
+- **Not checked:** when the holder applies a take-back. Until it is applied, or the period that contains the expiry
+  ends, fills at the owner's rate stand, and the holder decides which side of the take-back a fill falls on. The
+  expiry is the owner's only bound on that, as it is on the exact time of expiry (above).
+
+### Testing it against the uses already named
+
+| Use | How it goes |
+|---|---|
+| A trade done at once | An order paid into and filled in one period; the answer reads the leaf in `p` with `creditedBefore` 0 |
+| A resting order filled in parts over periods | One fill credit per period with fills; each period checked alone |
+| A trade of three or more parties (X for Y, Y for Z, Z for X) | One order per party, each checked alone, as two parties' are |
+| One lowering tied to two credits (a basket) | Not covered: it is two orders, each tied alone, so one can fill without the other |
+| Transfers in several tokens in one entry, no trade | No order: each leg is an owner's authorization in its own series, as today |
+| An order log | The order key changes each period with the salt; a log binds to the key in the period of its first pay-in, from which the owner's ids and chain rebuild every later key. The ledger needs no id of its own |
+| The credit series commits late | `filled` waits until both have committed `p` (above) |
+| The credit series misses `p` for good | Fills in `p` are a fault of the order's series; the credit series' bond answers for its miss too; one owner |
+| The order's series ends, is slashed or its vault closes with orders open | An order leaf holds its owner's money as a hold holds its payer's: taken back by the owner's authorization while the series runs, and after a slash or a close claimed by its owner from the distributions over the last good commitment, the claim carrying the order's other ids (as a hold's claim carries the payee's) |
 
 ### Open points
 
 1. **Timeliness, taken:** the credit series may commit `p` up to its grace after the order's series; a `filled`
    challenge opens only once both have, and its window counts from the later commitment (above).
-2. **The order leaf in every period:** the answer reads the leaf in `p` and `p − 1`, so an order leaf is in every
-   period's tree from its first payment until a period that starts after its `expirySlot`, even at amount 0. Today an
-   account its owner emptied needn't keep a leaf; an order's expiry bounds how long it must.
+2. **The order leaf in every period, taken:** the answer reads the leaf in `p` and `p − 1`, so an order leaf is in
+   every period's tree from its first payment until a period that starts after its `expirySlot`, even at amount 0;
+   with no expiry (`expirySlot` at its largest), for as long as the series runs. The ledger does not bound the expiry:
+   it never sees it when an order is paid into, and a holder that applies a pay-in takes on keeping that leaf, so a
+   holder refuses the pay-in of an order whose expiry it won't keep. The other way, letting an emptied order leaf leave
+   the tree, fails on the period after: a later pay-in brings the leaf back, and the answer could then read `debited`
+   before that period only by proving the leaf absent (two neighbouring leaves' paths), a further form and a larger
+   answer, while a holder could hide a lowering by claiming an absence it can't be held to cheaply.
 3. **The owner's consent** for the pay-in to its own order leaf: the `credited` challenge asks the payee's consent;
    here payer and payee are one owner, and the authorization may stand for both. A standing delegation (consent form
    2) covers it as any. `filled` needs no consent.
