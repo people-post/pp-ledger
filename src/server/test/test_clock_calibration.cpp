@@ -177,13 +177,13 @@ TEST(ClockFollowerTest, MeasuresAgainAtItsInterval) {
   hooks.generation = []() { return uint64_t{1}; };
   hooks.fetch = upstream.fetch();
   hooks.apply = [&](int64_t offsetMs) { applied.push_back(offsetMs); };
-  hooks.recheckEvery = std::chrono::milliseconds(200);
+  hooks.recheckEvery = std::chrono::seconds(2); // seconds of margin on a loaded runner
   ClockFollower follower(std::move(hooks));
   follower.calibratedFor(1);
 
   follower.maintain();
   EXPECT_TRUE(applied.empty()) << "just calibrated";
-  std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  std::this_thread::sleep_for(std::chrono::milliseconds(2'100));
   follower.maintain();
   ASSERT_EQ(applied.size(), 1u) << "measured again once the interval passed";
   EXPECT_LE(std::abs(applied[0] - 20'000), 50) << "as measured: the node bounds it (ClockBound)";

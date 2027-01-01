@@ -251,12 +251,13 @@ clock: it stops it sealing and saying anything final. When the upstream followed
 at start and at each measurement, the node measures through its other upstreams in turn and takes the first within the
 bound. It still follows the chain from the upstream the re-rank chose (by generation, then length, not by clock), so one
 wrong upstream does not stop a node that can reach a right one. The other side of it: a node whose own clock is wrong
-goes on while any one of its upstreams agrees with it within the bound, so the upstreams an operator lists are the ones
-it trusts for time. (An upstream cannot answer to agree: a time request carries nothing of the asker's clock.) With none
-within the bound it is past it and says so; with none answering it keeps the correction it has and tries again 30 s
-later. A relay with no upstream answering at start runs on its own clock and logs why. A miner does not start: it exits,
-saying why, and its supervisor starts it again. So a miner whose only upstream is a relay past its bound waits for that
-relay's clock, and the relay's `HEALTH` readiness says why.
+goes on while any one of its upstreams agrees with it within the bound, so its upstreams are the ones it trusts for
+time: those its operator lists, and the gateways a beacon certificate names as dial hints (`dialHints`). (An upstream
+cannot answer to agree: a time request carries nothing of the asker's clock.) With none within the bound it is past it
+and says so; with none answering it keeps the correction it has and tries again 30 s later. A relay with no upstream
+answering at start runs on its own clock and logs why. A miner does not start: it exits, saying why, and its supervisor
+starts it again. So a miner whose only upstream is a relay past its bound waits for that relay's clock, and the relay's
+`HEALTH` readiness says why.
 
 A miner's registration stamp (`MinerInfo.issuedAt`) is its own clock. It is kept above the last it signed and the
 last its record on the beacon holds, so a clock stepped back is not taken as a replay. It is never more than the
