@@ -392,20 +392,23 @@ struct ProgramAccountSpec {
   /** Where its balances go if it ends. */
   uint64_t onEnd{AccountIds::ID_RECYCLE};
   uint64_t capacity{0};
-  /** Native funding from the signers' account, and how much of it starts held. */
-  uint64_t amount{0};
-  uint64_t held{0};
+  /**
+   * Funding from the signers' account, by token, and how much of it starts held (PG052): in the account's
+   * token, beside native for its rent; each held at most what is paid in of its token.
+   */
+  TokenAmounts amounts;
+  TokenAmounts held;
 };
 /** The signers' account makes program account `spec` and pays `fee`. */
 pp::Roe<Operation> programCreate(const Common& common, const ProgramAccountSpec& spec, uint64_t fee);
 /**
- * The signers' account calls `method` of program account `account` with `args`, paying `amount` native
- * tokens into it; `newIds` are the ids for the accounts the call may make. `program` is the program the
+ * The signers' account calls `method` of program account `account` with `args`, paying `amounts` into it by
+ * token (PG052); `newIds` are the ids for the accounts the call may make. `program` is the program the
  * caller takes `account` to run: kept in the file (unsigned) so tools show the call, checked on submit.
  */
 pp::Roe<Operation> programCall(const Common& common, uint64_t account, uint64_t program, uint16_t method,
-                               const std::string& args, uint64_t amount, const std::vector<uint64_t>& newIds,
-                               uint64_t fee);
+                               const std::string& args, const TokenAmounts& amounts,
+                               const std::vector<uint64_t>& newIds, uint64_t fee);
 /** A record built elsewhere (pp-client mk-beacon-cert, mk-recovery, mk-tx), its signatures dropped. */
 pp::Roe<Operation> wrap(const Common& common, const Ledger::Record& record);
 /**

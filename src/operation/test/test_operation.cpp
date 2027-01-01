@@ -685,13 +685,13 @@ TEST(OperationTest, EveryAmountASummaryWritesIsTheCallersText) {
   spec.program = program::BuiltIn::SERIES;
   spec.terms = terms.encode();
   spec.capacity = terms.capacityNeeded();
-  spec.amount = 7'000'902;
-  spec.held = 7'000'901; // of what it is funded with
+  spec.amounts = token_amounts::nativeOnly(7'000'902);
+  spec.held = token_amounts::nativeOnly(7'000'901); // of what it is funded with
   expectAmountsThroughTheCaller(programCreate(from(alice), spec, 7'000'903),
                                 {{7'000'902, 0}, {7'000'901, 0}, {7'000'903, 0}}, "a program account made");
-  expectAmountsThroughTheCaller(
-      programCall(from(alice), alice + 1, program::BuiltIn::SERIES, 1, "", 7'001'001, {}, 7'001'002),
-      {{7'001'001, 0}, {7'001'002, 0}}, "a program call");
+  expectAmountsThroughTheCaller(programCall(from(alice), alice + 1, program::BuiltIn::SERIES, 1, "",
+                                            token_amounts::nativeOnly(7'001'001), {}, 7'001'002),
+                                {{7'001'001, 0}, {7'001'002, 0}}, "a program call");
   // A program's own lines too: a distribution's terms carry its total and its pot.
   program::distribution::Terms pot;
   pot.root = std::string(32, '\x11');
@@ -703,8 +703,8 @@ TEST(OperationTest, EveryAmountASummaryWritesIsTheCallersText) {
   potSpec.program = program::BuiltIn::DISTRIBUTION;
   potSpec.terms = pot.encode();
   potSpec.capacity = pot.capacityNeeded();
-  potSpec.amount = 7'001'014;
-  potSpec.held = 7'001'013;
+  potSpec.amounts = token_amounts::nativeOnly(7'001'014);
+  potSpec.held = token_amounts::nativeOnly(7'001'013);
   expectAmountsThroughTheCaller(programCreate(from(alice), potSpec, 7'001'015),
                                 {{7'001'011, 0}, {7'001'012, 0}, {7'001'013, 0}, {7'001'014, 0}, {7'001'015, 0}},
                                 "a distribution account made, its terms");
@@ -785,7 +785,7 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
   spec.program = program::BuiltIn::SERIES;
   spec.terms = terms.encode();
   spec.capacity = terms.capacityNeeded();
-  spec.amount = 500;
+  spec.amounts = token_amounts::nativeOnly(500);
   auto made = programCreate(common(keys, 2, alice), spec, 3);
   ASSERT_TRUE(made) << made.error().message;
   EXPECT_EQ(made.value().kind, Kind::ProgramCreate);
@@ -797,7 +797,7 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
     domain = domain || (label == "Terms: Domain" && value == "example:balance");
   }
   EXPECT_TRUE(domain) << "the series shows its own terms";
-  spec.held = spec.amount + 1;
+  spec.held = token_amounts::nativeOnly(501);
   EXPECT_FALSE(programCreate(common(keys, 2, alice), spec, 3)) << "holds more than it is funded with";
 
   program::series::Commit commit;
@@ -805,7 +805,7 @@ TEST(OperationTest, ProgramRecordsShowWhatTheyDoThroughTheirProgram) {
   commit.total = 1'000;
   commit.lastSequence = 9;
   auto call = programCall(common(keys, 2, alice), spec.id, program::BuiltIn::SERIES, program::series::M_COMMIT,
-                          commit.encode(), 0, {}, 2);
+                          commit.encode(), TokenAmounts{}, {}, 2);
   ASSERT_TRUE(call) << call.error().message;
   auto reread = fromJson(toJson(call.value()));
   ASSERT_TRUE(reread) << reread.error().message;
@@ -1223,7 +1223,7 @@ TEST(OperationTest, AMethodNameIsTheFilesReadingBesideTheSignedNumber) {
   Keys keys(2);
   const uint64_t alice = AccountIds::ID_FIRST_USER + 1;
   auto call = programCall(common(keys, 2, alice), AccountIds::ID_FIRST_USER + 7, program::BuiltIn::CHALLENGE,
-                          program::vault::M_WITHDRAW, "", 0, {}, 2);
+                          program::vault::M_WITHDRAW, "", TokenAmounts{}, {}, 2);
   ASSERT_TRUE(call) << call.error().message;
   auto shown = summarize(call.value());
   ASSERT_TRUE(shown) << shown.error().message;
@@ -1345,7 +1345,7 @@ std::vector<Summary> everySummary() {
   spec.program = program::BuiltIn::SERIES;
   spec.terms = terms.encode();
   spec.capacity = terms.capacityNeeded();
-  spec.amount = 500;
+  spec.amounts = token_amounts::nativeOnly(500);
   add(programCreate(common(keys, 2, alice), spec, 3));
   Ledger::TxProgramCreate made;
   made.fromWalletId = alice;
@@ -1360,7 +1360,7 @@ std::vector<Summary> everySummary() {
   commit.total = 1'000;
   commit.lastSequence = 9;
   auto call = programCall(common(keys, 2, alice), spec.id, program::BuiltIn::SERIES, program::series::M_COMMIT,
-                          commit.encode(), 0, {alice + 2}, 2);
+                          commit.encode(), TokenAmounts{}, {alice + 2}, 2);
   add(call);
   if (call) {
     Operation unnamed = call.value();

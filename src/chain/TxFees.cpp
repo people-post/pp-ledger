@@ -104,7 +104,7 @@ uint64_t balanceForRenewal(const AccountBuffer::Account& account) {
   if (native <= 0) {
     return 0;
   }
-  const uint64_t held = account.program ? account.program->held : 0;
+  const uint64_t held = account.program ? account.program->nativeHeld() : 0;
   return static_cast<uint64_t>(native) > held ? static_cast<uint64_t>(native) - held : 0;
 }
 

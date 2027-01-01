@@ -3,6 +3,7 @@
 // holds beside its balances. Pure data, like Account.h.
 
 #include "ledger/ledger/AccountIds.h"
+#include "ledger/ledger/TokenAmounts.h"
 
 #include <cstdint>
 #include <map>
@@ -19,9 +20,13 @@ namespace pp::ledger {
 struct ProgramAccount {
   /**
    * Leads the attachment's bytes, where an ordinary attachment has its version: "pg" and this
-   * format's version. Never an `AccountAttachment` version, so the bytes say which they are.
+   * format's version. Never an `AccountAttachment` version, so the bytes say which they are. Version 2
+   * (PG052) holds a map by token; version 1 (`0x70670001`, one native `held`) was never on a chain and
+   * reads as neither form.
    */
-  constexpr static uint32_t TAG = 0x70670001;
+  constexpr static uint32_t TAG = 0x70670002;
+  /** The first form's tag: refused, as a program attachment and as an ordinary one. */
+  constexpr static uint32_t TAG_V1 = 0x70670001;
   /** What a storage entry takes beside its key and value: their two length prefixes. */
   constexpr static uint64_t kEntryOverhead = 16;
 
@@ -33,8 +38,12 @@ struct ProgramAccount {
   uint64_t onEnd{AccountIds::ID_RECYCLE};
   /** The most bytes `storage` may take (`stateBytes`); rent is charged as if they did. */
   uint64_t capacity{0};
-  /** Native balance held for others: renewal never takes it, and it never exceeds the balance. */
-  uint64_t held{0};
+  /**
+   * Balance held for others, by token (PG052), in the one form `token_amounts::wellFormed` checks: renewal
+   * never takes it, and no entry exceeds the balance of its token. Each entry beyond the native one counts
+   * `token_amounts::kEntryBytes` inside `capacity`.
+   */
+  TokenAmounts held;
   /** The program's state, keyed, in its own format. */
   std::map<std::string, std::string> storage;
 
@@ -54,9 +63,15 @@ struct ProgramAccount {
   /** `raw` leads with `TAG`: a program account's attachment, not an ordinary one. */
   static bool isAttachment(std::string_view raw);
 
-  /** Bytes `storage` takes now. */
+  /** The native token's entry of `held`. */
+  uint64_t nativeHeld() const { return token_amounts::native(held); }
+
+  /** Bytes the state takes now: `storage`, and `held`'s entries beyond the native one. */
   uint64_t stateBytes() const;
-  /** Bytes the account's rent is charged on: the attachment with its state at `capacity`. */
+  /**
+   * Bytes the account's rent is charged on: the attachment with its state at `capacity`, less the native entry of
+   * `held` (16 bytes) when it has one, which rent never counts (PG052).
+   */
   uint64_t rentBytes() const;
 
   /**

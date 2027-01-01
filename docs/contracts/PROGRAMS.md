@@ -29,7 +29,7 @@ model](WIRE_SCHEMA.md#account--ledger-model)) whose record also holds:
 |---|---|---|
 | `program` | at creation, never changed | the program id the account runs ([§ 3](#3-program-ids-and-methods)) |
 | `terms` | at creation, never changed | the program's parameters for this account, in the program's own format |
-| `held` | at creation (at most its funding), then by the program | native balance the account holds for others: renewal never takes it ([§ 7](#7-renewal-and-state)). Native only; other tokens later, at a rule epoch |
+| `held` | at creation (at most its funding, token by token), then by the program | what the account holds for others, by token ([PG052](../../projects/programs/DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps)): renewal never takes it ([§ 7](#7-renewal-and-state)). Each entry beyond the native one counts 16 bytes inside `capacity`. The rules in force take the native token only |
 | `storage` | by the program | the account's state, keyed, in the program's own format; written in ranges ([§ 6](#6-effects-in-the-record)) |
 | `capacity` | at creation, never changed | the most bytes `storage` may hold (16 beside each entry's key and value); the account's rent is charged as if they were full ([§ 7](#7-renewal-and-state)) |
 | `onEnd` | at creation, never changed | where the balances go if the account ends: an account id, the recycle account by default. Any other user account may be named (the creator names itself); never an issuer, whose own token would leave circulation |
@@ -78,8 +78,8 @@ refused), and nothing reads `maxPledges`. They go at the next change of those fo
 
 | Id | Name | Carries |
 |---|---|---|
-| 24 | `T_PROGRAM_CREATE` | `program`, `terms`, `onEnd`, `capacity`, the new account's id, its funding (native, and `held`), the fee |
-| 25 | `T_PROGRAM_CALL` | the account called, `method`, `args`, `amount` (native tokens the signer pays into the account with the call), the ids of the accounts the call creates, the fee, `outcome`, `effects` |
+| 24 | `T_PROGRAM_CREATE` | `program`, `terms`, `onEnd`, `capacity`, the new account's id, its funding and `held` (each by token), the fee |
+| 25 | `T_PROGRAM_CALL` | the account called, `method`, `args`, `amounts` (what the signer pays into the account with the call, by token), the ids of the accounts the call creates, the fee, `outcome`, `effects` |
 
 Both are signed by an ordinary account (the **signer**), which pays the fee and any funding. The genesis account
 signs neither: its balance is the supply it has yet to issue, so what it paid a program would be minted. Types 0–23
@@ -354,6 +354,11 @@ Exact bytes, tags, the sort order and known answers are in
 Five programs, and the statement format above. Each lists the services that need it: the reason it is generic.
 
 Exact bytes are in [WIRE_SCHEMA § Programs](WIRE_SCHEMA.md#programs-records-24-and-25).
+
+**One token per instance** ([PG052](../../projects/programs/DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps)). A series, a bond, a distribution and a vault each name one token in their
+terms, and every amount inside the instance is in it; instances linked by their terms name the same token. A create or
+a call pays an instance in its token, and in the native token for rent and a challenge's deposit; the fee is native.
+The rules in force take the native token only ([WIRE_SCHEMA § Tokens](WIRE_SCHEMA.md#tokens)).
 
 ### 9.1 What they serve
 

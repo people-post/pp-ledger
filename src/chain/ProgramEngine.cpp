@@ -63,7 +63,7 @@ Roe<uint64_t> rentOfNew(const BlockChainConfig& config, const NewAccount& accoun
   made.terms = account.terms;
   made.onEnd = account.onEnd;
   made.capacity = account.capacity;
-  made.held = account.held;
+  made.held = token_amounts::nativeOnly(account.held);
   auto rent = chain_tx::programRentFee(config, made);
   if (!rent) {
     return toProgram(rent.error());
@@ -210,8 +210,14 @@ private:
     if (balance < 0 || held > static_cast<uint64_t>(balance)) {
       return failed("An account holds no more than its native balance: " + std::to_string(held));
     }
-    engine_.ownState(frame_.self).held = held;
-    engine_.touch(frame_.self).held = held;
+    // The native entry; any other token's stays as it is (PG052).
+    TokenAmounts& entries = engine_.ownState(frame_.self).held;
+    if (held == 0) {
+      entries.erase(kNative);
+    } else {
+      entries[kNative] = held;
+    }
+    engine_.touch(frame_.self).held = entries;
     return {};
   }
 
@@ -280,8 +286,8 @@ TxRoe<void> Engine::move(uint64_t from, uint64_t to, uint64_t tokenId, uint64_t 
   // What the payer has, whoever it is: a program never mints, and never spends what an account holds
   // for others.
   const int64_t balance = scope_.bank.getBalance(from, tokenId);
-  const ProgramAccount* program = tokenId == kNative ? state(from) : nullptr;
-  const uint64_t held = program ? program->held : 0;
+  const ProgramAccount* program = state(from);
+  const uint64_t held = program ? token_amounts::of(program->held, tokenId) : 0;
   if (balance < 0 || static_cast<uint64_t>(balance) < amount || static_cast<uint64_t>(balance) - amount < held) {
     return TxError(chain_err::E_ACCOUNT_BALANCE, "Account " + std::to_string(from) + " cannot pay " +
                                                      std::to_string(amount) + " of token " + std::to_string(tokenId) +
@@ -452,8 +458,9 @@ chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccou
   made.terms = account.terms;
   made.onEnd = account.onEnd;
   made.capacity = account.capacity;
-  made.held = account.held;
-  // Its attachment at capacity is within the network's size limit.
+  made.held = token_amounts::nativeOnly(account.held);
+  // Its rent bytes (the attachment at capacity) are within the network's size limit. Holding native, the attachment
+  // is 16 bytes more (`ProgramAccount::rentBytes`), within the room a block keeps beside its largest record.
   if (auto rent = chain_tx::programRentFee(scope.config, made); !rent) {
     return rent.error();
   }
@@ -464,6 +471,45 @@ chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccou
     return fromProgram(allowed.error());
   }
   return made;
+}
+
+chain_tx::Roe<void> checkPayment(const Scope& scope, uint64_t programId, std::string_view terms,
+                                 const TokenAmounts& amounts, const TokenAmounts* held) {
+  auto invalid = [](const std::string& why) { return TxError(chain_err::E_TX_VALIDATION, why); };
+  if (!token_amounts::wellFormed(amounts) || (held != nullptr && !token_amounts::wellFormed(*held))) {
+    return invalid("Amounts by token are ascending, each above 0, at most " +
+                   std::to_string(token_amounts::kMaxEntries));
+  }
+  const Program* program = scope.programs.find(programId);
+  const auto token = program != nullptr ? program->tokenOf(terms) : std::nullopt;
+  if (!token) {
+    return invalid("Program " + std::to_string(programId) + " reads no token from these terms");
+  }
+  // In the instance's token, and in the native token for rent and a challenge's deposit: nothing else.
+  for (const auto& [tokenId, amount] : amounts) {
+    if (tokenId != *token && tokenId != AccountIds::ID_GENESIS) {
+      return invalid("A program account of token " + std::to_string(*token) +
+                     " is paid in it and in the native token, in no other: " + std::to_string(tokenId));
+    }
+  }
+  if (held != nullptr) {
+    for (const auto& [tokenId, amount] : *held) {
+      // The native entry of an instance of another token pays rent: none of it is held.
+      if (tokenId != *token) {
+        return invalid("A program account of token " + std::to_string(*token) +
+                       " holds no other token: " + std::to_string(tokenId));
+      }
+      if (amount > token_amounts::of(amounts, tokenId)) {
+        return invalid("A program account holds no more of token " + std::to_string(tokenId) + " than it is paid in");
+      }
+    }
+  }
+  for (const auto& [tokenId, amount] : amounts) {
+    if (!tokenTaken(tokenId)) {
+      return invalid("Token " + std::to_string(tokenId) + " is not taken under the rules in force");
+    }
+  }
+  return {};
 }
 
 chain_tx::Roe<uint64_t> newAccountCharge(const BlockChainConfig& config, const ProgramAccount& account) {
@@ -532,6 +578,9 @@ chain_tx::Roe<void> applyEffects(AccountBuffer& bank, const Ledger::ProgramEffec
       }
       ProgramAccount state = *held;
       if (effect.held) {
+        if (!token_amounts::wellFormed(*effect.held)) {
+          return diverged(effect.id, "a held map out of form");
+        }
         state.held = *effect.held;
       }
       for (const auto& write : effect.writes) {

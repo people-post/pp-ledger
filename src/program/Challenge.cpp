@@ -894,7 +894,7 @@ Lines Program::describeState(const ProgramAccount& account, const AmountText& am
   return {{"Status", st == Status::Open       ? "open"
                      : st == Status::Answered ? "answered"
                                               : "settled"},
-          {"Deposit held", amount(account.held, kNative)}};
+          {"Deposit held", amount(account.nativeHeld(), kNative)}};
 }
 
 } // namespace pp::ledger::program::challenge

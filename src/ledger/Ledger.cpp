@@ -132,6 +132,15 @@ void appendIdempotencyMeta(pp::ledger::Meta& m, const TxT& tx) {
   m.set("validationTsMin", tx.validationTsMin);
   m.set("validationTsMax", tx.validationTsMax);
 }
+
+/** Amounts by token as an object: token id → amount, as `deltas` is. */
+pp::ledger::Meta tokenAmountsMeta(const TokenAmounts& amounts) {
+  pp::ledger::Meta m;
+  for (const auto& [tokenId, amount] : amounts) {
+    m.setUIntForJson(std::to_string(tokenId), amount);
+  }
+  return m;
+}
 } // namespace
 
 pp::ledger::Meta Ledger::TxIdempotencyWindow::ltsToMeta() const {
@@ -251,8 +260,8 @@ pp::ledger::Meta Ledger::TxProgramCreate::ltsToMeta() const {
   m.setUIntForJson("program", program);
   m.setUIntForJson("onEnd", onEnd);
   m.setUIntForJson("capacity", capacity);
-  m.setUIntForJson("amount", amount);
-  m.setUIntForJson("held", held);
+  m.set("amounts", tokenAmountsMeta(amounts));
+  m.set("held", tokenAmountsMeta(held));
   return m;
 }
 
@@ -273,7 +282,7 @@ pp::ledger::Meta Ledger::ProgramEffects::ltsToMeta() const {
       a.set("deltas", deltas);
     }
     if (account.held) {
-      a.setUIntForJson("held", *account.held);
+      a.set("held", tokenAmountsMeta(*account.held));
     }
     if (!account.writes.empty()) {
       std::vector<pp::ledger::Meta::Value> writes;
@@ -300,7 +309,7 @@ pp::ledger::Meta Ledger::TxProgramCall::ltsToMeta() const {
   m.setUIntForJson("fromWalletId", fromWalletId);
   m.setUIntForJson("toWalletId", toWalletId);
   m.setUIntForJson("method", method);
-  m.setUIntForJson("amount", amount);
+  m.set("amounts", tokenAmountsMeta(amounts));
   std::vector<pp::ledger::Meta::Value> ids;
   ids.reserve(newAccountIds.size());
   for (uint64_t id : newAccountIds) {
@@ -479,14 +488,15 @@ Ledger::Roe<Ledger::TypedTx> Ledger::Record::decode() const {
     case Ledger::T_PROGRAM_CREATE: {
       // One encoding only: the bytes must be the ones the transaction packs to.
       auto txRoe = utl::binaryUnpack<Ledger::TxProgramCreate>(data);
-      if (!txRoe || utl::binaryPack(txRoe.value()) != data) {
+      if (!txRoe || utl::binaryPack(txRoe.value()) != data || !token_amounts::wellFormed(txRoe.value().amounts) ||
+          !token_amounts::wellFormed(txRoe.value().held)) {
         return Ledger::Error(1, "Invalid packed TxProgramCreate payload");
       }
       return Ledger::TypedTx(txRoe.value());
     }
     case Ledger::T_PROGRAM_CALL: {
       auto txRoe = utl::binaryUnpack<Ledger::TxProgramCall>(data);
-      if (!txRoe || utl::binaryPack(txRoe.value()) != data) {
+      if (!txRoe || utl::binaryPack(txRoe.value()) != data || !token_amounts::wellFormed(txRoe.value().amounts)) {
         return Ledger::Error(1, "Invalid packed TxProgramCall payload");
       }
       return Ledger::TypedTx(txRoe.value());

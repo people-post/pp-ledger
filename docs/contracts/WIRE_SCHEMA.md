@@ -640,11 +640,18 @@ built-in registry holds the five programs, and until a `T_CONFIG` adds a program
 types are refused like an unknown record. The formats below are what a network that switches one on will carry.
 
 **Program account.** An account in the user range with no keys (`publicKeys` empty, `minSignatures` 0) whose
-attachment (`UserAccount.meta`) is `ProgramAccount`: `uint32` tag `0x70670001` (never an ordinary attachment's
+attachment (`UserAccount.meta`) is `ProgramAccount`: `uint32` tag `0x70670002` (never an ordinary attachment's
 version), then `program` (`uint64`), `terms` (bytes), `onEnd` (`uint64` account id), `capacity` (`uint64`), `held`
-(`uint64`), `storage` (`map<bytes, bytes>`). Read as exact bytes; the state (16 + key + value per storage entry) is
-within `capacity`. Its rent is the size fee on
-52 + `terms` + `capacity` bytes, whatever the state takes. The account's leaf holds the hash of these bytes
+(`map<tokenId, uint64>`: ascending, no zero amount, at most 16 entries;
+[PG052](../../projects/programs/DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps)),
+`storage` (`map<bytes, bytes>`). Read as exact bytes; the state (16 per `held` entry other than the native token's,
+and 16 + key + value per storage entry) is within `capacity`. Its rent is the size fee on 52 + `terms` + `capacity`
+bytes, whatever the state takes, and the network's size limit bounds that count. `held`'s count takes the 8 bytes
+`held` had in the first form; its native entry (16 bytes) is counted in neither, so a native instance's rent is as it
+was, and an account holding native money is 16 bytes longer than its rent bytes. A renewal carries it whole, within
+the room a block keeps beside its largest record (256 KiB). That first
+form (tag `0x70670001`, a native `uint64` `held`) was on no chain: it reads as neither a program attachment nor an
+ordinary one. The account's leaf holds the hash of these bytes
 (`attachmentHash`), which follows every change; a call changes `held` and `storage` in place and does not
 move the account's `blockId`.
 
@@ -654,12 +661,16 @@ left from cover by pledges, which was dropped
 or renewal carries it as held, and nothing sets it. It goes at the next wallet format, by a rule epoch.
 
 **`T_PROGRAM_CREATE`** (`TxProgramCreate`): `fromWalletId` (signer and payer), `toWalletId` (the new account, a free
-user id), `program`, `onEnd` (the recycle account or a user account, not the new one), `capacity`, `amount` (native
-funding), `held` (≤ `amount`), `fee`, `meta` (the terms), `idempotentId`, `validationTsMin`, `validationTsMax`. The
-program must be on, not closed, and accept the request. Fee ≥ the account's rent + `newAccountFee`.
+user id), `program`, `onEnd` (the recycle account or a user account, not the new one), `capacity`, `amounts` (the
+funding, `map<tokenId, uint64>` in `held`'s form), `held` (the same form; each entry ≤ that token's in `amounts`),
+`fee`, `meta` (the terms), `idempotentId`, `validationTsMin`, `validationTsMax`. The program must be on, not closed,
+and accept the request. `amounts` names only the instance's token (the one its terms name) and the native token; `held`
+only the instance's token; each token one the rules in force take (the native token only, until other tokens are
+taken). Fee ≥ the account's rent + `newAccountFee`.
 
 **`T_PROGRAM_CALL`** (`TxProgramCall`): `fromWalletId` (signer), `toWalletId` (the account called), `method`
-(`uint16`), `amount` (native tokens paid into the account before the method runs), `newAccountIds` (the ids the call's
+(`uint16`), `amounts` (paid into the account before the method runs, in `held`'s form and under the create's rule on
+tokens), `newAccountIds` (the ids the call's
 new accounts take, in order; it may create fewer, and the ids left over stay free and unchecked, [PG051](../../projects/programs/DECISIONS.md#pg051--a-call-may-make-fewer-accounts-than-it-names)), `fee`, `meta` (the arguments), `idempotentId`, `validationTsMin`,
 `validationTsMax`, `outcome` (`uint8`: 0 as signed, 1 ran), `effects` (packed `ProgramEffects`).
 
@@ -669,9 +680,9 @@ new accounts take, in order; it may create fewer, and the ids left over stay fre
   plus `programs.costs` for every method the call runs (chained calls included), plus, per account it creates, that
   account's rent + `newAccountFee`. The accounts it created are the ones with a `created` part in `effects`.
 - **`ProgramEffects`**: accounts by ascending id; each `id`, a `uint8` of the parts present, then those parts in
-  order: 1 `created` (the new account's `UserAccount`, no balances), 2 `deltas` (`map<tokenId, int64>`, none 0),
-  4 `held` (`uint64`), 8 `writes` (`{key, offset, bytes}[]`, in the order made). The fee is not
-  among them.
+  order: 1 `created` (the new account's `UserAccount`, no balances), 2 `deltas` (`map<tokenId, int64>`, none 0), 4
+  `held` (the account's whole `held` map after the call), 8 `writes` (`{key, offset, bytes}[]`, in the order made). The
+  fee is not among them.
 - **Full** runs the call and refuses the record unless its effects are these bytes; a node warming up from a
   checkpoint applies them to the accounts it holds.
 - Both records are read as exact bytes (`Record::decode` refuses trailing or non-canonical bytes). The genesis account
@@ -813,20 +824,37 @@ Known answers (`src/program/test/test_owner.cpp`, computed apart from the code):
 | deposit credit id, vault 9, number 3 | `02b669961c1f2d3de716a6e6a8692ae14bcd9627fb85ed06e104f59d3de027b1f6` |
 | authorization id: series 4, domain `example:balance`, the claim key, prevDebited 5, decrease 20, purpose 32 × `u`, no ext | `a8ad8fa2eeb61c55dc9047e04788491341ad7f1842abaa7bddab576d543b1f07` |
 
+### Tokens
+
+([PG052](../../projects/programs/DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps))
+A series, a bond, a distribution and a vault each name one token in their terms (`tokenId`, right after the version):
+the native token (0) or an issued one (`[2²⁰, 2³⁰)`); terms naming any other id do not read. Every amount inside the
+instance is in that token. A challenge names none: it is native. Creation is refused unless the token is one the rules
+in force take, which today is the native token alone, and unless linked instances name the same token: a vault's
+series, a bond's series and vault, and for a distribution a bond or a vault makes, its maker. The checks on links come
+before the one on taken tokens. The fee, and a challenge's deposit, stay native.
+
+Known answers (the program account's bytes; SHA-256 over the terms' bytes):
+
+| Input | Output (hex) |
+|---|---|
+| program account: program `2¹⁶ + 1`, terms `t`, `onEnd` 4, capacity 16, `held` {0: 5, 2²⁰: 7}, no storage | `7067000200000000000100010000000000000001740000000000000004000000000000001000000000000000020000000000000000`<br>`0000000000000005000000000010000000000000000000070000000000000000` |
+| series terms: token 2²⁰, owner 2³⁰ + 1, startSlot 100, periodSlots 100, deadlineSlots 10, graceSlots 720, kept 3, domain `example:balance`, bond 2³⁰ + 101, lateFee 100, vault 2³⁰ + 102 (96 bytes) | `21b7acf4d5f26e994495a31d4d56fa281ad1e27a703e6eef80baa6bfba8ebecb` |
+
 ### The series
 
 Program `2¹⁶ + 1` ([PROGRAMS § 9.2](PROGRAMS.md#92-series)). Code: `program::series`.
 
-**Terms** (the creation's `meta`), times in slots (a client converts seconds as `⌈s / slotDuration⌉`): `u8 version (1)
-‖ u64 owner ‖ u64 startSlot ‖ u64 periodSlots ‖ u64 deadlineSlots ‖ u64 graceSlots ‖ u32 kept ‖ LenUtf8 domain ‖
-u64 bond ‖ u32 lateFee ‖ u64 vault`. Period `n` covers slots `[startSlot + n·periodSlots, startSlot +
-(n+1)·periodSlots)`; its deadline is `deadlineSlots` after its end, its grace's end `graceSlots` after that. Creation
-is refused unless: the creator is `owner`; `startSlot` ≥ the creation's slot; `periodSlots` 1 to 2⁴⁰, `deadlineSlots`
-and `graceSlots` ≤ 2⁴⁰; `graceSlots` within `⌈graceMinSeconds / slotDuration⌉` to `⌈graceMaxSeconds /
-slotDuration⌉`; `kept` 1 to `maxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee` and `vault` 0;
-with a vault ([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)), `vault` a user-range id other than the bond and the series;
-with a bond, `bond` a user-range id and `lateFee` from `lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a
-day); `capacity` ≥ `38 + (20 + 81 × kept)`.
+**Terms** (the creation's `meta`), times in slots (a client converts seconds as `⌈s / slotDuration⌉`): `u8 version (2) ‖
+u64 tokenId ‖ u64 owner ‖ u64 startSlot ‖ u64 periodSlots ‖ u64 deadlineSlots ‖ u64 graceSlots ‖ u32 kept ‖ LenUtf8
+domain ‖ u64 bond ‖ u32 lateFee ‖ u64 vault`. Period `n` covers slots `[startSlot + n·periodSlots, startSlot +
+(n+1)·periodSlots)`; its deadline is `deadlineSlots` after its end, its grace's end `graceSlots` after that. Creation is
+refused unless: the creator is `owner`; `startSlot` ≥ the creation's slot; `periodSlots` 1 to 2⁴⁰, `deadlineSlots` and
+`graceSlots` ≤ 2⁴⁰; `graceSlots` within `⌈graceMinSeconds / slotDuration⌉` to `⌈graceMaxSeconds / slotDuration⌉`; `kept`
+1 to `maxKept`; `domain` 1–128 bytes; with no bond (0), `lateFee` and `vault` 0; with a vault
+([PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)),
+`vault` a user-range id other than the bond and the series; with a bond, `bond` a user-range id and `lateFee` from
+`lateFeeMin` to 10 000 (parts in 10 000 of the bond's `held` a day); `capacity` ≥ `38 + (20 + 81 × kept)`.
 
 **`commit`** (method 1, from `owner`): `u8 version (2) ‖ u64 period ‖ Bytes32 root ‖ u64 total ‖ u8 depth ‖ u64
 lastSequence ‖ u8 final (0 or 1) ‖ u64 deposits`, `total` ≤ 2⁶³ − 1, `depth` ≤ 63; `deposits` 0 with no vault, and
@@ -863,9 +891,9 @@ ended, else none yet. Standing (read, never stored): `closed` after a final comm
 
 Program `2¹⁶ + 2` ([PROGRAMS § 9.3](PROGRAMS.md#93-bond)). Code: `program::bond`.
 
-**Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u8 keyCount (1–8) ‖ keyCount × LenBytes key ‖ u8 faults ‖
-u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots ‖ Bytes32 seriesTerms ‖
-u64 vault ‖ u32 timelyPeriods`.
+**Terms:** `u8 version (2) ‖ u64 tokenId ‖ u64 owner ‖ u64 series ‖ u8 keyCount (1–8) ‖ keyCount × LenBytes key ‖ u8
+faults ‖ u32 proverShare ‖ u64 payTo ‖ u64 releaseDelaySlots ‖ u32 rentPeriods ‖ u64 checkWindowSlots ‖ Bytes32
+seriesTerms ‖ u64 vault ‖ u32 timelyPeriods`.
 Each key is a raw
 ML-DSA-65 public key (1 952 bytes); `faults` a bit per fault (1 equivocation, 2 missed, 4 unanswered; at least one);
 `proverShare` in parts in 10 000 of `held`; `payTo` an account, or 0 for distributions. Creation is refused unless:
@@ -1065,8 +1093,8 @@ answerWindowSeconds`. `minDeposit` 1 to 2⁶³ − 1 (default 100); `answerWindo
 
 Program `2¹⁶ + 4` ([PROGRAMS § 9.5](PROGRAMS.md#95-distribution)). Code: `program::distribution`. Anyone may make one; a bond's slash does.
 
-**Terms:** `u8 version (1) ‖ Bytes32 root ‖ u64 total (1 to 2⁶³ − 1) ‖ u8 depth ‖ u64 pot`. Creation is refused
-unless `depth` ≤ `log2 shardLeaves`, `held` = `pot`, and `capacity` ≥ `23 + ⌈2^depth / 8⌉`.
+**Terms:** `u8 version (2) ‖ u64 tokenId ‖ Bytes32 root ‖ u64 total (1 to 2⁶³ − 1) ‖ u8 depth ‖ u64 pot`. Creation is
+refused unless `depth` ≤ `log2 shardLeaves`, `held` = `pot`, and `capacity` ≥ `23 + ⌈2^depth / 8⌉`.
 **Storage:** `"claimed"`: leaf `i` is bit `i mod 8` (least first) of byte `⌊i / 8⌋`.
 
 **`claim`** (method 1): `u8 version (1) ‖ u8 form ‖ Bytes32 salt ‖ u8 kind ‖ (kind 3) Bytes32 payeeId ‖ u64
@@ -1087,8 +1115,8 @@ Program `2¹⁶ + 5` ([PROGRAMS § 9.6](PROGRAMS.md#96-vault),
 [PG047](../../projects/programs/DECISIONS.md#pg047--the-vault-joins-the-series-and-the-bond-as-built-and--96-is-amended)).
 Code: `program::vault`. Made between its series and its bond.
 
-**Terms:** `u8 version (1) ‖ u64 owner ‖ u64 series ‖ u64 bond ‖ Bytes32 seriesTerms ‖ u32 depositsKept ‖ u32
-payoutsKept ‖ u64 minDeposit`. Creation is refused unless: the creator is `owner`; `onEnd` is the recycle account;
+**Terms:** `u8 version (2) ‖ u64 tokenId ‖ u64 owner ‖ u64 series ‖ u64 bond ‖ Bytes32 seriesTerms ‖ u32 depositsKept ‖
+u32 payoutsKept ‖ u64 minDeposit`. Creation is refused unless: the creator is `owner`; `onEnd` is the recycle account;
 `held` is 0; `series` and `bond` are user-range ids, apart and not the vault's; `depositsKept` and `payoutsKept` are 1
 to 2²⁰; `minDeposit` is at least the network's, at most 2⁶³ − 1; `capacity` ≥ `93 + 64 × depositsKept + 65 ×
 payoutsKept`; and the account at `series`, as the transaction finds it, is a series whose terms name this vault and

@@ -58,8 +58,10 @@ a signature in the file is exactly a signature the node checks.
   A summary writes each amount through the caller's text for it (value and token; every fee is in
   the native token, 0), so a tool shows amounts in its own units; without one, in base units with
   the token named when it is not the native one. Counts, heights, sizes and times are not amounts.
-  The built-in programs' own lines (terms, call arguments, params, state) take the same text: every
-  program amount is in the native token.
+  A program account's creation and a call show what they pay in, and what it starts holding, token
+  by token ([PG052](../../projects/programs/DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps)).
+  The built-in programs' own lines (terms, call arguments, params, state) take the same text: under
+  the rules in force every program instance is of the native token.
 - **Words.** A summary is also given as phrases, so a tool can say it in its own language: each
   title, headline, line label and line value is a key naming an English template, with its
   arguments, or data shown as it is (an amount in the caller's text, a number, a fingerprint, a

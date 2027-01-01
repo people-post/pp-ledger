@@ -240,7 +240,7 @@ TEST(BondTest, EquivocationPaysTheProverAndTheRestIntoADistribution) {
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "");
   EXPECT_EQ(s.w.balance(kProver), 1'000 + 1'000) << "10 % of the stake, at once";
   EXPECT_EQ(s.bondState().status, bond::Status::Slashed);
-  EXPECT_EQ(s.w.state(kBond).held, 9'000u) << "the rest waits for settle";
+  EXPECT_EQ(s.w.state(kBond).nativeHeld(), 9'000u) << "the rest waits for settle";
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slash.encode()), "slashed")) << "once";
 
   // The rest, once every kept commitment stood the check window: anyone settles.
@@ -255,7 +255,7 @@ TEST(BondTest, EquivocationPaysTheProverAndTheRestIntoADistribution) {
   EXPECT_EQ(made.root, t.root().hash) << "the last good commitment";
   EXPECT_EQ(made.total, 1'000u);
   EXPECT_EQ(made.pot, 9'000u - 3) << "the rest, less a period's rent";
-  EXPECT_EQ(s.w.state(kNew).held, made.pot);
+  EXPECT_EQ(s.w.state(kNew).nativeHeld(), made.pot);
   EXPECT_EQ(s.w.balance(kNew), 9'000);
   EXPECT_EQ(s.w.state(kNew).onEnd, AccountIds::ID_RECYCLE) << "what holders leave unclaimed is recycled";
   EXPECT_EQ(s.w.balance(kBond), static_cast<int64_t>(kSeriesRent)) << "nothing slashed stays in the bond: its rent";
@@ -331,7 +331,7 @@ TEST(BondTest, AClaimIsPaidOnceFromAnAccountOrWithTheKey) {
   ASSERT_TRUE(read.isOk()) << read.error().message;
   ASSERT_EQ(s.w.call(kProver, kNew, distribution::M_CLAIM, keyed.encode()), "");
   EXPECT_EQ(s.w.balance(kElsewhere), static_cast<int64_t>(pot * 400 / 1'000));
-  EXPECT_EQ(s.w.state(kNew).held, pot - pot * 600 / 1'000 - pot * 400 / 1'000) << "rounding stays in the pot";
+  EXPECT_EQ(s.w.state(kNew).nativeHeld(), pot - pot * 600 / 1'000 - pot * 400 / 1'000) << "rounding stays in the pot";
   EXPECT_EQ(s.w.state(kNew).storage.at("claimed").size(), 1u) << "a bit a leaf";
 }
 
@@ -570,7 +570,7 @@ TEST(BondTest, ASeriesOfAnotherOwnerDoesNotAnswerForTheBond) {
   s.w.newIds = {kNew};
   EXPECT_TRUE(has(s.w.call(kProver, kBond, bond::M_SLASH, slashFor(bond::Fault::Missed)), "another owner"));
   EXPECT_EQ(s.w.balance(kProver), 1'000) << "no share";
-  EXPECT_EQ(s.w.state(kBond).held, kStake);
+  EXPECT_EQ(s.w.state(kBond).nativeHeld(), kStake);
   EXPECT_EQ(s.bondState().status, bond::Status::Open);
   EXPECT_FALSE(s.w.accounts.count(kNew)) << "and no distribution over the stranger's tree";
 
@@ -709,7 +709,7 @@ TEST(ChallengeTest, AnIncludedStatementIsShownByItsPath) {
   s.w.newIds = {kNew};
   ASSERT_EQ(s.w.call(kProver, kBond, bond::M_CHALLENGE, opening(s.first), 106), "");
   EXPECT_EQ(s.bondState().openChallenges, 1u);
-  EXPECT_EQ(s.w.state(kNew).held, 100u);
+  EXPECT_EQ(s.w.state(kNew).nativeHeld(), 100u);
   const auto terms = challenge::Terms::decode(s.w.state(kNew).terms).value();
   EXPECT_EQ(terms.deadlineSlot, opened + 720);
   EXPECT_EQ(terms.commitment.root, t.root().hash);
@@ -787,7 +787,7 @@ TEST(ChallengeTest, OnceSlashedAnUnansweredChallengeGetsItsDepositBackAndNoShare
   const int64_t opener = s.w.balance(kOwner);
   ASSERT_EQ(s.w.call(kElsewhere, kBond, bond::M_SLASH, slashFor(bond::Fault::Unanswered, kNew + 1)), "");
   EXPECT_EQ(s.w.balance(kOwner), opener + 200) << "the deposit, and no second share";
-  EXPECT_EQ(s.w.state(kBond).held, 9'000u);
+  EXPECT_EQ(s.w.state(kBond).nativeHeld(), 9'000u);
   EXPECT_EQ(s.bondState().openChallenges, 0u);
   ASSERT_EQ(s.settle(), "");
   EXPECT_EQ(s.w.balance(AccountIds::ID_RECYCLE), 9'000) << "period 0 left unanswered: nothing good before it";

@@ -31,7 +31,7 @@ uint8_t shardDepthOf(uint64_t shardLeaves) {
 
 std::string Terms::encode() const {
   Writer out;
-  out.u8(VERSION).raw(root).u64(total).u8(depth).u64(pot);
+  out.u8(VERSION).u64(tokenId).raw(root).u64(total).u8(depth).u64(pot);
   return out.take();
 }
 
@@ -41,12 +41,16 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
     return RoeErrorBase("A distribution's terms are of another version: update needed");
   }
   Terms t;
+  t.tokenId = in.u64();
   t.root = in.raw(kHashBytes);
   t.total = in.u64();
   t.depth = in.u8();
   t.pot = in.u64();
   if (!in.done()) {
     return RoeErrorBase("A distribution's terms do not read");
+  }
+  if (!isTokenId(t.tokenId)) {
+    return RoeErrorBase("A distribution's terms name no token: " + std::to_string(t.tokenId));
   }
   if (t.total == 0 || t.total > kMaxAmount || t.pot > kMaxAmount || t.depth > Path::MAX_DEPTH) {
     return RoeErrorBase("A distribution's total, pot or depth is out of range");
@@ -160,7 +164,28 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (creation.account.capacity < t.capacityNeeded()) {
     return refused("A distribution needs a capacity of " + std::to_string(t.capacityNeeded()) + " bytes");
   }
+  // One a program account makes (a bond's settlement, a vault's close) is in its maker's token (PG052).
+  if (!creation.creatorIsSigner) {
+    if (!creation.readAccount) {
+      return refused("A distribution's creation reads its maker, and nothing reads accounts here");
+    }
+    auto maker = creation.readAccount(creation.creator);
+    const program::Program* makerProgram =
+        maker && maker.value().program ? Registry::builtIn().find(maker.value().program->program) : nullptr;
+    const auto makerToken = makerProgram ? makerProgram->tokenOf(maker.value().program->terms) : std::nullopt;
+    if (!makerToken || *makerToken != t.tokenId) {
+      return refused("A distribution is in its maker's token");
+    }
+  }
+  if (!tokenTaken(t.tokenId)) {
+    return refused("A distribution's token is not taken under the rules in force: " + std::to_string(t.tokenId));
+  }
   return {};
+}
+
+std::optional<uint64_t> Program::tokenOf(std::string_view terms) const {
+  auto decoded = Terms::decode(terms);
+  return decoded ? std::optional<uint64_t>(decoded.value().tokenId) : std::nullopt;
 }
 
 Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) const {
@@ -241,7 +266,7 @@ Roe<void> Program::claim(Host& host, std::string_view args) const {
   if (share == 0) {
     return {};
   }
-  if (auto held = host.setHeld(account.held - std::min(account.held, share)); !held) {
+  if (auto held = host.setHeld(account.nativeHeld() - std::min(account.nativeHeld(), share)); !held) {
     return held;
   }
   return host.transfer(payee, kNative, share);
@@ -345,7 +370,7 @@ Lines Program::describeState(const ProgramAccount& account, const AmountText& am
       }
     }
   }
-  return {{"Leaves claimed", std::to_string(claimed)}, {"Left in the pot", amount(account.held, kNative)}};
+  return {{"Leaves claimed", std::to_string(claimed)}, {"Left in the pot", amount(account.nativeHeld(), kNative)}};
 }
 
 } // namespace pp::ledger::program::distribution

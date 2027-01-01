@@ -65,7 +65,7 @@ struct FakeHost : Host {
     account.terms = t.encode();
     account.capacity = t.capacityNeeded();
     bondAccount.program = BuiltIn::BOND;
-    bondAccount.held = 1'000'000;
+    bondAccount.held = {{AccountIds::ID_GENESIS, 1'000'000}};
     bond::Terms named; // the bond names this series back
     named.owner = kOwner;
     named.series = kSeries;
@@ -95,7 +95,7 @@ struct FakeHost : Host {
       return Error("no account " + std::to_string(accountId));
     }
     AccountView view;
-    view.wallet.mBalances[AccountIds::ID_GENESIS] = static_cast<int64_t>(bondAccount.held) + balance_;
+    view.wallet.mBalances[AccountIds::ID_GENESIS] = static_cast<int64_t>(bondAccount.nativeHeld()) + balance_;
     view.program = std::make_shared<const ProgramAccount>(bondAccount);
     return view;
   }
@@ -152,8 +152,10 @@ TEST(SeriesTest, TermsReadBackExactly) {
   EXPECT_EQ(read.value().encode(), t.encode());
   EXPECT_FALSE(Terms::decode(t.encode() + "x").isOk());
   std::string other = t.encode();
-  other[0] = 2;
+  other[0] = static_cast<char>(Terms::VERSION + 1);
   EXPECT_TRUE(has(Terms::decode(other).error().message, "update needed"));
+  other[0] = 1;
+  EXPECT_TRUE(has(Terms::decode(other).error().message, "update needed")) << "the form before a token (PG052)";
 
   EXPECT_EQ(*t.endOf(0), 1'000 + kDay);
   EXPECT_EQ(*t.deadlineOf(1), 1'000 + 2 * kDay + 720);
@@ -168,6 +170,25 @@ TEST(SeriesTest, TermsReadBackExactly) {
   badFinal[badFinal.size() - 9] = 2; // the final flag, before the deposits credited
   EXPECT_FALSE(Commit::decode(badFinal).isOk());
   EXPECT_FALSE(Commit::decode(commitment(9, uint64_t{1} << 63).encode()).isOk());
+}
+
+// Known answer, computed apart from this code (SHA-256 over the bytes WIRE_SCHEMA states for terms version 2,
+// PG052): another implementation of the series' terms checks itself against it.
+TEST(SeriesTest, TermsKnownAnswer) {
+  Terms t;
+  t.tokenId = AccountIds::ID_FIRST_ISSUED;
+  t.owner = AccountIds::ID_FIRST_USER + 1;
+  t.startSlot = 100;
+  t.periodSlots = 100;
+  t.deadlineSlots = 10;
+  t.graceSlots = 720;
+  t.kept = 3;
+  t.domain = "example:balance";
+  t.bond = AccountIds::ID_FIRST_USER + 101;
+  t.lateFee = 100;
+  t.vault = AccountIds::ID_FIRST_USER + 102;
+  EXPECT_EQ(t.encode().size(), 96u);
+  EXPECT_EQ(utl::sha256(t.encode()), "21b7acf4d5f26e994495a31d4d56fa281ad1e27a703e6eef80baa6bfba8ebecb");
 }
 
 TEST(SeriesTest, CreationKeepsToTheNetworksBounds) {

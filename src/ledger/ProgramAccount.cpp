@@ -10,7 +10,12 @@ namespace pp::ledger {
 
 namespace {
 
-/** The attachment's bytes beside its terms and its state: the tag, the fixed fields, the length prefixes. */
+/**
+ * The attachment's bytes rent counts beside its terms and its state: the tag, the fixed fields and the length
+ * prefixes, `held`'s count among them (the 8 bytes a native-only `held` took). `held`'s entries other than the
+ * native one count inside `capacity`; the native entry's 16 bytes count nowhere, so a native instance's rent is
+ * as before PG052, and an account holding native is 16 bytes longer than its rent bytes.
+ */
 constexpr uint64_t kFixedBytes = 4 + 8 + 8 + 8 + 8 + 8 + 8;
 
 } // namespace
@@ -35,7 +40,7 @@ bool ProgramAccount::ltsFromString(const std::string& str) {
     return false;
   }
   // The canonical bytes only: nothing after them, no second way to write the same account.
-  return stateBytes() <= capacity && ltsToString() == str;
+  return token_amounts::wellFormed(held) && stateBytes() <= capacity && ltsToString() == str;
 }
 
 bool ProgramAccount::isAttachment(std::string_view raw) {
@@ -50,7 +55,7 @@ bool ProgramAccount::isAttachment(std::string_view raw) {
 }
 
 uint64_t ProgramAccount::stateBytes() const {
-  uint64_t bytes = 0;
+  uint64_t bytes = token_amounts::kEntryBytes * token_amounts::nonNativeCount(held);
   for (const auto& [key, value] : storage) {
     bytes += kEntryOverhead + key.size() + value.size();
   }

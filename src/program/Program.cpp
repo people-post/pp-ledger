@@ -34,6 +34,10 @@ Roe<void> Program::checkParams(std::string_view params) const {
   return {};
 }
 
+std::optional<uint64_t> Program::tokenOf(std::string_view) const {
+  return AccountIds::ID_GENESIS;
+}
+
 Lines Program::describeParams(std::string_view, const AmountText&) const {
   return {};
 }

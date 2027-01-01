@@ -1115,6 +1115,26 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                            const AmountText& amountText) {
   const AmountText amount = amountText ? amountText : AmountText(baseUnitsText);
   auto money = [&amount](uint64_t value, uint64_t tokenId) { return data(amount(value, tokenId)); };
+  // Amounts by token (PG052): none reads as the native token's 0; more than one, as one argument of joined data.
+  auto moneyAll = [&amount, &money](const TokenAmounts& amounts) {
+    if (amounts.empty()) {
+      return money(0, 0);
+    }
+    if (amounts.size() == 1) {
+      return money(amounts.begin()->second, amounts.begin()->first);
+    }
+    std::string first;
+    std::string last;
+    for (auto it = amounts.begin(); it != amounts.end(); ++it) {
+      const std::string text = amount(it->second, it->first);
+      if (std::next(it) == amounts.end()) {
+        last = text;
+      } else {
+        first += (first.empty() ? "" : ", ") + text;
+      }
+    }
+    return say("op.value.and", {{"first", data(first)}, {"second", data(last)}});
+  };
   auto typed = op.record.decode();
   if (!typed) {
     return pp::Error("The record does not decode: " + typed.error().message);
@@ -1242,19 +1262,19 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                            : say("op.program_create.title", {{"program", data(name)}});
       headline = name.empty() ? say("op.program_create.headline_unknown", {{"account", accountName(tx.toWalletId)},
                                                                            {"id", id},
-                                                                           {"amount", money(tx.amount, 0)},
+                                                                           {"amount", moneyAll(tx.amounts)},
                                                                            {"from", accountName(tx.fromWalletId)}})
                               : say("op.program_create.headline", {{"account", accountName(tx.toWalletId)},
                                                                    {"program", data(name)},
-                                                                   {"amount", money(tx.amount, 0)},
+                                                                   {"amount", moneyAll(tx.amounts)},
                                                                    {"from", accountName(tx.fromWalletId)}});
       lines = {
           line("op.line.account", accountName(tx.toWalletId)),
           line("op.line.program", name.empty() ? say("op.value.program_unknown", {{"id", id}})
                                                : say("op.value.program_named", {{"id", id}, {"name", data(name)}})),
           line("op.line.made_by", accountName(tx.fromWalletId)),
-          line("op.line.amount", money(tx.amount, 0)),
-          line("op.line.held", money(tx.held, 0)),
+          line("op.line.amount", moneyAll(tx.amounts)),
+          line("op.line.held", moneyAll(tx.held)),
           line("op.line.on_end", accountName(tx.onEnd)),
           line("op.line.capacity", data(groupDigits(tx.capacity))),
           line("op.line.fee", money(tx.fee, 0))};
@@ -1288,7 +1308,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
       headline = say("op.program_call.headline", {{"account", accountName(tx.toWalletId)},
                                                   {"from", accountName(tx.fromWalletId)},
                                                   {"method", method},
-                                                  {"amount", money(tx.amount, 0)}});
+                                                  {"amount", moneyAll(tx.amounts)}});
       lines = {line("op.line.account", accountName(tx.toWalletId)),
                line("op.line.called_by", accountName(tx.fromWalletId))};
       if (call.empty()) {
@@ -1307,7 +1327,7 @@ pp::Roe<Summary> summarize(const Operation& op, const std::optional<ConfigBaseli
                               : SummaryLine{data(label), data(value)}); // a program's: no key yet
         }
       }
-      lines.push_back(line("op.line.paid_into", money(tx.amount, 0)));
+      lines.push_back(line("op.line.paid_into", moneyAll(tx.amounts)));
       if (!tx.newAccountIds.empty()) {
         std::string ids;
         for (uint64_t id : tx.newAccountIds) {
@@ -1860,8 +1880,13 @@ pp::Roe<Operation> programCreate(const Common& common, const ProgramAccountSpec&
   if (!AccountIds::isBuiltInProgram(spec.program)) {
     return pp::Error("Program " + std::to_string(spec.program) + " is not a built-in program's id");
   }
-  if (spec.held > spec.amount) {
-    return pp::Error("An account holds at most what it is funded with");
+  if (!token_amounts::wellFormed(spec.amounts) || !token_amounts::wellFormed(spec.held)) {
+    return pp::Error("Amounts by token are each above 0, at most " + std::to_string(token_amounts::kMaxEntries));
+  }
+  for (const auto& [tokenId, held] : spec.held) {
+    if (held > token_amounts::of(spec.amounts, tokenId)) {
+      return pp::Error("An account holds at most what it is funded with, token by token");
+    }
   }
   Ledger::TxProgramCreate tx;
   tx.fromWalletId = *common.signers.account;
@@ -1869,7 +1894,7 @@ pp::Roe<Operation> programCreate(const Common& common, const ProgramAccountSpec&
   tx.program = spec.program;
   tx.onEnd = spec.onEnd;
   tx.capacity = spec.capacity;
-  tx.amount = spec.amount;
+  tx.amounts = spec.amounts;
   tx.held = spec.held;
   tx.meta = spec.terms;
   tx.fee = fee;
@@ -1882,16 +1907,19 @@ pp::Roe<Operation> programCreate(const Common& common, const ProgramAccountSpec&
 }
 
 pp::Roe<Operation> programCall(const Common& common, uint64_t account, uint64_t program, uint16_t method,
-                               const std::string& args, uint64_t amount, const std::vector<uint64_t>& newIds,
-                               uint64_t fee) {
+                               const std::string& args, const TokenAmounts& amounts,
+                               const std::vector<uint64_t>& newIds, uint64_t fee) {
   if (auto ok = checkCommon(common, true); !ok) {
     return ok.error();
+  }
+  if (!token_amounts::wellFormed(amounts)) {
+    return pp::Error("Amounts by token are each above 0, at most " + std::to_string(token_amounts::kMaxEntries));
   }
   Ledger::TxProgramCall tx;
   tx.fromWalletId = *common.signers.account;
   tx.toWalletId = account;
   tx.method = method;
-  tx.amount = amount;
+  tx.amounts = amounts;
   tx.newAccountIds = newIds;
   tx.meta = args;
   tx.fee = fee;
