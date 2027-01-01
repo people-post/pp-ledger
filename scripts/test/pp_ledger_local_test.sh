@@ -34,7 +34,7 @@ Commands:
   status    Process + best-effort RPC status
 
 Options (run):
-  --suite unit|l0|l1|latejoin|smoke|rotation|takeover|move|regenesis|burst|overload|upstream|scale|topology|coldrestart|image
+  --suite unit|l0|l1|latejoin|smoke|rotation|takeover|move|regenesis|burst|overload|upstream|scale|topology|coldrestart|clock|image
   --down                       stop network after run
 
 Examples:
@@ -146,6 +146,11 @@ run_scale() {
 run_coldrestart() {
   # Its own network: every node killed at once, then back in the worst order (L-SMOKE-COLD-RESTART).
   bash "${ROOT}/scripts/test/pp_ledger_cold_restart_smoke.sh"
+}
+
+run_clock() {
+  # Its own network: nodes' wall clocks shifted within and past the bound an upstream may correct (L-SMOKE-CLOCK).
+  bash "${ROOT}/scripts/test/pp_ledger_clock_smoke.sh"
 }
 
 run_topology() {
@@ -277,6 +282,7 @@ case "$CMD" in
       scale) run_scale ;;
       topology) run_topology ;;
       coldrestart) run_coldrestart ;;
+      clock) run_clock ;;
       regenesis) run_regenesis ;;
       image) run_image ;;
       *) die_usage "unknown suite: $SUITE" ;;

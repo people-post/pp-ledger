@@ -450,8 +450,9 @@ beacon stands down.
 - **Clocks.** A beacon's clock is its host's. Promotion asks the relay's configured upstreams and the
   certificate's gateways for `CALIBRATION` and refuses when their median is further from this host
   than the delivery window (`min(slot / 3, 2 s)`); with no answer it warns and goes on. Relays and
-  miners calibrate at start through the upstream they follow and again when the generation in force
-  rises (`clock_calibration::ClockFollower`), in milliseconds.
+  miners calibrate at start through the upstream they follow, again when the generation in force
+  rises and every minute (`clock_calibration::ClockFollower`), in milliseconds, and take the correction
+  within 15 s only ([LEDGER_TOPOLOGY.md § Time and slots](../architecture/LEDGER_TOPOLOGY.md#time-and-slots)).
 - **Pool and registry** start empty: miners re-register within a minute; clients resubmit what the
   dropped blocks held.
 

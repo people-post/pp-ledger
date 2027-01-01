@@ -92,8 +92,10 @@ void FollowerServer::initUpstreams() {
 }
 
 Service::Roe<int64_t> FollowerServer::calibrateTimeToBeacon() {
-  // The upstream followed first, then any other that answers.
-  Roe<int64_t> offset = Error(E_NETWORK, "No upstream configured");
+  // The upstream followed first, then the others in turn, chosen as a running node chooses (UpstreamChoice).
+  clock_calibration::UpstreamChoice choice;
+  std::vector<std::optional<int64_t>> offsets;
+  std::string lastError = "No upstream configured";
   const size_t count = upstreams_->all().size();
   for (size_t step = 0; step < count; ++step) {
     const size_t i = (upstreams_->activeIndex() + step) % count;
@@ -102,17 +104,34 @@ Service::Roe<int64_t> FollowerServer::calibrateTimeToBeacon() {
       log().info << "Time calibrated through upstream [" << i << "]: offset " << estimated.value().offsetMs
                  << " ms (round trip " << estimated.value().rttMs << " ms, " << estimated.value().samples
                  << " sample(s))";
-      return estimated.value().offsetMs;
+      offsets.emplace_back(estimated.value().offsetMs);
+    } else {
+      log().debug << "Time calibration through upstream [" << i << "] failed: " << estimated.error().message;
+      lastError = estimated.error().message;
+      offsets.emplace_back(std::nullopt);
     }
-    log().debug << "Time calibration through upstream [" << i << "] failed: " << estimated.error().message;
-    offset = Error(E_NETWORK, estimated.error().message);
+    if (choice.offer(offsets.back())) {
+      break;
+    }
   }
-  return offset;
+  if (const auto chosen = choice.chosen()) {
+    return *offsets[*chosen];
+  }
+  return Error(E_NETWORK, lastError);
 }
 
-void FollowerServer::applyTimeOffset(int64_t offsetMs) {
-  timeOffsetToBeaconMs_ = offsetMs;
-  follower().setTimeOffsetMs(offsetMs);
+void FollowerServer::applyTimeOffset(int64_t measuredMs) {
+  const bool wasBeyond = clockBound_.beyond();
+  timeOffsetToBeaconMs_ = clockBound_.take(measuredMs);
+  follower().setTimeOffsetMs(timeOffsetToBeaconMs_);
+  follower().setClockBeyondBound(clockBound_.beyond());
+  if (auto refusal = clockBound_.refusal()) {
+    if (!wasBeyond) {
+      log().error << "Clock: " << *refusal;
+    }
+  } else if (wasBeyond) {
+    log().info << "Clock: back within the bound (" << measuredMs << " ms off the upstream's)";
+  }
 }
 
 bool FollowerServer::learnUpstreamHints() {
@@ -131,6 +150,15 @@ void FollowerServer::initClockFollower() {
   hooks.generation = [this]() { return follower().getGeneration(); };
   hooks.fetch = [this](Client::Done<Client::CalibrationResponse> done) {
     calibrationFetch(client_, UpstreamSet::dialKey(upstreams_->activeIndex()), upstreams_->active())(std::move(done));
+  };
+  hooks.others = [this]() {
+    std::vector<clock_calibration::Fetch> others;
+    const size_t count = upstreams_->all().size();
+    for (size_t step = 1; step < count; ++step) {
+      const size_t i = (upstreams_->activeIndex() + step) % count;
+      others.push_back(calibrationFetch(client_, UpstreamSet::dialKey(i), upstreams_->all()[i]));
+    }
+    return others;
   };
   hooks.apply = [this](int64_t offsetMs) { applyTimeOffset(offsetMs); };
   clock_ = std::make_unique<clock_calibration::ClockFollower>(std::move(hooks));
@@ -302,6 +330,8 @@ void FollowerServer::fillHealth(Client::NodeHealth& health) const {
                            : 0;
   if (health.halted) {
     health.setReadiness("halted on equivocation evidence");
+  } else if (auto refusal = clockBound_.refusal()) {
+    health.setReadiness(*refusal);
   } else if (!synced) {
     health.setReadiness("not synced from the upstream");
   } else if (lag > kReadyLagBlocks) {

@@ -126,7 +126,7 @@ Beacons implement an intelligent checkpoint system to manage data growth:
 
 **Relay (Core Logic) Responsibilities:**
 - Sync blocks from a single upstream beacon (`syncBlocksFromBeacon`)
-- Calibrate time to the upstream beacon
+- Correct its clock by the upstream beacon's, within 15 s ([LEDGER_TOPOLOGY.md § Time and slots](LEDGER_TOPOLOGY.md#time-and-slots))
 - Forward writes to the beacon (write-through): block add, transactions, miner registration;
   store a block only after the beacon accepts it
 - Validate the whole chain from genesis with the same `Chain` code as the beacon

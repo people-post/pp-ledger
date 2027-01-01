@@ -20,6 +20,19 @@ public:
 
   Service::Roe<void> run(const std::string& workDir) override { return Server::run(workDir); }
 
+  /**
+   * A registration's issuedAt (pp-specs outside-time OT001 2c: a version of this miner's own record): its clock now,
+   * and above the last one it issued or found recorded (`lastIssuedAt`), which the beacon's record holds as newest,
+   * even when its clock has stepped back since. Never more than Client::MinerInfo::kMaxIssuedSkew ahead of its own
+   * clock, which no node takes: none while the last is that far ahead, until its clock catches up.
+   */
+  static std::optional<int64_t> nextIssuedAt(int64_t nowSeconds, int64_t lastIssuedAt);
+  /**
+   * The issuedAt the beacon's record holds for `minerId` in a miner list (unproven, through the upstream), taken
+   * only when it is not more than MinerInfo::kMaxIssuedSkew ahead of `nowSeconds`; 0 when none is.
+   */
+  static int64_t recordedIssuedAt(const std::vector<Client::MinerInfo>& listed, uint64_t minerId, int64_t nowSeconds);
+
 protected:
   std::string getSignatureFileName() const override { return FILE_SIGNATURE; }
   std::string getLogFileName() const override { return FILE_LOG; }
@@ -73,6 +86,8 @@ private:
   void warnIfNotRegisteredMiner();
   /** Re-register with the upstream every REGISTER_RENEW_INTERVAL so the beacon keeps our record. */
   void renewRegistrationPeriodically();
+  /** Why no registration can be signed now (nextIssuedAt has none), or none. */
+  std::optional<std::string> registrationWait() const;
   /** Our registration, signed with all our keys for `networkId` (the beacon verifies it). */
   Roe<Client::MinerInfo> signedRegistration(const std::string& networkId);
   Roe<Client::BeaconState> connectToBeacon();
@@ -126,6 +141,8 @@ private:
   bool registrationInFlight_{false};
   /** Network id the upstream advertised at connect; registrations are signed for it. */
   std::string registrationNetworkId_;
+  /** The newest issuedAt of this miner's registrations it knows: its own, or the beacon's record at sign-in. */
+  int64_t lastIssuedAt_{0};
   static constexpr int64_t SYNC_BEFORE_SLOT_SECONDS = 2;
   uint64_t registrationCheckedEpoch_{UINT64_MAX};
   /** Genesis fetched and matched against networkAnchor.genesisHash (none without an anchor). */

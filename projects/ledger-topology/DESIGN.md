@@ -54,12 +54,13 @@ with beacon-authority part 2.
 ## Time
 
 1. Calibration already uses multiple RTT samples.
-2. **Re-calibrate** on epoch boundaries and when observed blocks disagree with the expected slot
-   (today: once at startup).
-3. If upstreams disagree on time beyond a threshold → **do not mine** until resolved.
+2. **Re-calibrate**: built — at start, on a new beacon generation and every minute.
+3. Built as a bound, not a vote ([pp-specs OT002](https://github.com/people-post/pp-specs/blob/main/programs/outside-time/DECISIONS.md#ot002--a-ledger-nodes-clock-is-its-own)):
+   a node's clock is its own, corrected by its upstream by at most 15 s; past that it does not mine, says no block
+   is final and answers no time, and says why ([LEDGER_TOPOLOGY.md § Time and slots](../../docs/architecture/LEDGER_TOPOLOGY.md#time-and-slots)).
+   A middle of several upstreams' times is not built: most miners have one upstream, and the bound is the guard.
 
-Gateways must not invent time: forward the terminal's, or serve from a clock synchronized to it
-within ε.
+Gateways must not invent time: a relay answers with its corrected clock, and none while it is past the bound.
 
 ---
 

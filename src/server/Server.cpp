@@ -802,6 +802,9 @@ void Server::handleChainReads() {
 }
 
 Service::Roe<std::string> Server::calibrationReply() const {
+  if (auto refusal = clockRefusal()) {
+    return Error(E_REQUEST, "No time from this node: " + *refusal);
+  }
   Client::CalibrationResponse response;
   response.msTimestamp =
       std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())

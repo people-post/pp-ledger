@@ -55,6 +55,23 @@ node_bin() {
   fi
 }
 
+# Clock shifts (L-SMOKE-CLOCK): PP_LEDGER_SMOKE_CLOCK_SHIFTS="miner2=+10 relay2=-20" (space-separated) runs each named
+# node with its wall clock that many seconds off, through libfaketime (PP_LEDGER_SMOKE_FAKETIME_LIB); its monotonic
+# clock stays true.
+CLOCK_SHIFTS="${PP_LEDGER_SMOKE_CLOCK_SHIFTS:-}"
+FAKETIME_LIB="${PP_LEDGER_SMOKE_FAKETIME_LIB:-/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1}"
+
+# What node $1 is started under: nothing, or `env` with its clock shifted (CLOCK_SHIFTS).
+node_launcher() {
+  local name=$1 entry
+  for entry in $CLOCK_SHIFTS; do
+    if [[ "${entry%%=*}" == "$name" ]]; then
+      echo "env LD_PRELOAD=${FAKETIME_LIB} FAKETIME=${entry#*=}s FAKETIME_DONT_FAKE_MONOTONIC=1"
+      return 0
+    fi
+  done
+}
+
 # ---- Fixtures / artifacts / lab keys ----
 
 render_fixture() {
@@ -574,7 +591,9 @@ wait_until_ready() {
 
 start_beacon() {
   local beacon_dir="${TEST_DIR}/beacon"
-  run_bg_cmd "$beacon_dir/console.log" "$(node_bin beacon pp-beacon)" -d "$beacon_dir" ${DEBUG_FLAG}
+  # shellcheck disable=SC2046 # the launcher is words: none, or env and its settings
+  run_bg_cmd "$beacon_dir/console.log" $(node_launcher beacon) "$(node_bin beacon pp-beacon)" -d "$beacon_dir" \
+    ${DEBUG_FLAG}
   save_pid "beacon" $!
   wait_for_listen_multiaddr "$beacon_dir/console.log" "${MULTIADDR_DIR}/beacon" 45 || {
     stop_network
@@ -594,7 +613,9 @@ start_relay() {
   local name=${1:-relay} port=${2:-$RELAY_PORT} upstream=${3:-} more_upstreams=${4:-}
   create_relay_config "$name" "$port" "$upstream" "$more_upstreams"
   local relay_dir="${TEST_DIR}/${name}"
-  run_bg_cmd "$relay_dir/console.log" "$(node_bin "$name" pp-relay)" -d "$relay_dir" ${DEBUG_FLAG}
+  # shellcheck disable=SC2046 # the launcher is words: none, or env and its settings
+  run_bg_cmd "$relay_dir/console.log" $(node_launcher "$name") "$(node_bin "$name" pp-relay)" -d "$relay_dir" \
+    ${DEBUG_FLAG}
   save_pid "$name" $!
   wait_for_listen_multiaddr "$relay_dir/console.log" "${MULTIADDR_DIR}/${name}" 45 || {
     stop_network
@@ -615,7 +636,9 @@ launch_miner() {
   mkdir -p "$miner_dir"
   [[ -f "$miner_dir/.signature" ]] || touch "$miner_dir/.signature"
   create_miner_config "$miner_id" "$miner_dir" "$miner_port"
-  run_bg_cmd "${miner_dir}/console.log" "$(node_bin "miner${miner_id}" pp-miner)" -d "$miner_dir" ${DEBUG_FLAG}
+  # shellcheck disable=SC2046 # the launcher is words: none, or env and its settings
+  run_bg_cmd "${miner_dir}/console.log" $(node_launcher "miner${miner_id}") "$(node_bin "miner${miner_id}" pp-miner)" \
+    -d "$miner_dir" ${DEBUG_FLAG}
   save_pid "miner${miner_id}" $!
 }
 
