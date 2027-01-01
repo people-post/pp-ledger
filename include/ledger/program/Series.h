@@ -54,7 +54,13 @@ std::string termsHash(std::string_view terms);
 
 /** Set at creation, never changed. Times are in slots: the creator converts seconds with `⌈s / slotDuration⌉`. */
 struct Terms {
-  constexpr static uint8_t VERSION = 1;
+  constexpr static uint8_t VERSION = 2;
+
+  /**
+   * The token every amount inside the instance is in (PG052): the native token (0) or an issued token's id. The
+   * rules in force take the native token only (`tokenTaken`); an instance it links to names the same token.
+   */
+  uint64_t tokenId{0};
 
   /** The account that commits. */
   uint64_t owner{0};
@@ -212,6 +218,7 @@ Roe<void> checkAccountRentThrough(std::string_view who, const Roe<AccountView>& 
 class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
+  std::optional<uint64_t> tokenOf(std::string_view terms) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
   std::string defaultParams() const override;
   Roe<void> checkParams(std::string_view params) const override;

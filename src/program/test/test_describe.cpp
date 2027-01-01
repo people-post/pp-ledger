@@ -84,7 +84,7 @@ const Program& builtIn(uint64_t id) {
 ProgramAccount accountHolding(uint64_t program, uint64_t held) {
   ProgramAccount account;
   account.program = program;
-  account.held = held;
+  account.held = token_amounts::nativeOnly(held);
   return account;
 }
 

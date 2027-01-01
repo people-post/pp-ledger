@@ -254,7 +254,7 @@ Roe<uint64_t> cut(Host& host, const Terms& t, State& state, std::optional<uint64
       refunds = std::min(kMaxAmount, refunds + (d.value().left - d.value().returning));
     }
   }
-  const uint64_t held = host.state().held;
+  const uint64_t held = host.state().nativeHeld();
   const uint64_t keep = std::min(held, std::min(kMaxAmount, owed + refunds));
   auto self = host.readAccount(host.self());
   if (!self) {
@@ -540,7 +540,15 @@ ResultOrError<uint64_t, RoeErrorBase> dueBefore(const ProgramAccount& account, c
 
 std::string Terms::encode() const {
   Writer out;
-  out.u8(VERSION).u64(owner).u64(series).u64(bond).raw(seriesTerms).u32(depositsKept).u32(payoutsKept).u64(minDeposit);
+  out.u8(VERSION)
+      .u64(tokenId)
+      .u64(owner)
+      .u64(series)
+      .u64(bond)
+      .raw(seriesTerms)
+      .u32(depositsKept)
+      .u32(payoutsKept)
+      .u64(minDeposit);
   return out.take();
 }
 
@@ -550,6 +558,7 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
     return RoeErrorBase("A vault's terms are of another version: update needed");
   }
   Terms t;
+  t.tokenId = in.u64();
   t.owner = in.u64();
   t.series = in.u64();
   t.bond = in.u64();
@@ -559,6 +568,9 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
   t.minDeposit = in.u64();
   if (!in.done()) {
     return RoeErrorBase("A vault's terms do not read");
+  }
+  if (!isTokenId(t.tokenId)) {
+    return RoeErrorBase("A vault's terms name no token: " + std::to_string(t.tokenId));
   }
   return t;
 }
@@ -677,7 +689,19 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (series::termsHash(account.value().program->terms) != t.seriesTerms) {
     return refused("Series " + std::to_string(t.series) + " is not the one the vault was made for");
   }
+  // One token per set (PG052): the vault holds what the series counts.
+  if (terms.value().tokenId != t.tokenId) {
+    return refused("Series " + std::to_string(t.series) + " is of another token than the vault");
+  }
+  if (!tokenTaken(t.tokenId)) {
+    return refused("A vault's token is not taken under the rules in force: " + std::to_string(t.tokenId));
+  }
   return {};
+}
+
+std::optional<uint64_t> Program::tokenOf(std::string_view terms) const {
+  auto decoded = Terms::decode(terms);
+  return decoded ? std::optional<uint64_t>(decoded.value().tokenId) : std::nullopt;
 }
 
 Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) const {
@@ -765,7 +789,7 @@ Roe<void> Program::deposit(Host& host, std::string_view args) const {
     return wrote;
   }
   // The deposit came with the call (PG023): all of it is held.
-  return host.setHeld(account.held + value);
+  return host.setHeld(account.nativeHeld() + value);
 }
 
 Roe<void> Program::withdraw(Host& host, std::string_view args) const {
@@ -1002,10 +1026,10 @@ Roe<void> Program::pay(Host& host, std::string_view args) const {
   if (auto wrote = writePayout(host, t, number, payout); !wrote) {
     return wrote;
   }
-  if (account.held < payout.amount) {
+  if (account.nativeHeld() < payout.amount) {
     return refused("The vault holds less than payout " + std::to_string(number));
   }
-  if (auto held = host.setHeld(account.held - payout.amount); !held) {
+  if (auto held = host.setHeld(account.nativeHeld() - payout.amount); !held) {
     return held;
   }
   // A destination the ledger refuses leaves the payout owed, the others unblocked (§ 9.6).
@@ -1128,10 +1152,10 @@ Roe<void> Program::refund(Host& host, std::string_view args) const {
   if (auto wrote = writeDeposit(host, t, number, deposit); !wrote) {
     return wrote;
   }
-  if (account.held < amount) {
+  if (account.nativeHeld() < amount) {
     return refused("The vault holds less than deposit " + std::to_string(number) + " has left");
   }
-  if (auto held = host.setHeld(account.held - amount); !held) {
+  if (auto held = host.setHeld(account.nativeHeld() - amount); !held) {
     return held;
   }
   return host.transfer(deposit.sender, kNative, amount);
@@ -1183,7 +1207,7 @@ Roe<void> Program::close(Host& host, std::string_view args) const {
   if (final.total == 0) {
     return host.transfer(AccountIds::ID_RECYCLE, kNative, free.value());
   }
-  return bond::distribute(host, bond.terms.rentPeriods, final, decoded.value().shards, free.value());
+  return bond::distribute(host, bond.terms.rentPeriods, final, decoded.value().shards, free.value(), t.tokenId);
 }
 
 Lines Program::describeCall(uint16_t method, std::string_view args, const AmountText& amount) const {
@@ -1330,7 +1354,7 @@ Lines Program::describeState(const ProgramAccount& account, const AmountText& am
   Lines lines{{"Phase", phase},
               {"Deposits recorded", std::to_string(s.deposits)},
               {"Payouts recorded", std::to_string(s.payouts)},
-              {"Held", amount(account.held, kNative)}};
+              {"Held", amount(account.nativeHeld(), kNative)}};
   if (s.phase != Phase::Open) {
     lines.emplace_back("Refunded from deposit", std::to_string(s.refundFrom));
   }

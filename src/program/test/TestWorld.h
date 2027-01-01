@@ -97,7 +97,7 @@ public:
   }
   Roe<void> transfer(uint64_t to, uint64_t, uint64_t amount) override {
     World::Account& from = w_.accounts.at(self_);
-    const uint64_t held = from.program ? from.program->held : 0;
+    const uint64_t held = from.program ? from.program->nativeHeld() : 0;
     if (!w_.accounts.count(to)) {
       return fail("no account " + std::to_string(to));
     }
@@ -113,7 +113,12 @@ public:
     if (own.balance < 0 || held > static_cast<uint64_t>(own.balance)) {
       return fail("held past the balance");
     }
-    own.program->held = held;
+    // The native entry only, as the engine sets it.
+    if (held == 0) {
+      own.program->held.erase(AccountIds::ID_GENESIS);
+    } else {
+      own.program->held[AccountIds::ID_GENESIS] = held;
+    }
     return {};
   }
   Roe<void> writeStorage(std::string_view key, uint64_t offset, std::string_view bytes) override {
@@ -172,7 +177,7 @@ private:
   Roe<void> fail(const std::string& why) { return Error(w_.failure_.emplace(why)); }
   Roe<void> transferTo(uint64_t id, const NewAccount& account) {
     World::Account& from = w_.accounts.at(self_);
-    const uint64_t held = from.program ? from.program->held : 0;
+    const uint64_t held = from.program ? from.program->nativeHeld() : 0;
     if (from.balance < 0 || static_cast<uint64_t>(from.balance) < held + account.amount) {
       return fail("the creator can't fund it");
     }
@@ -182,7 +187,7 @@ private:
     made.terms = account.terms;
     made.onEnd = account.onEnd;
     made.capacity = account.capacity;
-    made.held = account.held;
+    made.held = token_amounts::nativeOnly(account.held);
     w_.accounts[id] = World::Account{static_cast<int64_t>(account.amount), {}, made};
     return {};
   }
@@ -240,7 +245,7 @@ inline std::string World::make(uint64_t signer, uint64_t id, const NewAccount& a
   made.terms = account.terms;
   made.onEnd = account.onEnd;
   made.capacity = account.capacity;
-  made.held = account.held;
+  made.held = token_amounts::nativeOnly(account.held);
   accounts[id] = Account{static_cast<int64_t>(account.amount), {}, made};
   return {};
 }

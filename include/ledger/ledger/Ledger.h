@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ledger/ledger/VolumeStore.h"
+#include "ledger/ledger/TokenAmounts.h"
 #include "ledger/common/Meta.h"
 #include "common/Module.h"
 #include "common/ResultOrError.hpp"
@@ -272,9 +273,10 @@ public:
   /**
    * T_PROGRAM_CREATE (projects/programs DESIGN § 4): the signer `fromWalletId` creates account
    * `toWalletId` (a user id of its choice, as T_NEW_USER's), which runs `program` under the terms in
-   * `meta`. The signer pays `amount` of the native token into it, `held` of that held for others, and
-   * the fee: the size fee on the account's attachment with its state at `capacity`, plus the
-   * new-account fee. The account starts with no state.
+   * `meta`. The signer pays `amounts` into it, by token, `held` of them held for others (per token at most
+   * what it pays; both in `TokenAmounts`' one form, PG052), and the fee, in the native token: the size fee on
+   * the account's attachment with its state at `capacity`, plus the new-account fee. The account starts with
+   * no state.
    */
   struct TxProgramCreate : TxCommon, TxIdempotencyWindow {
     uint64_t fromWalletId{0};
@@ -282,12 +284,12 @@ public:
     uint64_t program{0};
     uint64_t onEnd{0};    // The account its balances go to if it ends (the recycle account by default)
     uint64_t capacity{0}; // The most bytes its state may take; its rent is charged as if it did
-    uint64_t amount{0};
-    uint64_t held{0};
+    TokenAmounts amounts;
+    TokenAmounts held;
 
     template <typename Archive>
     void serialize(Archive& ar) {
-      ar & fromWalletId & toWalletId & program & onEnd & capacity & amount & held & fee & meta & idempotentId &
+      ar & fromWalletId & toWalletId & program & onEnd & capacity & amounts & held & fee & meta & idempotentId &
           validationTsMin & validationTsMax;
     }
 
@@ -325,8 +327,8 @@ public:
       std::string created;
       /** Token id → what the call added to the account's balance (never 0). */
       std::map<uint64_t, int64_t> deltas;
-      /** A program account's `held` after the call. */
-      std::optional<uint64_t> held;
+      /** A program account's `held` after the call, whole (`TokenAmounts`' one form; empty: nothing held). */
+      std::optional<TokenAmounts> held;
       /** A program account's storage writes, in the order the call made them. */
       std::vector<Write> writes;
 
@@ -348,9 +350,9 @@ public:
           ar & deltas;
         }
         if (parts & F_HELD) {
-          uint64_t value = held.value_or(0);
+          TokenAmounts value = held.value_or(TokenAmounts{});
           ar & value;
-          held = value;
+          held = std::move(value);
         }
         if (parts & F_WRITES) {
           ar & writes;
@@ -372,8 +374,8 @@ public:
 
   /**
    * T_PROGRAM_CALL (projects/programs DESIGN § 4): the signer `fromWalletId` calls `method` of program
-   * account `toWalletId` with the arguments in `meta`, paying `amount` of the native token into it
-   * first. `newAccountIds` are the ids the accounts the call may create take, in the order it creates
+   * account `toWalletId` with the arguments in `meta`, paying `amounts` into it first, by token
+   * (`TokenAmounts`' one form, PG052; only in the token of the account's instance). `newAccountIds` are the ids the accounts the call may create take, in the order it creates
    * them (the signer's choice, as T_NEW_USER's); it may create fewer, and the ids left over stay free
    * (PG051). The signer signs all of that and the fee
    * (`asSigned`); the slot leader that includes the call fills in `outcome` and `effects`.
@@ -385,14 +387,14 @@ public:
     uint64_t fromWalletId{0};
     uint64_t toWalletId{0};
     uint16_t method{0};
-    uint64_t amount{0};
+    TokenAmounts amounts;
     std::vector<uint64_t> newAccountIds;
     uint8_t outcome{OUTCOME_NONE};
     std::string effects; // Packed ProgramEffects
 
     template <typename Archive>
     void serialize(Archive& ar) {
-      ar & fromWalletId & toWalletId & method & amount & newAccountIds & fee & meta & idempotentId & validationTsMin &
+      ar & fromWalletId & toWalletId & method & amounts & newAccountIds & fee & meta & idempotentId & validationTsMin &
           validationTsMax & outcome & effects;
     }
 

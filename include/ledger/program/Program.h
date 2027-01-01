@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -36,6 +37,20 @@ struct Error : RoeErrorBase {
 
 template <typename T>
 using Roe = ResultOrError<T, Error>;
+
+/** A token id: the native token (0) or an issued token's id. An account in any other range is no token. */
+inline bool isTokenId(uint64_t id) {
+  return id == AccountIds::ID_GENESIS || (id >= AccountIds::ID_FIRST_ISSUED && id < AccountIds::ID_FIRST_USER);
+}
+
+/**
+ * Whether the rules in force take `tokenId` in a program account's `held`, in what a create or a call pays in,
+ * and in a program instance's terms (PG052). Step 1: the native token only. Step 2 lifts this refusal and
+ * changes no result for the native token.
+ */
+inline bool tokenTaken(uint64_t tokenId) {
+  return tokenId == AccountIds::ID_GENESIS;
+}
 
 /** What a program shows a person: a name and a value a line. */
 using Lines = std::vector<std::pair<std::string, std::string>>;
@@ -181,6 +196,12 @@ public:
   virtual ~Program() = default;
   /** May this account be made? Its terms, capacity and funding, and who makes it. Changes nothing. */
   virtual Roe<void> checkCreate(const Creation& creation) const = 0;
+  /**
+   * The token an account of this program holds and is paid in, from its terms (PG052): every amount inside
+   * it is in that token, and a create or a call pays it in that token and in native, no other. The native token for
+   * a program whose terms name none; none when the terms don't read.
+   */
+  virtual std::optional<uint64_t> tokenOf(std::string_view terms) const;
   /** Runs `method`; an unknown method is an error. */
   virtual Roe<void> call(Host& host, uint16_t method, std::string_view args) const = 0;
 

@@ -11,6 +11,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <limits>
+#include <optional>
 #include <string>
 
 namespace pp::ledger::program {
@@ -112,8 +114,10 @@ TEST(VaultTest, TermsAndRecordsReadBackExactly) {
   ASSERT_TRUE(read.isOk()) << read.error().message;
   EXPECT_EQ(read.value().encode(), t.encode());
   std::string other = t.encode();
-  other[0] = 2;
+  other[0] = static_cast<char>(vault::Terms::VERSION + 1);
   EXPECT_TRUE(has(vault::Terms::decode(other).error().message, "update needed"));
+  other[0] = 1;
+  EXPECT_TRUE(has(vault::Terms::decode(other).error().message, "update needed")) << "the form before a token (PG052)";
   EXPECT_FALSE(vault::Terms::decode(t.encode() + "x").isOk());
   EXPECT_EQ(vault::capacityNeeded(t), (16u + 5 + 25) + (16 + 8 + 8 * 64) + (16 + 7 + 4 * 65));
 
@@ -212,6 +216,127 @@ TEST(VaultTest, TheVaultIsTheSeriesOwnersAndBindsItsTerms) {
                                       vault::capacityNeeded(good) - 1, kRent, 0}),
                   "capacity"));
   ASSERT_EQ(s.makeVault(), "");
+}
+
+// PG052: a set names one token. The links are checked before the rule on taken tokens, so they are tried here
+// with planted instances of an issued token: no creation makes one while only the native token is taken.
+// PG052: each of the four names its token in its terms: the native token or an issued one, tried at the edges of
+// both ranges and at the most a u64 holds. A challenge names none: it is native.
+TEST(VaultTest, TermsNameATokenAtTheEdgesOfItsRange) {
+  Scene s;
+  distribution::Terms pot;
+  pot.root = std::string(32, 'r');
+  pot.total = 10;
+  pot.pot = 5;
+  auto bytesOf = [&](uint64_t program, uint64_t token) {
+    if (program == BuiltIn::SERIES) {
+      series::Terms t = s.seriesTerms;
+      t.tokenId = token;
+      return t.encode();
+    }
+    if (program == BuiltIn::VAULT) {
+      vault::Terms t = s.vaultTerms;
+      t.tokenId = token;
+      return t.encode();
+    }
+    if (program == BuiltIn::BOND) {
+      bond::Terms t = s.bondTerms;
+      t.tokenId = token;
+      return t.encode();
+    }
+    distribution::Terms t = pot;
+    t.tokenId = token;
+    return t.encode();
+  };
+  for (const uint64_t program : {BuiltIn::SERIES, BuiltIn::VAULT, BuiltIn::BOND, BuiltIn::DISTRIBUTION}) {
+    const Program* p = Registry::builtIn().find(program);
+    ASSERT_NE(p, nullptr);
+    for (const uint64_t token : {AccountIds::ID_GENESIS, AccountIds::ID_FIRST_ISSUED, AccountIds::ID_FIRST_USER - 1}) {
+      EXPECT_EQ(p->tokenOf(bytesOf(program, token)), std::optional<uint64_t>(token)) << program << " " << token;
+    }
+    for (const uint64_t token : {uint64_t{1}, AccountIds::ID_FEE, AccountIds::ID_FIRST_ISSUED - 1,
+                                 AccountIds::ID_FIRST_USER, std::numeric_limits<uint64_t>::max()}) {
+      EXPECT_EQ(p->tokenOf(bytesOf(program, token)), std::nullopt) << program << " " << token;
+    }
+  }
+  EXPECT_EQ(Registry::builtIn().find(BuiltIn::CHALLENGE)->tokenOf("any"), std::optional<uint64_t>(0));
+
+  // Only the native token is taken under the rules in force: a series of another one is not made.
+  s.seriesTerms.tokenId = AccountIds::ID_FIRST_ISSUED;
+  EXPECT_TRUE(has(s.makeSeries(), "token is not taken under the rules in force"));
+  s.seriesTerms.tokenId = 0;
+  EXPECT_EQ(s.makeSeries(), "");
+}
+
+TEST(VaultTest, ASetNamesOneToken) {
+  const uint64_t issued = AccountIds::ID_FIRST_ISSUED;
+  Scene s;
+  ASSERT_EQ(s.makeSeries(), "");
+  // Plants the series as of `token`: its terms, and the hash its vault and bond name.
+  auto plantSeries = [&s](uint64_t token) {
+    s.seriesTerms.tokenId = token;
+    s.w.accounts.at(kSeries).program->terms = s.seriesTerms.encode();
+    s.vaultTerms.seriesTerms = series::termsHash(s.seriesTerms.encode());
+    s.bondTerms.seriesTerms = s.vaultTerms.seriesTerms;
+  };
+
+  // The vault: of its series' token, and of a taken one.
+  s.vaultTerms.tokenId = issued;
+  EXPECT_TRUE(has(s.makeVault(), "is of another token than the vault"));
+  plantSeries(issued);
+  EXPECT_TRUE(has(s.makeVault(), "token is not taken under the rules in force"));
+  s.vaultTerms.tokenId = 0;
+  EXPECT_TRUE(has(s.makeVault(), "is of another token than the vault"));
+  plantSeries(0);
+  ASSERT_EQ(s.makeVault(), "");
+
+  // The bond: of its vault's token and its series', and of a taken one.
+  s.bondTerms.tokenId = issued;
+  EXPECT_TRUE(has(s.makeBond(), "Vault " + std::to_string(kVault) + " is of another token than the bond"));
+  vault::Terms issuedVault = s.vaultTerms;
+  issuedVault.tokenId = issued;
+  s.w.accounts.at(kVault).program->terms = issuedVault.encode();
+  EXPECT_TRUE(has(s.makeBond(), "Series " + std::to_string(kSeries) + " is of another token than the bond"));
+  plantSeries(issued);
+  EXPECT_TRUE(has(s.makeBond(), "token is not taken under the rules in force"));
+  plantSeries(0);
+  s.w.accounts.at(kVault).program->terms = s.vaultTerms.encode();
+  s.bondTerms.tokenId = 0;
+  ASSERT_EQ(s.makeBond(), "");
+
+  // A distribution a program account makes is in its maker's token; one a signer makes names its own.
+  distribution::Terms pot;
+  pot.root = std::string(32, 'r');
+  pot.total = 10;
+  pot.pot = 5;
+  auto makeDistribution = [&s, &pot](uint64_t creator, bool creatorIsSigner) {
+    const NewAccount account{BuiltIn::DISTRIBUTION, pot.encode(), AccountIds::ID_RECYCLE, pot.capacityNeeded(), 5, 5};
+    auto done = distribution::Program().checkCreate(Creation{account,
+                                                             kStranger + 50,
+                                                             creator,
+                                                             creatorIsSigner,
+                                                             s.w.now,
+                                                             s.w.network,
+                                                             [&s](uint64_t id) -> Roe<AccountView> {
+                                                               AccountView view;
+                                                               view.program = std::make_shared<const ProgramAccount>(
+                                                                   *s.w.accounts.at(id).program);
+                                                               return view;
+                                                             },
+                                                             {}});
+    return done ? std::string() : done.error().message;
+  };
+  EXPECT_EQ(makeDistribution(kBond, false), "");
+  EXPECT_EQ(makeDistribution(kVault, false), "");
+  pot.tokenId = issued;
+  EXPECT_TRUE(has(makeDistribution(kBond, false), "in its maker's token"));
+  EXPECT_TRUE(has(makeDistribution(kVault, false), "in its maker's token"));
+  s.w.accounts.at(kVault).program->terms = issuedVault.encode();
+  EXPECT_TRUE(has(makeDistribution(kVault, false), "token is not taken under the rules in force"));
+  EXPECT_TRUE(has(makeDistribution(kOwner, true), "token is not taken under the rules in force"))
+      << "a signer's names its own";
+  pot.tokenId = 0;
+  EXPECT_TRUE(has(makeDistribution(kVault, false), "in its maker's token"));
 }
 
 TEST(VaultTest, ABondWithAVaultSlashesForEverythingIntoDistributions) {
@@ -323,7 +448,7 @@ TEST(VaultTest, ASlashKeepsTheRentThroughSettleFromTheStake) {
   // Kept: 3 for the bond, 2 for the vault; the share is 10 % of the rest, 9 995.
   EXPECT_EQ(s.w.balance(kStranger), 100'000 + 999);
   EXPECT_EQ(s.w.balance(kVault), 3);
-  EXPECT_EQ(s.w.state(kBond).held, kStake - 5 - 999);
+  EXPECT_EQ(s.w.state(kBond).nativeHeld(), kStake - 5 - 999);
   EXPECT_EQ(s.w.balance(kBond), static_cast<int64_t>(kStake - 2 - 999)) << "its own rent stays in it, above held";
 }
 
@@ -382,7 +507,7 @@ TEST(VaultTest, ADepositIsRecordedAndHeldOnceTheBondIsThere) {
   EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 49), "at least 50"));
   s.w.now.slot = 60;
   ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_DEPOSIT, depositArgs('a'), 100), "");
-  EXPECT_EQ(s.w.state(kVault).held, 100u);
+  EXPECT_EQ(s.w.state(kVault).nativeHeld(), 100u);
   EXPECT_EQ(s.w.balance(kVault), static_cast<int64_t>(kRent + 100));
   EXPECT_EQ(s.w.balance(kStranger), 100'000 - 100);
   const vault::Terms t = s.vaultTerms;
@@ -634,7 +759,7 @@ TEST(VaultTest, APayoutIsPaidOnceItsCommitmentStoodTheCheckWindow) {
   ASSERT_EQ(s.commitUntil(1'651, {s.leaf(p.authorization)}), "");
   ASSERT_EQ(s.pay(0), "");
   EXPECT_EQ(s.w.balance(kDest), 250);
-  EXPECT_EQ(s.w.state(kVault).held, 750u);
+  EXPECT_EQ(s.w.state(kVault).nativeHeld(), 750u);
   EXPECT_EQ(s.payout(0).status, vault::PayoutStatus::Paid);
   EXPECT_TRUE(has(s.pay(0), "not owed"));
   EXPECT_TRUE(has(s.pay(1), "not kept"));
@@ -790,10 +915,10 @@ TEST(VaultTest, ASettlementDrainsTheVaultIntoTheDistributions) {
   const vault::State st = s.vaultState();
   EXPECT_EQ(st.phase, vault::Phase::Drained);
   EXPECT_EQ(st.refundFrom, 1u);
-  EXPECT_EQ(s.w.state(kVault).held, 750u);
+  EXPECT_EQ(s.w.state(kVault).nativeHeld(), 750u);
   EXPECT_EQ(s.payout(0).status, vault::PayoutStatus::Owed);
   EXPECT_EQ(s.payout(1).status, vault::PayoutStatus::Cancelled);
-  EXPECT_GE(s.w.state(kShare).held, 750u);
+  EXPECT_GE(s.w.state(kShare).nativeHeld(), 750u);
 
   // After the drain nothing reads the series.
   s.w.accounts.erase(kSeries);
@@ -804,7 +929,7 @@ TEST(VaultTest, ASettlementDrainsTheVaultIntoTheDistributions) {
   ASSERT_EQ(s.w.call(kOwner, kVault, vault::M_REFUND, refundArgs(1)), "");
   EXPECT_EQ(s.w.balance(kStranger), before + 500) << "its sender's, whoever asks";
   EXPECT_TRUE(has(s.w.call(kStranger, kVault, vault::M_REFUND, refundArgs(1)), "nothing left"));
-  EXPECT_EQ(s.w.state(kVault).held, 0u);
+  EXPECT_EQ(s.w.state(kVault).nativeHeld(), 0u);
 }
 
 TEST(VaultTest, ACloseAfterTheFinalCommitmentDistributesItself) {
@@ -825,8 +950,9 @@ TEST(VaultTest, ACloseAfterTheFinalCommitmentDistributesItself) {
   s.w.newIds = {kShare};
   ASSERT_EQ(s.w.call(kStranger, kVault, vault::M_CLOSE, bond::Settlement{}.encode()), "");
   EXPECT_EQ(s.vaultState().phase, vault::Phase::Closed);
-  EXPECT_EQ(s.w.state(kVault).held, 250u) << "the payout it owes";
-  EXPECT_EQ(s.w.state(kShare).held + s.w.state(kVault).held + s.w.balance(AccountIds::ID_RECYCLE), 1000u - 3)
+  EXPECT_EQ(s.w.state(kVault).nativeHeld(), 250u) << "the payout it owes";
+  EXPECT_EQ(s.w.state(kShare).nativeHeld() + s.w.state(kVault).nativeHeld() + s.w.balance(AccountIds::ID_RECYCLE),
+            1000u - 3)
       << "the rest to the distribution over the final tree, less its rent";
   ASSERT_EQ(s.pay(0), "");
   EXPECT_EQ(s.w.balance(kDest), 250);

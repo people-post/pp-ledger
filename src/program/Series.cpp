@@ -72,6 +72,7 @@ ResultOrError<Kept, RoeErrorBase> Kept::decode(std::string_view bytes) {
 std::string Terms::encode() const {
   Writer out;
   out.u8(VERSION)
+      .u64(tokenId)
       .u64(owner)
       .u64(startSlot)
       .u64(periodSlots)
@@ -91,6 +92,7 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
     return RoeErrorBase("A series' terms are of another version: update needed");
   }
   Terms t;
+  t.tokenId = in.u64();
   t.owner = in.u64();
   t.startSlot = in.u64();
   t.periodSlots = in.u64();
@@ -103,6 +105,9 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
   t.vault = in.u64();
   if (!in.done()) {
     return RoeErrorBase("A series' terms do not read");
+  }
+  if (!isTokenId(t.tokenId)) {
+    return RoeErrorBase("A series' terms name no token: " + std::to_string(t.tokenId));
   }
   return t;
 }
@@ -318,7 +323,15 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
   if (creation.account.capacity < t.capacityNeeded()) {
     return refused("A series needs a capacity of " + std::to_string(t.capacityNeeded()) + " bytes");
   }
+  if (!tokenTaken(t.tokenId)) {
+    return refused("A series' token is not taken under the rules in force: " + std::to_string(t.tokenId));
+  }
   return {};
+}
+
+std::optional<uint64_t> Program::tokenOf(std::string_view terms) const {
+  auto decoded = Terms::decode(terms);
+  return decoded ? std::optional<uint64_t>(decoded.value().tokenId) : std::nullopt;
 }
 
 Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) const {
@@ -419,7 +432,7 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     if (!bondState || bondState.value().status != bond::Status::Open) {
       return refused("The series' bond " + std::to_string(t.bond) + " was slashed: the series commits no more");
     }
-    held = bond.value().program->held;
+    held = bond.value().program->nativeHeld();
     checkWindow = bondTerms.value().checkWindowSlots;
     releaseDelay = bondTerms.value().releaseDelaySlots;
   }
@@ -460,7 +473,7 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
     // The vault is its cover: the money behind its total is held there, less the payouts it owes, whose
     // debits are already out of the tree or whose deposits are going back (§ 9.6).
     const uint64_t owed = vault::owed(vaultAccount, vaultTerms.value(), vaultState.value());
-    const uint64_t backing = vaultAccount.held > owed ? vaultAccount.held - owed : 0;
+    const uint64_t backing = vaultAccount.nativeHeld() > owed ? vaultAccount.nativeHeld() - owed : 0;
     if (c.total > backing) {
       return refused("A total of " + std::to_string(c.total) + " passes the " + std::to_string(backing) +
                      " the vault holds for it");
@@ -503,7 +516,7 @@ Roe<void> Program::commit(Host& host, std::string_view args) const {
       return self.error();
     }
     const ProgramAccount& own = host.state();
-    auto rent = host.rentOf(NewAccount{own.program, own.terms, own.onEnd, own.capacity, 0, own.held});
+    auto rent = host.rentOf(NewAccount{own.program, own.terms, own.onEnd, own.capacity, 0, own.nativeHeld()});
     if (!rent) {
       return rent.error();
     }
@@ -559,7 +572,7 @@ uint64_t rentBalanceOf(const AccountView& account) {
     return 0;
   }
   const uint64_t native = static_cast<uint64_t>(it->second);
-  const uint64_t held = account.program ? account.program->held : 0;
+  const uint64_t held = account.program ? account.program->nativeHeld() : 0;
   return native > held ? native - held : 0;
 }
 
@@ -591,7 +604,7 @@ Roe<void> checkAccountRentThrough(std::string_view who, const Roe<AccountView>& 
     return refused(std::string(who) + " is not there");
   }
   const ProgramAccount& p = *account.value().program;
-  auto rent = rentOf(NewAccount{p.program, p.terms, p.onEnd, p.capacity, 0, p.held});
+  auto rent = rentOf(NewAccount{p.program, p.terms, p.onEnd, p.capacity, 0, p.nativeHeld()});
   if (!rent) {
     return rent.error();
   }

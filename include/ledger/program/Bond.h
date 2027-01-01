@@ -67,10 +67,16 @@ enum class Fault : uint8_t {
 
 /** Set at creation, never changed. */
 struct Terms {
-  constexpr static uint8_t VERSION = 1;
+  constexpr static uint8_t VERSION = 2;
   constexpr static size_t MAX_KEYS = 8;
   /** Every fault: `faults` is a bit per `Fault`, bit `n - 1` for fault `n`. */
   constexpr static uint8_t ALL_FAULTS = 0x07;
+
+  /**
+   * The token every amount inside the instance is in (PG052): the native token (0) or an issued token's id. The
+   * rules in force take the native token only (`tokenTaken`); an instance it links to names the same token.
+   */
+  uint64_t tokenId{0};
 
   uint64_t owner{0};
   /** The series it answers for, which names it back. */
@@ -226,10 +232,10 @@ struct OpenedLeaf {
 /**
  * `rest`, which the running account has above its `held`, into distributions over `good` (§ 9.3, PG016),
  * each given `rentPeriods` of rent first; split at the shard level by `shards` for a deep tree. Too little
- * for the rents: all of it to the recycle account.
+ * for the rents: all of it to the recycle account. Each distribution is in `tokenId`, its maker's (PG052).
  */
 Roe<void> distribute(Host& host, uint32_t rentPeriods, const series::Kept& good, const std::vector<Node>& shards,
-                     uint64_t rest);
+                     uint64_t rest, uint64_t tokenId);
 
 /** An owned leaf, opened, in the commitment the series keeps for its period (its key, its path). */
 Roe<void> checkOpened(const series::State& state, const OpenedLeaf& leaf);
@@ -284,6 +290,7 @@ struct Settlement {
 class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
+  std::optional<uint64_t> tokenOf(std::string_view terms) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
   std::string defaultParams() const override;
   Roe<void> checkParams(std::string_view params) const override;

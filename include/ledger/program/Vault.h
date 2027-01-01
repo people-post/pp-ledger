@@ -45,9 +45,15 @@ struct Params {
 
 /** Set at creation, never changed. */
 struct Terms {
-  constexpr static uint8_t VERSION = 1;
+  constexpr static uint8_t VERSION = 2;
   /** Each ring a storage value: 2^20 records at most, whatever the network's size limit allows. */
   constexpr static uint32_t MAX_KEPT = uint32_t{1} << 20;
+
+  /**
+   * The token every amount inside the instance is in (PG052): the native token (0) or an issued token's id. The
+   * rules in force take the native token only (`tokenTaken`); an instance it links to names the same token.
+   */
+  uint64_t tokenId{0};
 
   /** The series' owner, who makes it. */
   uint64_t owner{0};
@@ -299,6 +305,7 @@ ResultOrError<uint64_t, RoeErrorBase> dueBefore(const ProgramAccount& account, c
 class Program final : public program::Program {
 public:
   Roe<void> checkCreate(const Creation& creation) const override;
+  std::optional<uint64_t> tokenOf(std::string_view terms) const override;
   Roe<void> call(Host& host, uint16_t method, std::string_view args) const override;
   Lines describeCall(uint16_t method, std::string_view args, const AmountText& amount) const override;
   std::string defaultParams() const override;

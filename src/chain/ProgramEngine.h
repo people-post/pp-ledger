@@ -83,6 +83,14 @@ struct CallOutput {
   uint64_t charges{0};
 };
 
+/**
+ * What a create or a call pays in (PG052): in the token of the instance, the one program `programId` reads from
+ * `terms`, and in the native token for rent and a challenge's deposit; only in tokens the rules in force take
+ * (`tokenTaken`). With `held` (a create): it holds only the instance's token, no more than it pays in.
+ */
+chain_tx::Roe<void> checkPayment(const Scope& scope, uint64_t programId, std::string_view terms,
+                                 const TokenAmounts& amounts, const TokenAmounts* held);
+
 /** Runs the call on `scope.bank`. On an error the buffer is left part-changed: the caller rolls back. */
 chain_tx::Roe<CallOutput> runCall(const Scope& scope, const CallInput& call);
 

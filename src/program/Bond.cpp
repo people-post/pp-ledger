@@ -223,7 +223,7 @@ Roe<RentKept> rentToSettle(Host& host, const Terms& t, const State& state) {
   // What `account` still needs through `until`, past what it has above `held`.
   auto short_ = [&](const AccountView& view) -> Roe<uint64_t> {
     const ProgramAccount& p = *view.program;
-    auto rent = host.rentOf(NewAccount{p.program, p.terms, p.onEnd, p.capacity, 0, p.held});
+    auto rent = host.rentOf(NewAccount{p.program, p.terms, p.onEnd, p.capacity, 0, p.nativeHeld()});
     if (!rent) {
       return rent.error();
     }
@@ -231,7 +231,7 @@ Roe<RentKept> rentToSettle(Host& host, const Terms& t, const State& state) {
     const uint64_t has = series::rentBalanceOf(view);
     return needed > has ? needed - has : 0;
   };
-  const uint64_t stake = host.state().held;
+  const uint64_t stake = host.state().nativeHeld();
   RentKept kept;
   auto self = host.readAccount(host.self());
   if (!self) {
@@ -285,7 +285,7 @@ Roe<void> countTimely(Host& host, const Terms& t, uint64_t period, bool opened) 
  * as are what rounding leaves and, through their `onEnd`, what holders leave unclaimed (PG029).
  */
 Roe<void> distribute(Host& host, uint32_t rentPeriods, const series::Kept& good, const std::vector<Node>& shards,
-                     uint64_t rest) {
+                     uint64_t rest, uint64_t tokenId) {
   auto shardParams = paramsOf<distribution::Params>(host.network(), BuiltIn::DISTRIBUTION);
   if (!shardParams) {
     return shardParams.error();
@@ -337,7 +337,10 @@ Roe<void> distribute(Host& host, uint32_t rentPeriods, const series::Kept& good,
       continue; // padding, or statements only: nothing to claim
     }
     Shard shard;
-    shard.terms = distribution::Terms{node.hash, node.sum, depth, 0};
+    shard.terms.tokenId = tokenId;
+    shard.terms.root = node.hash;
+    shard.terms.total = node.sum;
+    shard.terms.depth = depth;
     shard.account.program = BuiltIn::DISTRIBUTION;
     shard.account.terms = shard.terms.encode();
     shard.account.onEnd = AccountIds::ID_RECYCLE;
@@ -397,7 +400,7 @@ Roe<void> checkOpened(const series::State& state, const OpenedLeaf& l) {
 
 std::string Terms::encode() const {
   Writer out;
-  out.u8(VERSION).u64(owner).u64(series).u8(static_cast<uint8_t>(keys.size()));
+  out.u8(VERSION).u64(tokenId).u64(owner).u64(series).u8(static_cast<uint8_t>(keys.size()));
   for (const std::string& key : keys) {
     out.lenBytes(key);
   }
@@ -412,6 +415,7 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
     return RoeErrorBase("A bond's terms are of another version: update needed");
   }
   Terms t;
+  t.tokenId = in.u64();
   t.owner = in.u64();
   t.series = in.u64();
   const uint8_t count = in.u8();
@@ -432,6 +436,9 @@ ResultOrError<Terms, RoeErrorBase> Terms::decode(std::string_view bytes) {
   t.timelyPeriods = in.u32();
   if (!in.done()) {
     return RoeErrorBase("A bond's terms do not read");
+  }
+  if (!isTokenId(t.tokenId)) {
+    return RoeErrorBase("A bond's terms name no token: " + std::to_string(t.tokenId));
   }
   for (const std::string& key : t.keys) {
     if (key.size() != utl::kMlDsaPublicKeyBytes) {
@@ -864,6 +871,16 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
     if (t.faults != Terms::ALL_FAULTS || t.payTo != 0) {
       return refused("A bond with a vault is slashed for all three faults and pays its rest into distributions");
     }
+    if (vaultTerms.value().tokenId != t.tokenId) {
+      return refused("Vault " + std::to_string(t.vault) + " is of another token than the bond");
+    }
+  }
+  // One token per set (PG052): the stake, a slash and the late fee are in the series' token.
+  if (series.value().terms.tokenId != t.tokenId) {
+    return refused("Series " + std::to_string(t.series) + " is of another token than the bond");
+  }
+  if (!tokenTaken(t.tokenId)) {
+    return refused("A bond's token is not taken under the rules in force: " + std::to_string(t.tokenId));
   }
   if (t.payTo >= AccountIds::ID_LIMIT) {
     return refused("A bond pays the rest to an account, or to distributions (0)");
@@ -936,6 +953,11 @@ Roe<void> Program::checkCreate(const Creation& creation) const {
                                            net);
   }
   return {};
+}
+
+std::optional<uint64_t> Program::tokenOf(std::string_view terms) const {
+  auto decoded = Terms::decode(terms);
+  return decoded ? std::optional<uint64_t>(decoded.value().tokenId) : std::nullopt;
 }
 
 Roe<void> Program::call(Host& host, uint16_t method, std::string_view args) const {
@@ -1071,7 +1093,7 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
       return kept.error();
     }
     rent = kept.value();
-    share = mulDiv(account.held - rent.total(), t.proverShare, kPartsPerWhole, false).value_or(0);
+    share = mulDiv(account.nativeHeld() - rent.total(), t.proverShare, kPartsPerWhole, false).value_or(0);
   }
   if (auto wrote = writeState(host, state); !wrote) {
     return wrote;
@@ -1079,7 +1101,7 @@ Roe<void> Program::slash(Host& host, std::string_view args) const {
   if (share == 0 && rent.total() == 0) {
     return {};
   }
-  if (auto kept = host.setHeld(account.held - rent.total() - share); !kept) {
+  if (auto kept = host.setHeld(account.nativeHeld() - rent.total() - share); !kept) {
     return kept;
   }
   if (rent.vault > 0) {
@@ -1129,7 +1151,7 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
   } else {
     good = newest;
   }
-  uint64_t rest = account.held;
+  uint64_t rest = account.nativeHeld();
   state.status = Status::Settled;
   if (auto wrote = writeState(host, state); !wrote) {
     return wrote;
@@ -1178,7 +1200,7 @@ Roe<void> Program::settle(Host& host, std::string_view args) const {
   if (!good || good->total == 0) {
     return host.transfer(AccountIds::ID_RECYCLE, kNative, rest); // no tree to pay against
   }
-  return distribute(host, t.rentPeriods, *good, decoded.value().shards, rest);
+  return distribute(host, t.rentPeriods, *good, decoded.value().shards, rest, t.tokenId);
 }
 
 Roe<void> Program::release(Host& host) const {
@@ -1666,7 +1688,7 @@ Lines Program::describeState(const ProgramAccount& account, const AmountText& am
   Lines lines = {{"Status", status},
                  {"Challenges open", std::to_string(st.openChallenges)},
                  {"Timely challenges open", std::to_string(st.openTimely)},
-                 {"Stake held", amount(account.held, kNative)}};
+                 {"Stake held", amount(account.nativeHeld(), kNative)}};
   if (st.badPeriod) {
     lines.emplace_back("Earliest period left unanswered", std::to_string(*st.badPeriod));
     lines.emplace_back("Last good commitment",

@@ -567,8 +567,15 @@ int ProgramCommands::run(pp::ledger::Client* client) {
     std::cout << "Account " << account_ << ": program " << a.program.program
               << (program ? ", " + program->name() : std::string(" (not one this tool knows)")) << "\n"
               << "  Balance: " << (it == a.user.wallet.mBalances.end() ? 0 : it->second) << ", of it held "
-              << a.program.held << "\n"
-              << "  If it ends, its balances go to: " << a.program.onEnd << "\n"
+              << a.program.nativeHeld() << "\n";
+    for (const auto& [tokenId, held] : a.program.held) {
+      if (tokenId != 0) {
+        const auto balance = a.user.wallet.mBalances.find(tokenId);
+        std::cout << "  Token " << tokenId << ": " << (balance == a.user.wallet.mBalances.end() ? 0 : balance->second)
+                  << ", of it held " << held << "\n";
+      }
+    }
+    std::cout << "  If it ends, its balances go to: " << a.program.onEnd << "\n"
               << "  Capacity: " << a.program.capacity << " bytes, " << a.program.stateBytes() << " used\n";
     if (program) {
       std::cout << "Terms:\n";
@@ -915,7 +922,8 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
   };
   auto call = [&](uint64_t account, uint64_t program, uint16_t method, const std::string& args, uint64_t value,
                   const std::vector<uint64_t>& newIds) {
-    built = op::programCall(common, account, program, method, args, value, newIds, send.fee);
+    built = op::programCall(common, account, program, method, args, pp::ledger::token_amounts::nativeOnly(value),
+                            newIds, send.fee);
   };
   const uint64_t newId = newId_ != 0 ? newId_ : randomUserId();
 
@@ -944,7 +952,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     spec.program = prog::BuiltIn::SERIES;
     spec.terms = t.encode();
     spec.capacity = t.capacityNeeded();
-    spec.amount = amount_;
+    spec.amounts = pp::ledger::token_amounts::nativeOnly(amount_);
     create(spec);
   } else if (&send == &seriesCommit_) {
     auto tree = readTree(treeFile_);
@@ -1042,7 +1050,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     spec.program = prog::BuiltIn::BOND;
     spec.terms = t.encode();
     spec.capacity = prog::bond::capacityNeeded(t);
-    spec.held = stake_;
+    spec.held = pp::ledger::token_amounts::nativeOnly(stake_);
     uint64_t rent = amount_;
     if (rent == 0) {
       // Its rent comes from what it holds above its stake: run out, and it ends into the recycle account (PG029).
@@ -1052,7 +1060,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       }
       rent = 4 * period.value();
     }
-    spec.amount = stake_ + rent;
+    spec.amounts = pp::ledger::token_amounts::nativeOnly(stake_ + rent);
     create(spec);
   } else if (&send == &bondRelease_) {
     call(bond_, prog::BuiltIn::BOND, prog::bond::M_RELEASE, "", 0, {});
@@ -1455,7 +1463,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
     spec.program = prog::BuiltIn::DISTRIBUTION;
     spec.terms = t.encode();
     spec.capacity = t.capacityNeeded();
-    spec.held = pot_;
+    spec.held = pp::ledger::token_amounts::nativeOnly(pot_);
     uint64_t rent = amount_;
     if (rent == 0) {
       auto period = rentOf(config, spec);
@@ -1464,7 +1472,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       }
       rent = 4 * period.value();
     }
-    spec.amount = pot_ + rent;
+    spec.amounts = pp::ledger::token_amounts::nativeOnly(pot_ + rent);
     create(spec);
   } else if (&send == &claim_) {
     auto tree = readTree(treeFile_);
@@ -1583,7 +1591,7 @@ int ProgramCommands::runSend(const Send& send, pp::ledger::Client& client) {
       }
       rent = 4 * period.value();
     }
-    spec.amount = rent;
+    spec.amounts = pp::ledger::token_amounts::nativeOnly(rent);
     create(spec);
   } else if (&send == &vaultDeposit_) {
     auto reference = referenceArg(reference_, payeeFor_, refNonce_);

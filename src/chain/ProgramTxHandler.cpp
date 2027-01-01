@@ -224,20 +224,25 @@ chain_tx::Roe<void> ProgramCreateTxHandler::apply(const Ledger::TxProgramCreate&
       return added.error();
     }
     return chain_tx::applyTransferToHeldAccounts(bank, tx.fromWalletId, tx.toWalletId, AccountBuffer::ID_GENESIS,
-                                                 tx.amount, tx.fee);
+                                                 token_amounts::native(tx.amounts), tx.fee);
   }
 
+  const uint64_t amount = token_amounts::native(tx.amounts);
   program::NewAccount request;
   request.program = tx.program;
   request.terms = tx.meta;
   request.onEnd = tx.onEnd;
   request.capacity = tx.capacity;
-  request.amount = tx.amount;
-  request.held = tx.held;
+  request.amount = amount;
+  request.held = token_amounts::native(tx.held);
   auto account = program::checkNewAccount(scope, request, tx.toWalletId, tx.fromWalletId, /*creatorIsSigner=*/true,
                                           [&scope](uint64_t id) { return program::readAccountIn(scope, id, nullptr); });
   if (!account) {
     return account.error();
+  }
+  // What it pays in and holds, by token (PG052): the instance's token and native, taken under the rules in force.
+  if (auto paid = program::checkPayment(scope, tx.program, tx.meta, tx.amounts, &tx.held); !paid) {
+    return paid;
   }
   auto minimum = program::newAccountCharge(scope.config, account.value());
   if (!minimum) {
@@ -247,14 +252,14 @@ chain_tx::Roe<void> ProgramCreateTxHandler::apply(const Ledger::TxProgramCreate&
     return chain_tx::TxError(chain_err::E_TX_FEE, "Program account creation fee below minimum " +
                                                       std::to_string(minimum.value()) + ": " + std::to_string(tx.fee));
   }
-  if (auto funds = bank.verifySpendingPower(tx.fromWalletId, AccountBuffer::ID_GENESIS, tx.amount, tx.fee); !funds) {
+  if (auto funds = bank.verifySpendingPower(tx.fromWalletId, AccountBuffer::ID_GENESIS, amount, tx.fee); !funds) {
     return chain_tx::TxError(chain_err::E_ACCOUNT_BALANCE,
                              "Source account must have sufficient balance: " + funds.error().message);
   }
   if (auto added = program::addNewAccount(scope, tx.toWalletId, account.value()); !added) {
     return added.error();
   }
-  if (auto paid = bank.transferBalance(tx.fromWalletId, tx.toWalletId, AccountBuffer::ID_GENESIS, tx.amount, tx.fee);
+  if (auto paid = bank.transferBalance(tx.fromWalletId, tx.toWalletId, AccountBuffer::ID_GENESIS, amount, tx.fee);
       !paid) {
     return chain_tx::TxError(chain_err::E_TX_TRANSFER, "Failed to transfer balance: " + paid.error().message);
   }
@@ -401,8 +406,20 @@ chain_tx::Roe<Ledger::TxProgramCall> ProgramCallTxHandler::run(const Ledger::TxP
     }
   }
 
-  auto output = program::runCall(
-      scope, program::CallInput{tx.fromWalletId, tx.toWalletId, tx.method, tx.meta, tx.amount, tx.newAccountIds});
+  // What it pays in (PG052): the called account's token and native, taken under the rules in force.
+  if (!tx.amounts.empty()) {
+    auto called = program::readAccountIn(scope, tx.toWalletId, nullptr);
+    if (!called || !called.value().program) {
+      return chain_tx::TxError(chain_err::E_TX_VALIDATION,
+                               "A call pays only a program account: " + std::to_string(tx.toWalletId));
+    }
+    const ProgramAccount& account = *called.value().program;
+    if (auto paid = program::checkPayment(scope, account.program, account.terms, tx.amounts, nullptr); !paid) {
+      return paid.error();
+    }
+  }
+  auto output = program::runCall(scope, program::CallInput{tx.fromWalletId, tx.toWalletId, tx.method, tx.meta,
+                                                           token_amounts::native(tx.amounts), tx.newAccountIds});
   if (!output) {
     return output.error();
   }

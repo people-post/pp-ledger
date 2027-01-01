@@ -55,8 +55,8 @@ Amended, Hongwei, 2026-12-13: time to react before a slash.
 
 ## Tokens other than the native one (PG052)
 
-Design only: nothing here is built yet, and [PROGRAMS.md](../../docs/contracts/PROGRAMS.md) and
-[WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md) change with the build. Decided by Hongwei, 2026-12-31: one token per
+Step 1 (the formats, [Two steps](#two-steps)) is built, and [PROGRAMS.md](../../docs/contracts/PROGRAMS.md) and
+[WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md) state it; step 2 is design only. Decided by Hongwei, 2026-12-31: one token per
 program instance; the account's `held` and a call's `amount` as maps (candidate B below); programs are on no network,
 so the new forms replace the old ones with no second version.
 
@@ -104,8 +104,13 @@ every amount inside the instance is in that token. A holder of several tokens ru
   new: a bond counts for it only when it names the series back (PG045), and that bond's creation checked the token. The
   challenge names no token: it holds its native deposit, and what a slash pays out of the bond is in the bond's token.
   So cover compares one unit, and a settlement pays in the token its tree counts.
-- **A call pays an instance only in its token.** A call whose `amounts` name any other token is refused; the fee is
-  apart from `amounts`, native as for every record.
+- **A create or a call pays an instance in its token and in the native token, no other.** A create or a call whose
+  `amounts` name a third token is refused. In an instance of another token the native entry pays only rent and the
+  challenge's deposit: the instance's own rent at its create (what a bond or a vault is made with above its stake pays
+  its windows, PG046), and the deposit and rent of the challenge a bond's `challenge` call makes. It is never a stake,
+  a vault deposit, cover, the late fee, a slash or a payout, and such an instance's `held` has no native entry. After
+  the create, the instance's own rent comes only by a plain transfer to it. The fee is apart from `amounts`, native as
+  for every record.
 - Both rules are written and tested in step 1, where they can't fail (only the native token is taken), so that step 2
   only lifts a refusal (condition (2) below).
 - The challenge keeps a native deposit (below).
@@ -122,6 +127,12 @@ The two steps hold when (1) every token field step 2 needs is in step 1's bytes,
 refusal and adds behaviour that changes no result for a native instance, and (3) if a network has switched programs on
 by then, step 2 ships as RL006 says: the four built-in programs are library code, so step 2's new money paths are then
 a consensus change, through an epoch like any rule.
+
+**Step 2 states, before it is built, where native rent comes from when the stake is of another token.** Two paths
+pay native rent out of a bond's stake today: at a slash, the bond's and its vault's rent through `settle`
+(`rentToSettle`), and at `settle` or a vault's `close`, each distribution's rent for its window before its pot
+(`distribute`). For a bond of another token the stake cannot pay them; the bond's native balance above its native
+`held` is the candidate.
 
 **This holds no switch-on that wasn't held already.** RL014 switches programs on only once "the program phases are
 finished and their formats settled"; step 1 is part of settling them. As read: pp-devnet-1's config in force has
@@ -161,9 +172,10 @@ record, not a new one.
   or format change). Tried at 0 entries (an account holding nothing for others, a call paying nothing), 1, 16 and 17.
 - **Rent.** Today rent is the size fee on 52 + `terms` + `capacity` bytes, `held` a fixed 8 of the 52. Under B the 52
   stays: its 8 bytes are the native entry's place, and each further entry counts 16 bytes (token and amount) inside
-  `capacity`, as storage does. So a native instance's rent is the same in step 1 and after step 2 (condition (2)). In step 2, an effect that
-  would give an account a new `held` entry beyond what its `capacity` has room for fails the call, as a storage write
-  past `capacity` does, and nothing of the call is applied: never a dropped entry. Step 1 has no second entry.
+  `capacity`, as storage does. So a native instance's rent is the same in step 1 and after step 2 (condition (2)). In
+  step 2, an effect that would give an account a new `held` entry beyond what its `capacity` has room for fails the
+  call, as a storage write past `capacity` does, and nothing of the call is applied: never a dropped entry. Step 1 has
+  no second entry.
 - **Create.** Per token, `held[t] ≤ amounts[t]`. The fee is native, as for every record, and still covers the new
   account's rent and `newAccountFee`; renewal takes native above `held[native]` alone. A create that pays only an
   issued token has no native for its renewals beyond what its fee covered, as for any account, and is refused when its
@@ -219,9 +231,10 @@ The new token id is tried:
 
 ### Sizes
 
-- **Step 1:** one PR of moderate size: the formats, the refusals, the operation-file kinds and pp-client flags, the
-  WIRE_SCHEMA, OPERATION_FILE and PROGRAMS § 9 text, the token checks between linked instances, known answers and
-  the refusal tests. No money logic.
+- **Step 1:** one PR of moderate size: the formats, the refusals, the operation-file summaries, the WIRE_SCHEMA,
+  OPERATION_FILE and PROGRAMS § 9 text, the token checks between linked instances, known answers and the refusal
+  tests. No money logic. pp-client keeps making native instances: a flag for another token comes with step 2, where
+  one can be made.
 - **Step 2:** about two to three times step 1: the host per token, every money path of the four programs in the
   instance's token (deposit, withdraw, pay, return, refund, drain, close, cover, slash, `lateFee`, distributions,
   claims), tests per program with an issued token, the L1 smoke with one, and an epoch's release if a network has
