@@ -11,9 +11,10 @@ namespace pp::ledger {
 namespace {
 
 /**
- * The attachment's bytes rent counts beside its terms and its state: the tag, the fixed fields, the length
- * prefixes, and the native entry of `held` (8 bytes, the place a native-only `held` took); `held`'s other
- * entries count inside `capacity` (PG052).
+ * The attachment's bytes rent counts beside its terms and its state: the tag, the fixed fields and the length
+ * prefixes, `held`'s count among them (the 8 bytes a native-only `held` took). `held`'s entries other than the
+ * native one count inside `capacity`; the native entry's 16 bytes count nowhere, so a native instance's rent is
+ * as before PG052, and an account holding native is 16 bytes longer than its rent bytes.
  */
 constexpr uint64_t kFixedBytes = 4 + 8 + 8 + 8 + 8 + 8 + 8;
 

@@ -68,7 +68,10 @@ struct ProgramAccount {
 
   /** Bytes the state takes now: `storage`, and `held`'s entries beyond the native one. */
   uint64_t stateBytes() const;
-  /** Bytes the account's rent is charged on: the attachment with its state at `capacity`. */
+  /**
+   * Bytes the account's rent is charged on: the attachment with its state at `capacity`, less the native entry of
+   * `held` (16 bytes) when it has one, which rent never counts (PG052).
+   */
   uint64_t rentBytes() const;
 
   /**

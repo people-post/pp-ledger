@@ -459,7 +459,8 @@ chain_tx::Roe<ProgramAccount> checkNewAccount(const Scope& scope, const NewAccou
   made.onEnd = account.onEnd;
   made.capacity = account.capacity;
   made.held = token_amounts::nativeOnly(account.held);
-  // Its attachment at capacity is within the network's size limit.
+  // Its rent bytes (the attachment at capacity) are within the network's size limit. Holding native, the attachment
+  // is 16 bytes more (`ProgramAccount::rentBytes`), within the room a block keeps beside its largest record.
   if (auto rent = chain_tx::programRentFee(scope.config, made); !rent) {
     return rent.error();
   }

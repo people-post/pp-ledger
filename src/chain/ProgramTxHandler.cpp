@@ -244,7 +244,13 @@ chain_tx::Roe<void> ProgramCreateTxHandler::apply(const Ledger::TxProgramCreate&
   if (auto paid = program::checkPayment(scope, tx.program, tx.meta, tx.amounts, &tx.held); !paid) {
     return paid;
   }
-  auto minimum = program::newAccountCharge(scope.config, account.value());
+  // The account as the record states it, `held` whole: the one a node warming up adds, so the two paths make the
+  // same bytes whatever tokens the rules take.
+  const ProgramAccount made = attachmentOf(tx);
+  if (made.stateBytes() > made.capacity) {
+    return chain_tx::TxError(chain_err::E_TX_VALIDATION, "A program account's held tokens pass its capacity");
+  }
+  auto minimum = program::newAccountCharge(scope.config, made);
   if (!minimum) {
     return minimum.error();
   }
@@ -256,7 +262,7 @@ chain_tx::Roe<void> ProgramCreateTxHandler::apply(const Ledger::TxProgramCreate&
     return chain_tx::TxError(chain_err::E_ACCOUNT_BALANCE,
                              "Source account must have sufficient balance: " + funds.error().message);
   }
-  if (auto added = program::addNewAccount(scope, tx.toWalletId, account.value()); !added) {
+  if (auto added = program::addNewAccount(scope, tx.toWalletId, made); !added) {
     return added.error();
   }
   if (auto paid = bank.transferBalance(tx.fromWalletId, tx.toWalletId, AccountBuffer::ID_GENESIS, amount, tx.fee);

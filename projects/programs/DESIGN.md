@@ -175,7 +175,9 @@ record, not a new one.
   `capacity`, as storage does. So a native instance's rent is the same in step 1 and after step 2 (condition (2)). In
   step 2, an effect that would give an account a new `held` entry beyond what its `capacity` has room for fails the
   call, as a storage write past `capacity` does, and nothing of the call is applied: never a dropped entry. Step 1 has
-  no second entry.
+  no second entry. As built, the 8 bytes hold the map's count and the native entry's 16 bytes count nowhere: rent is
+  as stated, and an account holding native is 16 bytes longer than its rent bytes, which the size limit bounds
+  ([WIRE_SCHEMA](../../docs/contracts/WIRE_SCHEMA.md#programs-records-24-and-25)).
 - **Create.** Per token, `held[t] ≤ amounts[t]`. The fee is native, as for every record, and still covers the new
   account's rent and `newAccountFee`; renewal takes native above `held[native]` alone. A create that pays only an
   issued token has no native for its renewals beyond what its fee covered, as for any account, and is refused when its

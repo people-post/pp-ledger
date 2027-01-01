@@ -156,6 +156,14 @@ differs.
 `lib-v4.1.0` changed the genesis meta in a minor: a genesis written by `lib-v4.0.0` is not read by `lib-v4.1.0` on
 (no network was made on it). From here on a stored or wire format changes only with a library major (`lib-vX.0.0`).
 
+`lib-v8.0.0` is such a major for the program formats only
+([PG052](../../projects/programs/DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps)):
+the program account (tag `0x70670002`), `T_PROGRAM_CREATE` and `T_PROGRAM_CALL` carry amounts and `held` by token,
+and the four programs' terms are version 2. The chain formats above are unchanged (its row is `lib-v4.1.0 on`).
+Programs are on no network, so no chain holds a program record of the old forms. With programs off, a node of this
+major runs beside `lib-v7` nodes once L-SMOKE-MIXED has passed for the pair on the tagged commit (its row in
+[§ Networks and formats](#networks-and-formats)).
+
 ### Networks and formats
 
 Decided by the release owner ([RL014](../../projects/release/DECISIONS.md#rl014--the-testnet-launches-on-the-lib-v4-line-programs-off)):

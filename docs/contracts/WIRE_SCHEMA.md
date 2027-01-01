@@ -646,7 +646,10 @@ version), then `program` (`uint64`), `terms` (bytes), `onEnd` (`uint64` account 
 [PG052](../../projects/programs/DECISIONS.md#pg052--a-program-instance-names-its-token-held-money-and-a-calls-payment-are-maps)),
 `storage` (`map<bytes, bytes>`). Read as exact bytes; the state (16 per `held` entry other than the native token's,
 and 16 + key + value per storage entry) is within `capacity`. Its rent is the size fee on 52 + `terms` + `capacity`
-bytes, whatever the state takes: the native entry takes the 8-byte place `held` had in the first form. That first
+bytes, whatever the state takes, and the network's size limit bounds that count. `held`'s count takes the 8 bytes
+`held` had in the first form; its native entry (16 bytes) is counted in neither, so a native instance's rent is as it
+was, and an account holding native money is 16 bytes longer than its rent bytes. A renewal carries it whole, within
+the room a block keeps beside its largest record (256 KiB). That first
 form (tag `0x70670001`, a native `uint64` `held`) was on no chain: it reads as neither a program attachment nor an
 ordinary one. The account's leaf holds the hash of these bytes
 (`attachmentHash`), which follows every change; a call changes `held` and `storage` in place and does not

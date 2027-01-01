@@ -611,6 +611,13 @@ TEST(ProgramsTest, CreationMakesAnAccountWithNoKeys) {
   EXPECT_EQ(state.nativeHeld(), 40u);
   EXPECT_EQ(state.onEnd, AccountIds::ID_RECYCLE);
   EXPECT_TRUE(state.storage.empty()) << "creation writes no state";
+  ProgramAccount asRecorded; // what a node warming up adds from the record alone
+  asRecorded.program = tx.program;
+  asRecorded.terms = tx.meta;
+  asRecorded.onEnd = tx.onEnd;
+  asRecorded.capacity = tx.capacity;
+  asRecorded.held = tx.held;
+  EXPECT_EQ(state.ltsToString(), asRecorded.ltsToString()) << "the same bytes as the record states";
 
   // What a creation is refused for. Each on a fresh draft, with a fresh id.
   auto refusal = [&](const std::function<void(Ledger::TxProgramCreate&)>& change) {
@@ -1112,6 +1119,75 @@ TEST(ProgramsTest, RecordedEffectsLeaveHeldAccountsAsTheRunDid) {
   notAProgram.held = token_amounts::nativeOnly(1);
   wrong.accounts = {notAProgram};
   EXPECT_FALSE(program::applyEffects(usersOnly, wrong, 8).isOk());
+}
+
+// An account at the network's size limit, its state full and holding native: rent counts the limit exactly, and the
+// attachment is 16 bytes more, the native entry of `held` (PG052). A renewal carries it whole.
+TEST(ProgramsTest, AnAccountAtTheSizeLimitHoldingNativeRenewsWhole) {
+  constexpr uint64_t kLimit = 1000;
+  Net net([](Chain::BlockChainConfig& config) {
+    config.maxCustomMetaSize = kLimit;
+    config.checkpoint.minBlocks = 8; // room to fill its state before renewals come due
+  });
+  net.addUser(kAlice, 1'000'000);
+  Ledger::TxProgramCreate tx = net.creation(kAlice, kP, /*amount=*/10'000, /*held=*/5);
+  tx.capacity = kLimit - 52 - tx.meta.size();
+  tx.fee = 1'000;
+  Ledger::TxProgramCreate over = tx;
+  over.capacity += 1;
+  EXPECT_TRUE(contains(net.refusal(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, over)), "maxCustomMetaSize"));
+  ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CREATE, tx)), "");
+
+  // Its state filled to capacity, in ranged writes: one entry, key "k".
+  const uint64_t value = tx.capacity - ProgramAccount::kEntryOverhead - 1;
+  for (uint64_t offset = 0; offset < value; offset += 310) {
+    Ledger::TxProgramCall put =
+        net.calling(kAlice, kP, M_PUT,
+                    utl::binaryPack(PutArgs{"k", offset, std::string(std::min<uint64_t>(310, value - offset), 'x')}));
+    put.fee = 1'000;
+    ASSERT_EQ(net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, put)), "") << offset;
+  }
+  const ProgramAccount before = net.state(kP);
+  ASSERT_EQ(before.stateBytes(), before.capacity);
+  ASSERT_EQ(before.nativeHeld(), 5u);
+  EXPECT_EQ(before.rentBytes(), kLimit);
+  EXPECT_EQ(before.ltsToString().size(), kLimit + token_amounts::kEntryBytes);
+
+  // Blocks until it is due; its renewal is then taken in full.
+  std::optional<Ledger::Record> renewal;
+  for (int i = 0; i < 24 && !renewal; ++i) {
+    net.clockAt(net.nextSlot());
+    auto due = net.h.producer.collectRenewals(net.nextSlot());
+    ASSERT_TRUE(due.isOk()) << due.error().message;
+    std::optional<Ledger::Record> other;
+    for (const auto& record : due.value()) {
+      if (record.type != Ledger::T_RENEWAL) {
+        continue;
+      }
+      const uint64_t id = unpacked<Ledger::TxRenewal>(record.data).walletId;
+      if (id == kP) {
+        renewal = net.signedByLeader(record);
+      } else if (id != AccountBuffer::ID_GENESIS && id != AccountBuffer::ID_FEE && !other) {
+        other = net.signedByLeader(record);
+      }
+    }
+    if (!renewal) {
+      // Another renewal when one is due (a block then holds renewals only), else a write that changes no byte.
+      Ledger::TxProgramCall same = net.calling(kAlice, kP, M_PUT, utl::binaryPack(PutArgs{"k", 0, "x"}));
+      same.fee = 1'000;
+      ASSERT_EQ(other ? net.commit({*other}) : net.run(net.signedBy(kAlice, Ledger::T_PROGRAM_CALL, same)), "")
+          << "block " << net.tip.block.index + 1;
+    }
+  }
+  ASSERT_TRUE(renewal.has_value()) << "the account came due";
+  const auto renewed = unpacked<Ledger::TxRenewal>(renewal->data);
+  Client::UserAccount carried;
+  ASSERT_TRUE(carried.ltsFromString(renewed.meta));
+  EXPECT_EQ(carried.meta, before.ltsToString()) << "the whole account, 16 bytes past the limit";
+  const int64_t balanceBefore = net.balance(kP);
+  ASSERT_EQ(net.commit({*renewal}), "");
+  EXPECT_EQ(net.state(kP), before);
+  EXPECT_EQ(net.balance(kP), balanceBefore - static_cast<int64_t>(renewed.fee)) << "renewed, not ended";
 }
 
 // Rent comes only from a program account's native balance above `held`; one that cannot pay ends, and
