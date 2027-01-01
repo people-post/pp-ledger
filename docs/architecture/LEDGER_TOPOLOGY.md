@@ -47,7 +47,7 @@ public listen address.
 | **I2** | A gateway returns success on a mutation only if the terminal accepted it on the forwarding path. |
 | **I3** | Every node validates every block and transaction before applying it (relays: the whole chain from genesis, same `Chain` code as the beacon). |
 | **I4** | A participant may pin network identity (`networkAnchor`); a mismatching upstream is rejected. |
-| **I5** | Slot time comes from the terminal's clock (calibrated offset), not the local wall clock. |
+| **I5** | A node's slot time is its own clock, corrected by what its upstream says by at most 15 s ([OT002](https://github.com/people-post/pp-specs/blob/main/programs/outside-time/DECISIONS.md#ot002--a-ledger-nodes-clock-is-its-own)); past that it seals no block, says none is final and answers no time. |
 | **I6** | The miner registry is terminal-owned; gateways forward registration. |
 
 Design rules behind them: one RPC surface with no role-specific forks; a single writer (no
@@ -67,7 +67,7 @@ as a convenience. Promotion after a loss is in design:
 | RPC | Answered by | Success means | Gateway rule |
 |-----|-------------|---------------|--------------|
 | `REGISTER` | Terminal | Miner is in the registry | Write-through |
-| `CALIBRATION` | Terminal; a gateway answers with its own clock + offset to its upstream | Terminal time | Mirror the calibrated clock |
+| `CALIBRATION` | Terminal; a gateway answers with its own clock + offset to its upstream | Terminal time | Mirror the corrected clock; none while past the bound |
 | `STATUS` | Any node | Its own head, checkpoint, epoch; `networkId`, `headHash`, `registryVersion`, the beacon's `signedTip`, the `generationTip`, the current beacon `certificate`, any `equivocation` evidence, a pending `recovery`, the last rewind, the `finalizedHeight` and `finalitySeconds`, the beacon's `signedFinal` and a relay's `finalFault` | Serve local state; the signed tip as heard from upstream; the highest certificate seen ([BEACON_AUTHORITY.md § Certificates out of band](../contracts/BEACON_AUTHORITY.md#certificates-out-of-band)); the evidence the node halts on ([§ Equivocation halt](../contracts/BEACON_AUTHORITY.md#equivocation-halt)); the recovery pending on its chain ([§ Recovery](../contracts/BEACON_AUTHORITY.md#recovery--t_recovery-record-19)); the statement of the final block, checked against the relay's headers ([§ Signed final block](../contracts/BEACON_AUTHORITY.md#signed-final-block)) |
 | `MINER_LIST` | Terminal registry | Ids at `registryVersion` | Forward |
 | `BLOCK_GET` | Any node | Block from local storage | Serve locally |
@@ -231,11 +231,20 @@ the leader's pool is final; out-of-order dependent transactions must be resubmit
 
 ## Time and slots
 
-`CALIBRATION` returns the terminal's time. Relays and miners calibrate at startup through the
-upstream they follow, and again when the beacon generation in force rises (a new beacon may run on
-another host; `clock_calibration`): up to 5 samples, the lowest-RTT one wins (or the first if its
-RTT ≤ 200 ms), kept in milliseconds. A relay answers `CALIBRATION` with its own clock plus that
-offset. Slot, epoch, the seal window and the delivery deadline all use the calibrated clock.
+A node's clock is its own ([OT002](https://github.com/people-post/pp-specs/blob/main/programs/outside-time/DECISIONS.md#ot002--a-ledger-nodes-clock-is-its-own)). `CALIBRATION` returns the terminal's time, and a
+relay's or miner's upstream corrects its clock by at most 15 seconds (`clock_calibration::kMaxCorrection`), the
+least slack the chain allows a block from the future: the correction inside it does the fine work of meeting a slot,
+and the bound is what an upstream's wrong time can move. Relays and miners calibrate at startup through the upstream
+they follow, when the beacon generation in force rises (a new beacon may run on another host), and every minute
+(`kRecheckInterval`, the upstreams' re-rank interval: a clock that drifts or that time sync steps is seen within it):
+up to 5 samples, the lowest-RTT one wins (or the first if its RTT ≤ 200 ms), kept in milliseconds. Slot, epoch, the
+seal window and the delivery deadline all use the corrected clock, and a relay answers `CALIBRATION` with it.
+
+An offset measured past the bound is used only up to it, and while it is, the node seals no block, says no block is
+final (`STATUS` and `TRANSFERS_TO` carry no finalized height; a cut of the chain waits for its operator), answers no
+`CALIBRATION` and gives the reason as its `HEALTH` readiness, until a measurement falls within the bound again. It
+still follows and checks the chain. A beacon has no upstream: its clock is its host's
+([BEACON_AUTHORITY.md § Taking over](../contracts/BEACON_AUTHORITY.md#taking-over)).
 
 ---
 

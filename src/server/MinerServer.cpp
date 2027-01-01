@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <limits>
 #include <vector>
 
 namespace pp::ledger {
@@ -95,7 +96,8 @@ void MinerServer::roleDuties() {
   renewRegistrationPeriodically();
   // Until config is loaded (late joiner waiting for T_CONFIG in synced blocks) only sync; otherwise
   // produce when we lead the slot.
-  if (miner_.isConfigReady() && miner_.isSlotLeader()) {
+  // A clock past its bound seals nothing (OT002; the health readiness says why).
+  if (miner_.isConfigReady() && !clockBeyondBound() && miner_.isSlotLeader()) {
     handleSlotLeaderRole();
   }
 }
@@ -299,6 +301,7 @@ Service::Roe<void> MinerServer::onStart() {
   if (!minerInit) {
     return Service::Error(E_ROLE, "Failed to initialize Miner: " + minerInit.error().message);
   }
+  follower().setClockBeyondBound(clockBeyondBound()); // the chain the init opened
 
   orderRewindIfDue(); // a certificate kept before the node went down
   if (learnUpstreamHints()) {
@@ -559,11 +562,33 @@ void MinerServer::commitProducedBlock(const Ledger::ChainNode& block) {
   log().info << "  Hash: " << block.hash;
 }
 
+int64_t MinerServer::nextIssuedAt(int64_t nowSeconds, int64_t lastIssuedAt) {
+  if (nowSeconds > lastIssuedAt) {
+    return nowSeconds;
+  }
+  return lastIssuedAt == std::numeric_limits<int64_t>::max() ? lastIssuedAt : lastIssuedAt + 1;
+}
+
+int64_t MinerServer::recordedIssuedAt(const std::vector<Client::MinerInfo>& listed, uint64_t minerId,
+                                      int64_t nowSeconds) {
+  const int64_t skew = std::chrono::duration_cast<std::chrono::seconds>(Client::MinerInfo::kMaxIssuedSkew).count();
+  int64_t recorded = 0;
+  for (const auto& miner : listed) {
+    // A stamp further ahead than a node would take is none of ours: above it no registration would pass.
+    if (miner.id == minerId && miner.issuedAt <= nowSeconds + skew) {
+      recorded = std::max(recorded, miner.issuedAt);
+    }
+  }
+  return recorded;
+}
+
 MinerServer::Roe<Client::MinerInfo> MinerServer::signedRegistration(const std::string& networkId) {
   Client::MinerInfo minerInfo;
   minerInfo.id = config_.minerId;
-  minerInfo.issuedAt =
-      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  minerInfo.issuedAt = nextIssuedAt(
+      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(),
+      lastIssuedAt_);
+  lastIssuedAt_ = minerInfo.issuedAt;
   minerInfo.peerId = localPeerId(); // the peer it sends from: the only one a node trusts for it
   const std::string message = minerInfo.signingMessage(networkId);
   // Signed as its blocks are: by its producer key when its account has one in force. Before the
@@ -652,6 +677,16 @@ MinerServer::Roe<Client::BeaconState> MinerServer::connectToBeacon() {
     return Error(E_NETWORK, "Failed to get upstream status: " + status.error().message);
   }
   registrationNetworkId_ = status.value().networkId;
+  // The record the beacon keeps of this miner, if any: the next registration goes above it (a clock
+  // stepped back since the last start is not taken as a replay). Best effort: none is read as none.
+  if (auto listed = client_.fetchMinerList(); listed) {
+    lastIssuedAt_ = std::max(lastIssuedAt_, recordedIssuedAt(listed.value(), config_.minerId,
+                                                             std::chrono::duration_cast<std::chrono::seconds>(
+                                                                 std::chrono::system_clock::now().time_since_epoch())
+                                                                 .count()));
+  } else {
+    log().debug << "Miner list not read at sign-in: " << listed.error().message;
+  }
   auto minerInfo = signedRegistration(registrationNetworkId_);
   if (!minerInfo) {
     return Error(E_CONFIG, minerInfo.error().message);

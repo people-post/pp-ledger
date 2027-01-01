@@ -5,7 +5,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <deque>
+#include <limits>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 using namespace pp;
 using namespace pp::ledger;
@@ -119,4 +123,66 @@ TEST(ClockFollowerTest, EstimatesAgainWhenANewGenerationIsInForce) {
   const size_t asked = upstream.asked;
   follower.maintain();
   EXPECT_EQ(upstream.asked, asked) << "a failure is retried later, not on every loop";
+}
+
+// pp-specs outside-time OT002: an upstream's time corrects this node's clock by at most kMaxCorrection (15 s). At the
+// bound it is used as measured; one past it, on either side, only up to the bound, and the node then says why it
+// mines nothing, says nothing final and answers no time. Every number: 0 and the type's least and most too.
+TEST(ClockBoundTest, AnUpstreamCorrectsTheClockByTheBoundAndNoMore) {
+  EXPECT_EQ(kMaxCorrection, std::chrono::milliseconds(15'000));
+  ClockBound bound;
+  EXPECT_FALSE(bound.beyond()) << "within until a measurement says otherwise";
+  EXPECT_EQ(bound.refusal(), std::nullopt);
+  for (const int64_t within : {int64_t{0}, int64_t{15'000}, int64_t{-15'000}, int64_t{1}, int64_t{-14'999}}) {
+    EXPECT_EQ(bound.take(within), within);
+    EXPECT_FALSE(bound.beyond()) << within;
+    EXPECT_EQ(bound.refusal(), std::nullopt) << within;
+  }
+  struct Past {
+    int64_t measured;
+    int64_t used;
+    const char* said; // upstream = local + offset: negative, this clock is ahead
+  };
+  for (const auto& past :
+       std::vector<Past>{{15'001, 15'000, "15001 ms behind"},
+                         {-15'001, -15'000, "15001 ms ahead of"},
+                         {std::numeric_limits<int64_t>::max(), 15'000, "9223372036854775807 ms behind"},
+                         {std::numeric_limits<int64_t>::min(), -15'000, "9223372036854775808 ms ahead of"}}) {
+    EXPECT_EQ(bound.take(past.measured), past.used) << past.measured;
+    EXPECT_TRUE(bound.beyond()) << past.measured;
+    const auto why = bound.refusal();
+    ASSERT_TRUE(why.has_value()) << past.measured;
+    EXPECT_NE(why->find(std::string("clock is ") + past.said + " its upstream's"), std::string::npos) << *why;
+    EXPECT_NE(why->find("past the 15000 ms an upstream may correct"), std::string::npos) << *why;
+    EXPECT_NE(why->find("seals no block, says none is final and answers no time"), std::string::npos) << *why;
+  }
+  EXPECT_EQ(bound.take(-200), -200) << "a clock set again";
+  EXPECT_FALSE(bound.beyond());
+  EXPECT_EQ(bound.refusal(), std::nullopt);
+}
+
+// OT002: besides at start and on a new generation, the offset is measured again every recheckEvery
+// (kRecheckInterval, the upstreams' re-rank interval), so a clock that drifts or is stepped is seen.
+TEST(ClockFollowerTest, MeasuresAgainAtItsInterval) {
+  EXPECT_EQ(kRecheckInterval, std::chrono::seconds(60));
+  EXPECT_EQ(ClockFollower::Hooks{}.recheckEvery, kRecheckInterval);
+  FakeUpstream upstream;
+  upstream.skewMs = 20'000;
+  std::vector<int64_t> applied;
+  ClockFollower::Hooks hooks;
+  hooks.generation = []() { return uint64_t{1}; };
+  hooks.fetch = upstream.fetch();
+  hooks.apply = [&](int64_t offsetMs) { applied.push_back(offsetMs); };
+  hooks.recheckEvery = std::chrono::milliseconds(200);
+  ClockFollower follower(std::move(hooks));
+  follower.calibratedFor(1);
+
+  follower.maintain();
+  EXPECT_TRUE(applied.empty()) << "just calibrated";
+  std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  follower.maintain();
+  ASSERT_EQ(applied.size(), 1u) << "measured again once the interval passed";
+  EXPECT_LE(std::abs(applied[0] - 20'000), 50) << "as measured: the node bounds it (ClockBound)";
+  follower.maintain();
+  EXPECT_EQ(applied.size(), 1u) << "and not again before the next interval";
 }

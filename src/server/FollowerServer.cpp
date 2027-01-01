@@ -110,9 +110,18 @@ Service::Roe<int64_t> FollowerServer::calibrateTimeToBeacon() {
   return offset;
 }
 
-void FollowerServer::applyTimeOffset(int64_t offsetMs) {
-  timeOffsetToBeaconMs_ = offsetMs;
-  follower().setTimeOffsetMs(offsetMs);
+void FollowerServer::applyTimeOffset(int64_t measuredMs) {
+  const bool wasBeyond = clockBound_.beyond();
+  timeOffsetToBeaconMs_ = clockBound_.take(measuredMs);
+  follower().setTimeOffsetMs(timeOffsetToBeaconMs_);
+  follower().setClockBeyondBound(clockBound_.beyond());
+  if (auto refusal = clockBound_.refusal()) {
+    if (!wasBeyond) {
+      log().error << "Clock: " << *refusal;
+    }
+  } else if (wasBeyond) {
+    log().info << "Clock: back within the bound (" << measuredMs << " ms off the upstream's)";
+  }
 }
 
 bool FollowerServer::learnUpstreamHints() {
@@ -302,6 +311,8 @@ void FollowerServer::fillHealth(Client::NodeHealth& health) const {
                            : 0;
   if (health.halted) {
     health.setReadiness("halted on equivocation evidence");
+  } else if (auto refusal = clockBound_.refusal()) {
+    health.setReadiness(*refusal);
   } else if (!synced) {
     health.setReadiness("not synced from the upstream");
   } else if (lag > kReadyLagBlocks) {

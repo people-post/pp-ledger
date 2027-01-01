@@ -1152,6 +1152,37 @@ TEST(RunConfigTest, AMinerWaitingForItsUpstreamStopsCleanlyOnRequest) {
   EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(10)) << "the stop ends the wait";
 }
 
+// pp-specs outside-time OT001 2c: a registration's issuedAt is a version of the miner's own record. It is the clock
+// now and above the last one the miner issued or the beacon holds, so a clock stepped back is not refused as a
+// replay; a recorded stamp further ahead than a node takes (kMaxIssuedSkew) is not taken.
+TEST(MinerRegistrationTest, EachRegistrationIsNewerThanTheLastTheMinerKnows) {
+  EXPECT_EQ(MinerServer::nextIssuedAt(1'000, 0), 1'000);
+  EXPECT_EQ(MinerServer::nextIssuedAt(1'000, 999), 1'000);
+  EXPECT_EQ(MinerServer::nextIssuedAt(1'000, 1'000), 1'001) << "two in one second";
+  EXPECT_EQ(MinerServer::nextIssuedAt(1'000, 1'200), 1'201) << "the clock stepped back";
+  EXPECT_EQ(MinerServer::nextIssuedAt(0, 0), 1);
+  EXPECT_EQ(MinerServer::nextIssuedAt(std::numeric_limits<int64_t>::min(), 0), 1);
+  EXPECT_EQ(MinerServer::nextIssuedAt(std::numeric_limits<int64_t>::max(), 0), std::numeric_limits<int64_t>::max());
+  EXPECT_EQ(MinerServer::nextIssuedAt(0, std::numeric_limits<int64_t>::max()), std::numeric_limits<int64_t>::max())
+      << "no overflow: the beacon refuses it as not newer";
+
+  const int64_t now = 1'800'000'000;
+  const int64_t skew = std::chrono::duration_cast<std::chrono::seconds>(Client::MinerInfo::kMaxIssuedSkew).count();
+  auto miner = [](uint64_t id, int64_t issuedAt) {
+    Client::MinerInfo info;
+    info.id = id;
+    info.issuedAt = issuedAt;
+    return info;
+  };
+  EXPECT_EQ(MinerServer::recordedIssuedAt({}, 7, now), 0);
+  EXPECT_EQ(MinerServer::recordedIssuedAt({miner(8, now)}, 7, now), 0) << "another miner's";
+  EXPECT_EQ(MinerServer::recordedIssuedAt({miner(7, now - 60), miner(8, now)}, 7, now), now - 60);
+  EXPECT_EQ(MinerServer::recordedIssuedAt({miner(7, now + skew)}, 7, now), now + skew) << "at the skew";
+  EXPECT_EQ(MinerServer::recordedIssuedAt({miner(7, now + skew + 1)}, 7, now), 0) << "past it: not taken";
+  EXPECT_EQ(MinerServer::recordedIssuedAt({miner(7, std::numeric_limits<int64_t>::max())}, 7, now), 0);
+  EXPECT_EQ(MinerServer::recordedIssuedAt({miner(7, std::numeric_limits<int64_t>::min())}, 7, now), 0);
+}
+
 // Liveness settings (WIRE_SCHEMA § Config updates): the miner due period defaults to one day of slots and heartbeats to
 // about 5 minutes of them, and init refuses heartbeats rarer than an epoch or a due period under 12 hours.
 TEST(BeaconServerInitTest, LivenessSettingsDefaultAndLimits) {

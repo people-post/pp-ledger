@@ -183,7 +183,8 @@ not installed in `RecordHandler`.
   it only, so a raised bound never reopens a final block; the running maximum makes finality
   prefix-closed, so a lowered one never makes a block final before the ones under it. The producer
   sets it at seal; every node checks it with `stateRoot` and refuses a block with another value. A
-  node's **finalized height** is the highest block whose `finalAt` has passed by its calibrated clock;
+  node's **finalized height** is the highest block whose `finalAt` has passed by its own clock
+  (corrected by its upstream within 15 s; none while past that, [LEDGER_TOPOLOGY.md § Time and slots](../architecture/LEDGER_TOPOLOGY.md#time-and-slots));
   a client reads the same from headers a signed tip vouches for, by the tip block's slot start
   (`verify::finalUnderTip`, projects/finality FN009), or from the beacon's statement beside the
   tip, which names that block (`STATUS.signedFinal`, `verify::finalOfTip`, FN010;
@@ -413,8 +414,9 @@ the beacon within the **delivery window** after the slot's end.
   (`min(1 s, slot / 3)`) before its slot ends, then seals in `[slotEnd, slotEnd + D)`. Its pending
   transactions are validated against the slot the block will carry
   (`SlotCommittee::getProductionSlot`: the previous slot while inside its window).
-- **Clocks:** miners take the beacon's clock offset (`CALIBRATION`); one skewed by more than `D`
-  misses its slots rather than splitting the chain.
+- **Clocks:** a miner's clock is its own, corrected by the beacon's time (`CALIBRATION`) by at most 15 s; one
+  further off seals nothing and says why, and one still skewed by more than `D` misses its slots rather than
+  splitting the chain ([LEDGER_TOPOLOGY.md § Time and slots](../architecture/LEDGER_TOPOLOGY.md#time-and-slots)).
 
 Open follow-ups (beacon failover, miner bonds, private leader selection):
 [architecture/SLOT_COMMITTEE_OPEN_ITEMS.md](../architecture/SLOT_COMMITTEE_OPEN_ITEMS.md).

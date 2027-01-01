@@ -34,6 +34,8 @@ public:
   std::optional<std::pair<uint64_t, std::string>> vouchedCutover() const { return chain_.vouchedCutover(); }
   /** Recalibrated to the beacon's clock (Chain::setTimeOffsetMs). */
   void setTimeOffsetMs(int64_t offsetMs) { chain_.setTimeOffsetMs(offsetMs); }
+  /** Its clock past the bound its upstream may correct: no block said final (Chain::setClockBeyondBound). */
+  void setClockBeyondBound(bool beyond) { chain_.setClockBeyondBound(beyond); }
 
   /**
    * A beacon certificate from outside the blocks (ba5c: STATUS, TX_ADD), kept and persisted if it

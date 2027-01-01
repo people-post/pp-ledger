@@ -144,6 +144,8 @@ protected:
   virtual Roe<void> admit(const Client::Request& request) const;
   /** CALIBRATION: this node's clock against the beacon's, in ms (a follower's calibration). */
   virtual int64_t clockOffsetMs() const { return 0; }
+  /** Why this node answers no CALIBRATION: its clock past its bound (OT002). None: it answers. */
+  virtual std::optional<std::string> clockRefusal() const { return std::nullopt; }
   /** CALIBRATION's reply (the default handler; a role may refuse first). */
   Roe<std::string> calibrationReply() const;
 

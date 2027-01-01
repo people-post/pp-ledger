@@ -354,6 +354,11 @@ each role's `config.json`, and the fixed network timing.
   epoch stays empty and the network recovers by itself one epoch later. Do not restart all
   producers in that window ([BLOCK_PIPELINE.md § Checkpoints and late join](../architecture/BLOCK_PIPELINE.md#checkpoints-and-late-join)).
 
+**"this host's clock is … past the 15000 ms an upstream may correct"** (`health --ready`)
+- The node's clock is more than 15 s from its upstream's: it seals no block, says no block is final and answers
+  no time. Set the clock (NTP: `chronyc tracking`, `timedatectl`); the node checks again every minute and goes on
+  by itself ([LEDGER_TOPOLOGY.md § Time and slots](../architecture/LEDGER_TOPOLOGY.md#time-and-slots)).
+
 **Blocks not being produced**
 - Ensure the miner has pending transactions: `./app/pp-client -m status`
 - Check that the miner is registered as a stakeholder with the beacon

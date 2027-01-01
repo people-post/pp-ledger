@@ -2758,6 +2758,38 @@ TEST_F(ChainComposeTest, AuthorityProof_GivesTheConfigInForce) {
   EXPECT_NE(refusedId.error().message.find("network id is fixed"), std::string::npos) << refusedId.error().message;
 }
 
+// pp-specs outside-time OT002: a node whose clock is past the bound its upstream may correct says no block is final,
+// in its finalized height and in what it serves (TransfersTo), and does not rewind on its own; back within the bound,
+// it says so again.
+TEST_F(ChainComposeTest, Finality_NothingIsSaidFinalWhileTheClockIsPastItsBound) {
+  auto& producer = harness_.producer;
+  const Ledger::ChainNode block1 =
+      makeNextBlockAtSlot(producer, harness_.genesis, 1, {makeReserveTransfer(harness_, 100, 1)});
+  ASSERT_TRUE(producer.addBlock(block1).isOk());
+  producer.setClockOverride(block1.block.finalAt);
+  ASSERT_EQ(producer.finalizedHeight().value(), std::optional<uint64_t>(1));
+  Client::TransfersToRequest request;
+  request.accountId = AccountBuffer::ID_FEE;
+  ASSERT_TRUE(producer.transfersTo(request).value().hasFinalized);
+  Client::RewindReport order;
+  order.keptUpTo = 1; // keeps every final block: a node may take it alone
+  ASSERT_EQ(producer.rewindCrossesFinality(order), std::optional<bool>(false));
+
+  producer.setClockBeyondBound(true);
+  auto finalized = producer.finalizedHeight();
+  ASSERT_TRUE(finalized.isOk());
+  EXPECT_EQ(finalized.value(), std::nullopt);
+  auto page = producer.transfersTo(request);
+  ASSERT_TRUE(page.isOk()) << page.error().message;
+  EXPECT_FALSE(page.value().hasFinalized) << "no final height served";
+  EXPECT_EQ(producer.rewindCrossesFinality(order), std::nullopt)
+      << "unknown, not \"nothing final\": a cut is held for the operator, as when finality cannot be read";
+
+  producer.setClockBeyondBound(false);
+  EXPECT_EQ(producer.finalizedHeight().value(), std::optional<uint64_t>(1));
+  EXPECT_TRUE(producer.transfersTo(request).value().hasFinalized);
+}
+
 // account-watch AW001: transfers to one account, read from final blocks only, page by page, with the
 // chain's identity and a check that the reader's last block is still this chain's.
 TEST_F(ChainComposeTest, TransfersToAnAccountComeFromFinalBlocks) {

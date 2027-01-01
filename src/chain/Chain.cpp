@@ -2211,7 +2211,7 @@ std::optional<uint64_t> Chain::rewindDepthSeconds(const Client::RewindReport& or
 
 std::optional<bool> Chain::rewindCrossesFinality(const Client::RewindReport& order) const {
   auto finalized = finalizedHeight();
-  if (!finalized) {
+  if (!finalized || clockBeyondBound_) { // a clock past its bound knows nothing final: unknown, not "none"
     return std::nullopt;
   }
   return finalized.value().has_value() && *finalized.value() > order.keptUpTo;
@@ -2329,7 +2329,7 @@ Chain::Roe<std::optional<uint64_t>> Chain::highestFinalBy(int64_t time, uint64_t
 
 Chain::Roe<std::optional<uint64_t>> Chain::finalizedHeight() const {
   const uint64_t next = getNextBlockId();
-  if (next == 0) {
+  if (next == 0 || clockBeyondBound_) {
     return std::optional<uint64_t>{};
   }
   return highestFinalBy(getConsensusTimestamp(), next - 1);

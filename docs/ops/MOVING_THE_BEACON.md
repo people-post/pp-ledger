@@ -36,8 +36,9 @@ its `/data` volume and keeps the same secrets.
 ## Before: prepare the new host and the relays
 
 1. **New host.** The same pp-ledger release; the UDP port open; the clock synchronised (NTP —
-   relays and miners calibrated to the old host's clock and do not recalibrate on a move within one
-   generation; check `timedatectl` or `chronyc tracking` on both hosts).
+   relays and miners check their clocks against their upstream's every minute and take a correction
+   of 15 s at most, so a new host further off stops every miner sealing; check `timedatectl` or
+   `chronyc tracking` on both hosts).
 2. **Its address.** The peer id moves with `keys/amp-identity.txt`, so the new multiaddr is the old
    one with the new IP and port: `/ip4/<new ip>/udp/<port>/adp/2/p2p/<same peer id>`
    (`pp-client peer-id <dir>/keys/amp-identity.txt` prints the peer id). If the beacon keeps its

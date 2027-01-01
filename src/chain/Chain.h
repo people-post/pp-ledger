@@ -242,7 +242,8 @@ public:
   /**
    * Whether `order` would drop a final block (projects/finality FN003): its cutover lies below the
    * finalized height. A node does that only with its operator's approval. None when the blocks
-   * cannot be read (treated as crossing).
+   * cannot be read, or while this node's clock is past its bound (setClockBeyondBound): treated as
+   * crossing.
    */
   std::optional<bool> rewindCrossesFinality(const Client::RewindReport& order) const;
 
@@ -257,8 +258,8 @@ public:
   Roe<void> checkFinalAt(const Ledger::Block& block) const;
   /**
    * The highest block whose `finalAt` has passed by this node's clock (FN002, FN007): it and every
-   * block below it are final. None when no block held is final yet; an error when a block cannot be
-   * read.
+   * block below it are final. None when no block held is final yet, or while this node's clock is
+   * past its bound (setClockBeyondBound); an error when a block cannot be read.
    */
   Roe<std::optional<uint64_t>> finalizedHeight() const;
   /**
@@ -290,6 +291,11 @@ public:
   std::optional<Ledger::Record> certificateDueAt(uint64_t blockId) const;
   /** Recalibrated to the beacon's clock (consensus::SlotCommittee::setTimeOffsetMs). */
   void setTimeOffsetMs(int64_t offsetMs) { txContext_.consensus.setTimeOffsetMs(offsetMs); }
+  /**
+   * This node's clock is past the bound its upstream may correct (pp-specs outside-time OT002): while it is, the
+   * node says no block is final (finalizedHeight has none).
+   */
+  void setClockBeyondBound(bool beyond) { clockBeyondBound_ = beyond; }
   /**
    * Whether an upstream serving `tip` is worth following (beacon-authority bp2b, ranking): not of a
    * generation older than the one in force, not past the cutover of a held certificate nor at or
@@ -631,6 +637,8 @@ private:
   /** Authority-changing records of committed blocks, from `authorityStepsFrom_` (0 = genesis). */
   std::vector<Client::AuthorityStep> authoritySteps_;
   uint64_t authorityStepsFrom_{0};
+  /** setClockBeyondBound: no block is said final. */
+  bool clockBeyondBound_{false};
   /** Index a committed block's authority-changing records. */
   void noteAuthoritySteps(const Ledger::ChainNode& block);
   /**

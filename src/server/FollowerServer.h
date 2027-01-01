@@ -52,8 +52,11 @@ protected:
   const FollowerConfig& followerConfig() const { return config_; }
   /** The offset to the beacon's clock (beacon ms = local ms + offset), through the upstream followed, else another. */
   Roe<int64_t> calibrateTimeToBeacon();
-  /** Use a new offset to the beacon's clock: the slot clock, and CALIBRATION replies. */
-  void applyTimeOffset(int64_t offsetMs);
+  /**
+   * A measured offset to the beacon's clock, used within its bound (ClockBound, OT002): the slot clock and
+   * CALIBRATION replies. Past the bound the node mines nothing, says no block is final and answers no time.
+   */
+  void applyTimeOffset(int64_t measuredMs);
   /** The certificates' dial hints become upstreams too. True when one was new. */
   bool learnUpstreamHints();
   /**
@@ -72,6 +75,9 @@ protected:
   /** Sync state and readiness: synced, not halted, within kReadyLagBlocks of the upstream's signed tip. */
   void fillHealth(Client::NodeHealth& health) const override;
   int64_t clockOffsetMs() const override { return timeOffsetToBeaconMs_; }
+  std::optional<std::string> clockRefusal() const override { return clockBound_.refusal(); }
+  /** This node's clock is past the bound its upstream may correct (ClockBound): it mines nothing. */
+  bool clockBeyondBound() const { return clockBound_.beyond(); }
 
   // ----------------- role hooks -------------------------------------
   /**
@@ -178,8 +184,9 @@ private:
 
   FollowerCore* follower_{nullptr};
   FollowerConfig config_;
-  /** beacon ms = local ms + offset; 0 until calibrated. */
+  /** beacon ms = local ms + offset, within clockBound_; 0 until calibrated. */
   int64_t timeOffsetToBeaconMs_{0};
+  clock_calibration::ClockBound clockBound_;
   std::unique_ptr<clock_calibration::ClockFollower> clock_;
   std::unique_ptr<BlockSync> blockSync_;
   /** BLOCK_WAIT on the upstream: requests a sync as soon as it has a new block. */
