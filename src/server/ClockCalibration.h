@@ -60,6 +60,25 @@ int64_t localNowMs();
 bool withinBound(int64_t offsetMs);
 
 /**
+ * Which upstream's answer sets the clock (OT002), one answer after another in the order tried, the one followed
+ * first: the first within the bound is taken and no further one is asked; none within, the first that answered (the
+ * node is then past the bound); none answered, none. Both the start (FollowerServer::calibrateTimeToBeacon) and
+ * ClockFollower choose by it.
+ */
+class UpstreamChoice {
+public:
+  /** The next answer, its offset or none when it did not answer. True: it is taken, ask no further. */
+  bool offer(std::optional<int64_t> offsetMs);
+  /** Of the answers offered (0 the first), the one to use, once offer() said true or every upstream was asked. */
+  std::optional<size_t> chosen() const;
+
+private:
+  size_t offered_{0};
+  std::optional<size_t> taken_;
+  std::optional<size_t> firstAnswered_;
+};
+
+/**
  * This node's own clock against what its upstream says the time is (OT002): an offset measured within kMaxCorrection
  * is used as it is; one past it is used only up to the bound, and while it is past the node mines nothing, says no
  * block is final and answers no time to others, and says why (refusal()).
@@ -112,10 +131,10 @@ public:
   void maintain();
 
 private:
-  using Others = std::shared_ptr<const std::vector<Fetch>>;
-  /** Try others[index] on, keeping `fallback` (the best answer past the bound so far). */
-  void tryOther(uint64_t generation, Others others, size_t index, Client::Roe<Offset> fallback);
-  /** Use `offset` (through others[through - 1] when through > 0), or retry later. */
+  struct Round; // one measurement: the upstreams asked, their answers and the choice
+  /** Ask the next upstream of `round` (the one followed first), or finish. */
+  void ask(uint64_t generation, std::shared_ptr<Round> round);
+  /** Use the answer chosen (through another upstream when `through` > 0), or retry later. */
   void finish(uint64_t generation, const Client::Roe<Offset>& offset, size_t through);
 
   Hooks hooks_;

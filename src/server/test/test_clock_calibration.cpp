@@ -253,3 +253,42 @@ TEST(ClockFollowerTest, PastTheBoundThroughTheOneFollowedItMeasuresThroughTheOth
     }
   }
 }
+
+// The rule both the start and a running node choose by (UpstreamChoice): answers in the order asked, the one followed
+// first; the first within the bound is taken and no further one asked; none within, the first that answered; none
+// answered, none.
+TEST(UpstreamChoiceTest, TheFirstWithinTheBoundElseTheFirstThatAnswered) {
+  const std::optional<int64_t> silent;
+  struct Row {
+    const char* what;
+    std::vector<std::optional<int64_t>> answers;
+    std::optional<size_t> chosen;
+    size_t asked; // offered before it said "ask no further", or all
+  };
+  const std::vector<Row> rows{
+      {"one upstream, within", {300}, 0, 1},
+      {"one upstream, past", {20'000}, 0, 1},
+      {"one upstream, silent", {silent}, std::nullopt, 1},
+      {"the one followed right: no other asked", {300, 20'000}, 0, 1},
+      {"one wrong followed, one right", {20'000, 300}, 1, 2},
+      {"at the bound is within it", {20'000, -15'000}, 1, 2},
+      {"one past the bound is not", {15'001, -15'001}, 0, 2},
+      {"the first right one taken", {20'000, -20'000, 100, 200}, 2, 3},
+      {"none within: the first that answered", {silent, 20'000, -20'000}, 1, 3},
+      {"silent, silent, right", {silent, silent, -400}, 2, 3},
+      {"none answers", {silent, silent}, std::nullopt, 2},
+      {"the int64 ends are past it", {std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max()}, 0, 2},
+  };
+  for (const auto& row : rows) {
+    UpstreamChoice choice;
+    size_t asked = 0;
+    for (const auto& answer : row.answers) {
+      ++asked;
+      if (choice.offer(answer)) {
+        break;
+      }
+    }
+    EXPECT_EQ(asked, row.asked) << row.what;
+    EXPECT_EQ(choice.chosen(), row.chosen) << row.what;
+  }
+}

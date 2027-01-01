@@ -63,6 +63,28 @@ bool withinBound(int64_t offsetMs) {
   return offsetMs >= -kMaxCorrection.count() && offsetMs <= kMaxCorrection.count();
 }
 
+bool UpstreamChoice::offer(std::optional<int64_t> offsetMs) {
+  const size_t index = offered_++;
+  if (taken_) {
+    return true;
+  }
+  if (!offsetMs) {
+    return false;
+  }
+  if (!firstAnswered_) {
+    firstAnswered_ = index;
+  }
+  if (withinBound(*offsetMs)) {
+    taken_ = index;
+    return true;
+  }
+  return false;
+}
+
+std::optional<size_t> UpstreamChoice::chosen() const {
+  return taken_ ? taken_ : firstAnswered_;
+}
+
 int64_t ClockBound::take(int64_t measuredMs) {
   const int64_t bound = kMaxCorrection.count();
   if (measuredMs > bound || measuredMs < -bound) {
@@ -86,6 +108,12 @@ std::optional<std::string> ClockBound::refusal() const {
          "within it (check this host's time sync first)";
 }
 
+struct ClockFollower::Round {
+  std::vector<Fetch> upstreams;
+  std::vector<Client::Roe<Offset>> answers;
+  UpstreamChoice choice;
+};
+
 ClockFollower::ClockFollower(Hooks hooks) : hooks_(std::move(hooks)) {
   redirectLogger("ClockFollower");
 }
@@ -103,28 +131,27 @@ void ClockFollower::maintain() {
     return;
   }
   inFlight_ = true;
-  estimate(hooks_.fetch, [this, generation](Client::Roe<Offset> offset) {
-    if (offset && withinBound(offset.value().offsetMs)) {
-      finish(generation, offset, 0);
-      return;
+  auto round = std::make_shared<Round>();
+  round->upstreams.push_back(hooks_.fetch);
+  if (hooks_.others) {
+    for (auto& other : hooks_.others()) {
+      round->upstreams.push_back(std::move(other));
     }
-    auto others = std::make_shared<const std::vector<Fetch>>(hooks_.others ? hooks_.others() : std::vector<Fetch>{});
-    tryOther(generation, std::move(others), 0, std::move(offset));
-  });
+  }
+  ask(generation, std::move(round));
 }
 
-void ClockFollower::tryOther(uint64_t generation, Others others, size_t index, Client::Roe<Offset> fallback) {
-  if (index >= others->size()) {
-    finish(generation, fallback, 0);
-    return;
-  }
-  const Fetch fetch = (*others)[index];
-  estimate(fetch, [this, generation, others, index, fallback](Client::Roe<Offset> offset) {
-    if (offset && withinBound(offset.value().offsetMs)) {
-      finish(generation, offset, index + 1);
+void ClockFollower::ask(uint64_t generation, std::shared_ptr<Round> round) {
+  const size_t index = round->answers.size();
+  estimate(round->upstreams[index], [this, generation, round](Client::Roe<Offset> offset) {
+    const bool taken = round->choice.offer(offset ? std::optional<int64_t>(offset.value().offsetMs) : std::nullopt);
+    round->answers.push_back(std::move(offset));
+    if (!taken && round->answers.size() < round->upstreams.size()) {
+      ask(generation, round);
       return;
     }
-    tryOther(generation, others, index + 1, fallback ? fallback : offset);
+    const auto chosen = round->choice.chosen();
+    finish(generation, chosen ? round->answers[*chosen] : round->answers.front(), chosen.value_or(0));
   });
 }
 

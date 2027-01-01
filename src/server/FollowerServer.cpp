@@ -92,33 +92,32 @@ void FollowerServer::initUpstreams() {
 }
 
 Service::Roe<int64_t> FollowerServer::calibrateTimeToBeacon() {
-  // The upstream followed first, then the others in turn: the first within the bound (OT002), else the first that
-  // answers (past the bound).
-  Roe<int64_t> offset = Error(E_NETWORK, "No upstream configured");
-  bool answered = false;
+  // The upstream followed first, then the others in turn, chosen as a running node chooses (UpstreamChoice).
+  clock_calibration::UpstreamChoice choice;
+  std::vector<std::optional<int64_t>> offsets;
+  std::string lastError = "No upstream configured";
   const size_t count = upstreams_->all().size();
   for (size_t step = 0; step < count; ++step) {
     const size_t i = (upstreams_->activeIndex() + step) % count;
     auto estimated = calibrateBlocking(calibrationFetch(client_, UpstreamSet::dialKey(i), upstreams_->all()[i]));
-    if (!estimated) {
+    if (estimated) {
+      log().info << "Time calibrated through upstream [" << i << "]: offset " << estimated.value().offsetMs
+                 << " ms (round trip " << estimated.value().rttMs << " ms, " << estimated.value().samples
+                 << " sample(s))";
+      offsets.emplace_back(estimated.value().offsetMs);
+    } else {
       log().debug << "Time calibration through upstream [" << i << "] failed: " << estimated.error().message;
-      if (!answered) {
-        offset = Error(E_NETWORK, estimated.error().message);
-      }
-      continue;
+      lastError = estimated.error().message;
+      offsets.emplace_back(std::nullopt);
     }
-    log().info << "Time calibrated through upstream [" << i << "]: offset " << estimated.value().offsetMs
-               << " ms (round trip " << estimated.value().rttMs << " ms, " << estimated.value().samples
-               << " sample(s))";
-    if (clock_calibration::withinBound(estimated.value().offsetMs)) {
-      return estimated.value().offsetMs;
-    }
-    if (!answered) {
-      answered = true;
-      offset = estimated.value().offsetMs;
+    if (choice.offer(offsets.back())) {
+      break;
     }
   }
-  return offset;
+  if (const auto chosen = choice.chosen()) {
+    return *offsets[*chosen];
+  }
+  return Error(E_NETWORK, lastError);
 }
 
 void FollowerServer::applyTimeOffset(int64_t measuredMs) {
