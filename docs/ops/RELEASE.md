@@ -267,8 +267,10 @@ out this way; a consensus change waits for rule activation.
    below the build that made the network's genesis; once programs are on, never off the library major that switched
    them on, nor below its minor that names them. Going back mixes the network again, so step 2 holds on the way back
    too ([§ Networks and formats](#networks-and-formats)).
-6. Check each host's clock (`chronyc tracking` or `timedatectl`): a relay or a miner further than 15 s from its
-   upstream's seals no block, says no block is final and answers no time until its clock is set
+6. Check each host's clock (`chronyc tracking` or `timedatectl`): a relay or a miner further than 15 s from all of
+   its upstreams seals no block, says no block is final and answers no time until the two agree within that. A
+   miner whose only upstream is a relay past its bound does not start until that relay's clock is right; the
+   relay's `health --ready` says why
    ([LEDGER_TOPOLOGY.md § Time and slots](../architecture/LEDGER_TOPOLOGY.md#time-and-slots)).
 7. Run every node under a supervisor that starts it again when it exits (systemd `Restart=on-failure`, or
    `restart: unless-stopped` as in [`deploy/compose.yml`](../../deploy/compose.yml)). A relay or a miner whose

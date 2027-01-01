@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace pp::ledger::clock_calibration {
 
@@ -55,6 +56,9 @@ int64_t offsetOf(int64_t serverMs, int64_t localReceiptMs, int64_t rttMs);
 /** The local wall clock in milliseconds. */
 int64_t localNowMs();
 
+/** An offset an upstream may correct this node's clock by: within ±kMaxCorrection. */
+bool withinBound(int64_t offsetMs);
+
 /**
  * This node's own clock against what its upstream says the time is (OT002): an offset measured within kMaxCorrection
  * is used as it is; one past it is used only up to the bound, and while it is past the node mines nothing, says no
@@ -76,7 +80,10 @@ private:
 /**
  * Keeps a relay's or miner's clock offset to the beacon (bp3, OT002): calibrated at start, again when
  * the beacon generation in force rises — a new beacon, maybe another host with another clock — and
- * every recheckEvery. A failed estimate is retried after kRetryAfter. Server thread.
+ * every recheckEvery. Through the upstream followed; when it answers past the bound or not at all,
+ * through the others in turn, the first within the bound taken (the chain is still followed from the
+ * one the re-rank chose). None within it: the followed one's answer, else the first other's. None
+ * answers: the offset in use stays, and the estimate is retried after kRetryAfter. Server thread.
  */
 class ClockFollower : public Module {
 public:
@@ -85,6 +92,8 @@ public:
     std::function<uint64_t()> generation;
     /** CALIBRATION through the upstream followed now. */
     Fetch fetch;
+    /** CALIBRATION through each other upstream, in the order tried (none when unset). */
+    std::function<std::vector<Fetch>()> others;
     /** Use the new offset as measured (the node bounds it: ClockBound). */
     std::function<void(int64_t offsetMs)> apply;
     /** How long an estimate stands before the next (kRecheckInterval). */
@@ -103,6 +112,12 @@ public:
   void maintain();
 
 private:
+  using Others = std::shared_ptr<const std::vector<Fetch>>;
+  /** Try others[index] on, keeping `fallback` (the best answer past the bound so far). */
+  void tryOther(uint64_t generation, Others others, size_t index, Client::Roe<Offset> fallback);
+  /** Use `offset` (through others[through - 1] when through > 0), or retry later. */
+  void finish(uint64_t generation, const Client::Roe<Offset>& offset, size_t through);
+
   Hooks hooks_;
   uint64_t calibratedGeneration_{0};
   std::chrono::steady_clock::time_point calibratedAt_{};

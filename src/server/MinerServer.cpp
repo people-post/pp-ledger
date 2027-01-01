@@ -562,11 +562,17 @@ void MinerServer::commitProducedBlock(const Ledger::ChainNode& block) {
   log().info << "  Hash: " << block.hash;
 }
 
-int64_t MinerServer::nextIssuedAt(int64_t nowSeconds, int64_t lastIssuedAt) {
+std::optional<int64_t> MinerServer::nextIssuedAt(int64_t nowSeconds, int64_t lastIssuedAt) {
   if (nowSeconds > lastIssuedAt) {
     return nowSeconds;
   }
-  return lastIssuedAt == std::numeric_limits<int64_t>::max() ? lastIssuedAt : lastIssuedAt + 1;
+  const int64_t skew = std::chrono::duration_cast<std::chrono::seconds>(Client::MinerInfo::kMaxIssuedSkew).count();
+  const int64_t latest =
+      nowSeconds > std::numeric_limits<int64_t>::max() - skew ? std::numeric_limits<int64_t>::max() : nowSeconds + skew;
+  if (lastIssuedAt >= latest) {
+    return std::nullopt; // the next would be past the skew: refused by every node
+  }
+  return lastIssuedAt + 1;
 }
 
 int64_t MinerServer::recordedIssuedAt(const std::vector<Client::MinerInfo>& listed, uint64_t minerId,
@@ -582,12 +588,29 @@ int64_t MinerServer::recordedIssuedAt(const std::vector<Client::MinerInfo>& list
   return recorded;
 }
 
+std::optional<std::string> MinerServer::registrationWait() const {
+  const int64_t now =
+      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  if (nextIssuedAt(now, lastIssuedAt_)) {
+    return std::nullopt;
+  }
+  const int64_t skew = std::chrono::duration_cast<std::chrono::seconds>(Client::MinerInfo::kMaxIssuedSkew).count();
+  return "the last registration this miner signed or has recorded (issuedAt " + std::to_string(lastIssuedAt_) +
+         ") is more than " + std::to_string(skew) + " s ahead of this host's clock (" + std::to_string(now) +
+         "): it registers again once its clock is within that of it, or when started again, from the beacon's record "
+         "(check this host's time sync)";
+}
+
 MinerServer::Roe<Client::MinerInfo> MinerServer::signedRegistration(const std::string& networkId) {
-  Client::MinerInfo minerInfo;
-  minerInfo.id = config_.minerId;
-  minerInfo.issuedAt = nextIssuedAt(
+  const auto issuedAt = nextIssuedAt(
       std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(),
       lastIssuedAt_);
+  if (!issuedAt) {
+    return Error(E_CONFIG, "Registration waits: " + registrationWait().value_or("its clock is behind its last"));
+  }
+  Client::MinerInfo minerInfo;
+  minerInfo.id = config_.minerId;
+  minerInfo.issuedAt = *issuedAt;
   lastIssuedAt_ = minerInfo.issuedAt;
   minerInfo.peerId = localPeerId(); // the peer it sends from: the only one a node trusts for it
   const std::string message = minerInfo.signingMessage(networkId);
@@ -687,15 +710,24 @@ MinerServer::Roe<Client::BeaconState> MinerServer::connectToBeacon() {
   } else {
     log().debug << "Miner list not read at sign-in: " << listed.error().message;
   }
-  auto minerInfo = signedRegistration(registrationNetworkId_);
-  if (!minerInfo) {
-    return Error(E_CONFIG, minerInfo.error().message);
-  }
   // A refused registration does not stop the start: a beacon that stood down (beacon-authority
   // part 2 — while a new one takes over) refuses them, and a miner restarting then, to rewind or by
-  // its operator, must come up and wait. The run loop registers again (REGISTER_RENEW_INTERVAL).
-  auto stateResult = client_.registerMinerServer(minerInfo.value());
-  if (!stateResult) {
+  // its operator, must come up and wait. The run loop registers again (REGISTER_RENEW_INTERVAL). So
+  // does one that cannot be signed yet (its last stamp too far ahead of its clock: registrationWait).
+  Client::Roe<Client::BeaconState> stateResult = Client::Error(E_CONFIG, "not registered");
+  const auto waits = registrationWait();
+  if (waits) {
+    log().warning << "Registration waits (retried every "
+                  << std::chrono::duration_cast<std::chrono::seconds>(REGISTER_RENEW_INTERVAL).count()
+                  << " s): " << *waits;
+  } else {
+    auto minerInfo = signedRegistration(registrationNetworkId_);
+    if (!minerInfo) {
+      return Error(E_CONFIG, minerInfo.error().message);
+    }
+    stateResult = client_.registerMinerServer(minerInfo.value());
+  }
+  if (!stateResult && !waits) {
     log().warning << "Registration refused for now (retried every "
                   << std::chrono::duration_cast<std::chrono::seconds>(REGISTER_RENEW_INTERVAL).count()
                   << " s): " << stateResult.error().message;

@@ -1156,18 +1156,23 @@ TEST(RunConfigTest, AMinerWaitingForItsUpstreamStopsCleanlyOnRequest) {
 // now and above the last one the miner issued or the beacon holds, so a clock stepped back is not refused as a
 // replay; a recorded stamp further ahead than a node takes (kMaxIssuedSkew) is not taken.
 TEST(MinerRegistrationTest, EachRegistrationIsNewerThanTheLastTheMinerKnows) {
+  const int64_t now = 1'800'000'000;
+  const int64_t skew = std::chrono::duration_cast<std::chrono::seconds>(Client::MinerInfo::kMaxIssuedSkew).count();
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
   EXPECT_EQ(MinerServer::nextIssuedAt(1'000, 0), 1'000);
   EXPECT_EQ(MinerServer::nextIssuedAt(1'000, 999), 1'000);
   EXPECT_EQ(MinerServer::nextIssuedAt(1'000, 1'000), 1'001) << "two in one second";
   EXPECT_EQ(MinerServer::nextIssuedAt(1'000, 1'200), 1'201) << "the clock stepped back";
   EXPECT_EQ(MinerServer::nextIssuedAt(0, 0), 1);
-  EXPECT_EQ(MinerServer::nextIssuedAt(std::numeric_limits<int64_t>::min(), 0), 1);
-  EXPECT_EQ(MinerServer::nextIssuedAt(std::numeric_limits<int64_t>::max(), 0), std::numeric_limits<int64_t>::max());
-  EXPECT_EQ(MinerServer::nextIssuedAt(0, std::numeric_limits<int64_t>::max()), std::numeric_limits<int64_t>::max())
-      << "no overflow: the beacon refuses it as not newer";
-
-  const int64_t now = 1'800'000'000;
-  const int64_t skew = std::chrono::duration_cast<std::chrono::seconds>(Client::MinerInfo::kMaxIssuedSkew).count();
+  EXPECT_EQ(MinerServer::nextIssuedAt(std::numeric_limits<int64_t>::min(), 0), std::nullopt)
+      << "a clock far behind its last: no overflow";
+  EXPECT_EQ(MinerServer::nextIssuedAt(kMax, 0), kMax);
+  // Never more than the skew ahead of its own clock (OT001 2c): at it, the last stamp is kept; one past, none.
+  EXPECT_EQ(MinerServer::nextIssuedAt(now, now + skew - 1), now + skew) << "the next reaches the skew";
+  EXPECT_EQ(MinerServer::nextIssuedAt(now, now + skew), std::nullopt) << "the next would be one past it";
+  EXPECT_EQ(MinerServer::nextIssuedAt(now, kMax), std::nullopt) << "no overflow";
+  EXPECT_EQ(MinerServer::nextIssuedAt(kMax - 1, kMax), std::nullopt) << "the skew saturates: none newer than the last";
+  EXPECT_EQ(MinerServer::nextIssuedAt(now + 1, now + skew), now + skew + 1) << "its clock caught up by a second";
   auto miner = [](uint64_t id, int64_t issuedAt) {
     Client::MinerInfo info;
     info.id = id;

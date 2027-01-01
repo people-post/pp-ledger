@@ -246,6 +246,22 @@ final (`STATUS` and `TRANSFERS_TO` carry no finalized height; a cut of the chain
 still follows and checks the chain. A beacon has no upstream: its clock is its host's
 ([BEACON_AUTHORITY.md § Taking over](../contracts/BEACON_AUTHORITY.md#taking-over)).
 
+Either clock may be the wrong one. So an upstream whose time is more than 15 s from this node's no longer moves its
+clock: it stops it sealing and saying anything final. When the upstream followed answers past the bound or not at
+all, at start and at each measurement, the node measures through its other upstreams in turn and takes the first
+within the bound. It still follows the chain from the upstream the re-rank chose (by generation, then length, not by
+clock), so one wrong upstream does not stop a node that can reach a right one. With none within the bound it is past
+it and says so; with none answering it keeps the correction it has and tries again 30 s later. A relay with no
+upstream answering at start runs on its own clock and logs why. A miner does not start: it exits, saying why, and
+its supervisor starts it again. So a miner whose only upstream is a relay past its bound waits for that relay's
+clock, and the relay's `HEALTH` readiness says why.
+
+A miner's registration stamp (`MinerInfo.issuedAt`) is its own clock. It is kept above the last it signed and the
+last its record on the beacon holds, so a clock stepped back is not taken as a replay. It is never more than the
+5 minutes the beacon takes ahead of the miner's clock: while its last is that far ahead, it signs none and says
+why, and registers again once its clock is within that, or at once when started again (its stamp is then read from
+the beacon's record).
+
 ---
 
 ## Security model

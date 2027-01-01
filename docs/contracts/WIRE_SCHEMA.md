@@ -1334,7 +1334,8 @@ else its account's keys ([Miner producer keys](#miner-producer-keys)) — over:
 `networkId` is the one the upstream advertises in `STATUS`. Accepted only if the
 signatures satisfy the producer key in force (one signature), else the account's `publicKeys` /
 `minSignatures` (not a system account), the account is a **registered miner on chain** (`T_MINER_REGISTER`; the beacon checks),
-`|now − issuedAt| ≤ 5 min`, and `issuedAt` is newer than the recorded registration. The node a
+`|now − issuedAt| ≤ 5 min`, and `issuedAt` is newer than the recorded registration (a miner signs none more than
+5 min ahead of its own clock: [LEDGER_TOPOLOGY.md § Time and slots](../architecture/LEDGER_TOPOLOGY.md#time-and-slots)). The node a
 registration reached directly trusts **the peer it names** (`peerId`), and only when that peer sent
 it — never whichever peer delivered it; one peer per miner, a newer registration's replacing it.
 

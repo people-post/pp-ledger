@@ -92,20 +92,31 @@ void FollowerServer::initUpstreams() {
 }
 
 Service::Roe<int64_t> FollowerServer::calibrateTimeToBeacon() {
-  // The upstream followed first, then any other that answers.
+  // The upstream followed first, then the others in turn: the first within the bound (OT002), else the first that
+  // answers (past the bound).
   Roe<int64_t> offset = Error(E_NETWORK, "No upstream configured");
+  bool answered = false;
   const size_t count = upstreams_->all().size();
   for (size_t step = 0; step < count; ++step) {
     const size_t i = (upstreams_->activeIndex() + step) % count;
     auto estimated = calibrateBlocking(calibrationFetch(client_, UpstreamSet::dialKey(i), upstreams_->all()[i]));
-    if (estimated) {
-      log().info << "Time calibrated through upstream [" << i << "]: offset " << estimated.value().offsetMs
-                 << " ms (round trip " << estimated.value().rttMs << " ms, " << estimated.value().samples
-                 << " sample(s))";
+    if (!estimated) {
+      log().debug << "Time calibration through upstream [" << i << "] failed: " << estimated.error().message;
+      if (!answered) {
+        offset = Error(E_NETWORK, estimated.error().message);
+      }
+      continue;
+    }
+    log().info << "Time calibrated through upstream [" << i << "]: offset " << estimated.value().offsetMs
+               << " ms (round trip " << estimated.value().rttMs << " ms, " << estimated.value().samples
+               << " sample(s))";
+    if (clock_calibration::withinBound(estimated.value().offsetMs)) {
       return estimated.value().offsetMs;
     }
-    log().debug << "Time calibration through upstream [" << i << "] failed: " << estimated.error().message;
-    offset = Error(E_NETWORK, estimated.error().message);
+    if (!answered) {
+      answered = true;
+      offset = estimated.value().offsetMs;
+    }
   }
   return offset;
 }
@@ -140,6 +151,15 @@ void FollowerServer::initClockFollower() {
   hooks.generation = [this]() { return follower().getGeneration(); };
   hooks.fetch = [this](Client::Done<Client::CalibrationResponse> done) {
     calibrationFetch(client_, UpstreamSet::dialKey(upstreams_->activeIndex()), upstreams_->active())(std::move(done));
+  };
+  hooks.others = [this]() {
+    std::vector<clock_calibration::Fetch> others;
+    const size_t count = upstreams_->all().size();
+    for (size_t step = 1; step < count; ++step) {
+      const size_t i = (upstreams_->activeIndex() + step) % count;
+      others.push_back(calibrationFetch(client_, UpstreamSet::dialKey(i), upstreams_->all()[i]));
+    }
+    return others;
   };
   hooks.apply = [this](int64_t offsetMs) { applyTimeOffset(offsetMs); };
   clock_ = std::make_unique<clock_calibration::ClockFollower>(std::move(hooks));

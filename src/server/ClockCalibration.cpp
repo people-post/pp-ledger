@@ -59,6 +59,10 @@ void estimate(Fetch fetch, Done done) {
   run->sample();
 }
 
+bool withinBound(int64_t offsetMs) {
+  return offsetMs >= -kMaxCorrection.count() && offsetMs <= kMaxCorrection.count();
+}
+
 int64_t ClockBound::take(int64_t measuredMs) {
   const int64_t bound = kMaxCorrection.count();
   if (measuredMs > bound || measuredMs < -bound) {
@@ -78,8 +82,8 @@ std::optional<std::string> ClockBound::refusal() const {
   const uint64_t size = offset < 0 ? uint64_t{0} - static_cast<uint64_t>(offset) : static_cast<uint64_t>(offset);
   return "this host's clock is " + std::to_string(size) + " ms " + (offset < 0 ? "ahead of" : "behind") +
          " its upstream's, past the " + std::to_string(kMaxCorrection.count()) +
-         " ms an upstream may correct: it seals no block, says none is final and answers no time until its clock "
-         "is set (NTP)";
+         " ms an upstream may correct: it seals no block, says none is final and answers no time until the two agree "
+         "within it (check this host's time sync first)";
 }
 
 ClockFollower::ClockFollower(Hooks hooks) : hooks_(std::move(hooks)) {
@@ -100,23 +104,52 @@ void ClockFollower::maintain() {
   }
   inFlight_ = true;
   estimate(hooks_.fetch, [this, generation](Client::Roe<Offset> offset) {
-    inFlight_ = false;
-    if (!offset) {
-      log().warning << "Recalibration for beacon generation " << generation << " failed (retry in "
-                    << kRetryAfter.count() << " s): " << offset.error().message;
-      notBefore_ = std::chrono::steady_clock::now() + kRetryAfter;
+    if (offset && withinBound(offset.value().offsetMs)) {
+      finish(generation, offset, 0);
       return;
     }
-    if (generation > calibratedGeneration_) {
-      log().info << "Clock recalibrated for beacon generation " << generation << ": offset " << offset.value().offsetMs
-                 << " ms (round trip " << offset.value().rttMs << " ms)";
-    } else {
-      log().debug << "Clock checked again: offset " << offset.value().offsetMs << " ms (round trip "
-                  << offset.value().rttMs << " ms)";
-    }
-    calibratedFor(std::max(generation, calibratedGeneration_));
-    hooks_.apply(offset.value().offsetMs);
+    auto others = std::make_shared<const std::vector<Fetch>>(hooks_.others ? hooks_.others() : std::vector<Fetch>{});
+    tryOther(generation, std::move(others), 0, std::move(offset));
   });
+}
+
+void ClockFollower::tryOther(uint64_t generation, Others others, size_t index, Client::Roe<Offset> fallback) {
+  if (index >= others->size()) {
+    finish(generation, fallback, 0);
+    return;
+  }
+  const Fetch fetch = (*others)[index];
+  estimate(fetch, [this, generation, others, index, fallback](Client::Roe<Offset> offset) {
+    if (offset && withinBound(offset.value().offsetMs)) {
+      finish(generation, offset, index + 1);
+      return;
+    }
+    tryOther(generation, others, index + 1, fallback ? fallback : offset);
+  });
+}
+
+void ClockFollower::finish(uint64_t generation, const Client::Roe<Offset>& offset, size_t through) {
+  inFlight_ = false;
+  if (!offset) {
+    log().warning << "Recalibration for beacon generation " << generation << " failed (retry in " << kRetryAfter.count()
+                  << " s): " << offset.error().message;
+    notBefore_ = std::chrono::steady_clock::now() + kRetryAfter;
+    return;
+  }
+  const std::string via =
+      through > 0 ? " through another upstream (the one followed answers past the bound or not at all)" : "";
+  if (generation > calibratedGeneration_) {
+    log().info << "Clock recalibrated for beacon generation " << generation << via << ": offset "
+               << offset.value().offsetMs << " ms (round trip " << offset.value().rttMs << " ms)";
+  } else if (through > 0) {
+    log().info << "Clock checked again" << via << ": offset " << offset.value().offsetMs << " ms (round trip "
+               << offset.value().rttMs << " ms)";
+  } else {
+    log().debug << "Clock checked again: offset " << offset.value().offsetMs << " ms (round trip "
+                << offset.value().rttMs << " ms)";
+  }
+  calibratedFor(std::max(generation, calibratedGeneration_));
+  hooks_.apply(offset.value().offsetMs);
 }
 
 } // namespace pp::ledger::clock_calibration
